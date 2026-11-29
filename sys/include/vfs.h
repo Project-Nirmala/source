@@ -14,7 +14,7 @@ struct blkdev;
 #define M_SVTX 01000
 #define PATH_MAX 1024
 
-enum vtype { VREG = 1, VDIR, VCHR, VPIPE, VBLK };
+enum vtype { VREG = 1, VDIR, VCHR, VPIPE, VBLK, VLNK };
 
 struct vnode;
 
@@ -40,6 +40,8 @@ struct fsops {
     int (*statfs)(struct vnode *vn, struct vstatfs *out);
     int (*settime)(struct vnode *vn, uint32_t mtime);
     int (*setattr)(struct vnode *vn, uint32_t mode, uint32_t uid, uint32_t gid);
+    int (*link)(struct vnode *dir, const char *name, struct vnode *target);
+    int (*symlink)(struct vnode *dir, const char *name, const char *target);
 };
 
 struct vnode {
@@ -69,6 +71,10 @@ int           vfs_create(const char *path, struct vnode *cwd, uint32_t mode, int
 int           vfs_mkdir(const char *path, struct vnode *cwd, uint32_t mode);
 int           vfs_unlink(const char *path, struct vnode *cwd);
 int           vfs_rmdir(const char *path, struct vnode *cwd);
+int           vfs_link(const char *from, const char *to, struct vnode *cwd);
+int           vfs_symlink(const char *target, const char *path, struct vnode *cwd);
+long          vfs_readlink(const char *path, struct vnode *cwd, char *buf, size_t n);
+int           vfs_lookup_nofollow(const char *path, struct vnode *cwd, struct vnode **out);
 int           vfs_rename(const char *from, const char *to, struct vnode *cwd);
 int           vfs_truncate(struct vnode *vn, uint64_t size);
 int           vfs_statfs(struct vnode *vn, struct vstatfs *out);

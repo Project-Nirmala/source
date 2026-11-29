@@ -209,36 +209,76 @@ static int step(struct vnode *dir, const char *name, struct vnode **out)
     return dir->fs->lookup(dir, name, out);
 }
 
-int vfs_lookup(const char *path, struct vnode *cwd, struct vnode **out)
+static int walk(const char *path, struct vnode *cwd, int follow, struct vnode **out)
 {
-    struct vnode *cur = path[0] == '/' ? root_vnode : cwd;
-    char comp[NAME_MAX + 1];
+    char buf[PATH_MAX], tgt[PATH_MAX], comp[NAME_MAX + 1];
+    struct vnode *cur = path[0] == '/' ? root_vnode : cwd, *prev;
+    size_t len = strlen(path), n;
+    const char *p;
+    int links = 0, r;
 
-    if (!cur)
+    if (!cur || !len)
         return -ENOENT;
-    if (!path[0])
-        return -ENOENT;
-    while (*path) {
-        size_t n = 0;
-        int r;
-
-        while (*path == '/')
-            path++;
-        if (!*path)
+    if (len >= PATH_MAX)
+        return -ENAMETOOLONG;
+    memcpy(buf, path, len + 1);
+    p = buf;
+    while (*p) {
+        while (*p == '/')
+            p++;
+        if (!*p)
             break;
-        while (path[n] && path[n] != '/')
-            n++;
+        for (n = 0; p[n] && p[n] != '/'; n++)
+            ;
         if (n > NAME_MAX)
             return -ENAMETOOLONG;
-        memcpy(comp, path, n);
+        memcpy(comp, p, n);
         comp[n] = 0;
-        path += n;
+        p += n;
+        prev = cur;
         r = step(cur, comp, &cur);
         if (r < 0)
             return r;
+        if (cur->type == VLNK) {
+            const char *rest = p;
+            long tl;
+
+            while (*rest == '/')
+                rest++;
+            if (!*rest && !follow)
+                break;
+            if (++links > 8)
+                return -ELOOP;
+            tl = cur->ops->read(cur, 0, tgt, PATH_MAX - 1);
+            if (tl < 0)
+                return (int)tl;
+            if (tl == 0)
+                return -ENOENT;
+            tgt[tl] = 0;
+            n = strlen(rest);
+            if ((size_t)tl + 1 + n >= PATH_MAX)
+                return -ENAMETOOLONG;
+            if (n) {
+                tgt[tl] = '/';
+                memcpy(tgt + tl + 1, rest, n + 1);
+            }
+            memcpy(buf, tgt, strlen(tgt) + 1);
+            p = buf;
+            cur = tgt[0] == '/' ? root_vnode : prev;
+        }
     }
     *out = cur;
     return 0;
+}
+
+int vfs_lookup(const char *path, struct vnode *cwd, struct vnode **out)
+{
+    return walk(path, cwd, 1, out);
+}
+
+int vfs_lookup_nofollow(const char *path, struct vnode *cwd, struct vnode **out)
+{
+    return walk(path, cwd, 0, out);
 }
 
 static int lookup_parent(const char *path, struct vnode *cwd, struct vnode **dir, char *name)
@@ -294,6 +334,11 @@ int vfs_create(const char *path, struct vnode *cwd, uint32_t mode, int excl, str
     if (r == 0) {
         if (excl)
             return -EEXIST;
+        if (v->type == VLNK) {
+            r = vfs_lookup(path, cwd, &v);
+            if (r < 0)
+                return r;
+        }
         if (v->type == VDIR)
             return -EISDIR;
         *out = v;
@@ -346,6 +391,60 @@ int vfs_unlink(const char *path, struct vnode *cwd)
 int vfs_rmdir(const char *path, struct vnode *cwd)
 {
     return remove_path(path, cwd, 1);
+}
+
+int vfs_link(const char *from, const char *to, struct vnode *cwd)
+{
+    struct vnode *src, *dir;
+    char name[NAME_MAX + 1];
+    int r = vfs_lookup_nofollow(from, cwd, &src);
+
+    if (r < 0)
+        return r;
+    if (src->type == VDIR)
+        return -EPERM;
+    r = lookup_parent(to, cwd, &dir, name);
+    if (r == -EEXIST)
+        return -EEXIST;
+    if (r < 0)
+        return r;
+    if (dir->fs != src->fs || !dir->fs->link)
+        return src->fs == dir->fs ? -EPERM : -EXDEV;
+    if (vfs_perm(dir, VP_W | VP_X) < 0)
+        return -EACCES;
+    return dir->fs->link(dir, name, src);
+}
+
+int vfs_symlink(const char *target, const char *path, struct vnode *cwd)
+{
+    struct vnode *dir;
+    char name[NAME_MAX + 1];
+    int r;
+
+    if (!target[0])
+        return -ENOENT;
+    r = lookup_parent(path, cwd, &dir, name);
+    if (r == -EEXIST)
+        return -EEXIST;
+    if (r < 0)
+        return r;
+    if (!dir->fs->symlink)
+        return -EPERM;
+    if (vfs_perm(dir, VP_W | VP_X) < 0)
+        return -EACCES;
+    return dir->fs->symlink(dir, name, target);
+}
+
+long vfs_readlink(const char *path, struct vnode *cwd, char *buf, size_t n)
+{
+    struct vnode *v;
+    int r = vfs_lookup_nofollow(path, cwd, &v);
+
+    if (r < 0)
+        return r;
+    if (v->type != VLNK)
+        return -EINVAL;
+    return v->ops->read(v, 0, buf, n);
 }
 
 int vfs_rename(const char *from, const char *to, struct vnode *cwd)

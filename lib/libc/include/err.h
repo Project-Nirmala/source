@@ -12,4 +12,6 @@ void verrx(int code, const char *fmt, va_list ap);
 void vwarn(const char *fmt, va_list ap);
 void vwarnx(const char *fmt, va_list ap);
 
+void warnc(int code, const char *fmt, ...);
+void errc(int eval, int code, const char *fmt, ...);
 #endif

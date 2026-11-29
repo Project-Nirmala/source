@@ -116,8 +116,8 @@ LIBC_A   := $(BUILD)/lib/libc/libc.a
 CRT0     := $(BUILD)/lib/libc/crt0.o
 MPROGS   := bin/nirmake bin/nirld bin/nircc bin/gpmd
 CPROGS   := bin/install
-ALIASES  := bin/make:bin/nirmake bin/ld:bin/nirld bin/[:bin/test bin/poweroff:bin/reboot bin/halt:bin/reboot bin/swapoff:bin/swapon
-ROOTBINS := $(addprefix $(BUILD)/rootfs/,$(PROGS) $(MPROGS) $(CPROGS)) $(BUILD)/rootfs/bin/dash $(BUILD)/rootfs/bin/cc $(SBASE_ROOT)
+ALIASES  := bin/make:bin/nirmake bin/ld:bin/nirld bin/[:bin/test bin/poweroff:bin/reboot bin/halt:bin/reboot bin/swapoff:bin/swapon bin/gunzip:bin/gzip bin/zcat:bin/gzip
+ROOTBINS := $(addprefix $(BUILD)/rootfs/,$(PROGS) $(MPROGS) $(CPROGS)) $(BUILD)/rootfs/bin/dash $(BUILD)/rootfs/bin/awk $(BUILD)/rootfs/bin/diff $(BUILD)/rootfs/bin/patch $(BUILD)/rootfs/bin/gzip $(BUILD)/rootfs/bin/cc $(SBASE_ROOT)
 ROOTETC  := $(patsubst rootfs/%,$(BUILD)/rootfs/%,$(shell find rootfs -type f)) $(BUILD)/rootfs/usr/share/doc/LICENSE \
             $(BUILD)/rootfs/usr/lib/crt0.o $(BUILD)/rootfs/usr/lib/libc.a \
             $(BUILD)/rootfs/usr/share/examples/hello/hello.o $(BUILD)/rootfs/usr/include/.installed \
@@ -208,6 +208,32 @@ $(BUILD)/rootfs/bin/dash: scripts/build-dash.sh $(CRT0) $(LIBC_A) $(wildcard lib
 	@mkdir -p $(dir $@)
 	$(Q)LIBC_A=$(abspath $(LIBC_A)) CRT0=$(abspath $(CRT0)) scripts/build-dash.sh . $(BUILD)/dash >/dev/null
 	$(Q)cp $(BUILD)/dash/dash $@
+
+$(BUILD)/rootfs/bin/awk: scripts/build-awk.sh $(CRT0) $(LIBC_A) $(wildcard lib/libc/include/*.h)
+	$(LOG) "AWK" "$@"
+	@mkdir -p $(dir $@)
+	$(Q)LIBC_A=$(abspath $(LIBC_A)) CRT0=$(abspath $(CRT0)) scripts/build-awk.sh . $(BUILD)/awk >/dev/null
+	$(Q)cp $(BUILD)/awk/awk $@
+
+$(BUILD)/rootfs/bin/gzip: scripts/build-gzip.sh bin/gzip/gzip.c $(CRT0) $(LIBC_A) $(wildcard lib/libc/include/*.h)
+	$(LOG) "GZIP" "$@"
+	@mkdir -p $(dir $@)
+	$(Q)LIBC_A=$(abspath $(LIBC_A)) CRT0=$(abspath $(CRT0)) scripts/build-gzip.sh . $(BUILD)/gzip >/dev/null
+	$(Q)cp $(BUILD)/gzip/gzip $@
+
+$(BUILD)/bsdtools/.built: scripts/build-bsdtools.sh scripts/bsd-compat/bsd.h $(CRT0) $(LIBC_A) $(wildcard lib/libc/include/*.h)
+	$(LOG) "BSDTOOLS" "$(BUILD)/bsdtools"
+	@mkdir -p $(BUILD)/bsdtools
+	$(Q)LIBC_A=$(abspath $(LIBC_A)) CRT0=$(abspath $(CRT0)) scripts/build-bsdtools.sh . $(BUILD)/bsdtools >/dev/null
+	@touch $@
+
+$(BUILD)/rootfs/bin/diff: $(BUILD)/bsdtools/.built
+	@mkdir -p $(dir $@)
+	$(Q)cp $(BUILD)/bsdtools/diff.bin $@
+
+$(BUILD)/rootfs/bin/patch: $(BUILD)/bsdtools/.built
+	@mkdir -p $(dir $@)
+	$(Q)cp $(BUILD)/bsdtools/patch.bin $@
 
 ifeq ($(CONFIG_SBASE),y)
 $(BUILD)/sbase/.built: scripts/build-sbase.sh $(CRT0) $(LIBC_A) $(wildcard lib/libc/include/*.h)

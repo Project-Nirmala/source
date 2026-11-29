@@ -53,4 +53,26 @@ char *realpath(const char *path, char *resolved);
 int mkstemp(char *tmpl);
 char *mkdtemp(char *tmpl);
 
+unsigned long long strtoull(const char *s, char **end, int base);
+
+#define MB_CUR_MAX 1
+int mblen(const char *s, size_t n);
+int mbtowc(wchar_t *wc, const char *s, size_t n);
+int wctomb(char *s, wchar_t wc);
+void *reallocarray(void *p, size_t n, size_t size);
+void *recallocarray(void *p, size_t oldn, size_t newn, size_t size);
+long long strtonum(const char *s, long long min, long long max, const char **errstr);
+const char *getprogname(void);
+void setprogname(const char *name);
+typedef struct { int quot, rem; } div_t;
+typedef struct { long quot, rem; } ldiv_t;
+typedef struct { long long quot, rem; } lldiv_t;
+div_t   div(int num, int den);
+ldiv_t  ldiv(long num, long den);
+lldiv_t lldiv(long long num, long long den);
+long long atoll(const char *s);
+float   strtof(const char *s, char **end);
+long double strtold(const char *s, char **end);
+size_t  mbstowcs(wchar_t *dst, const char *src, size_t n);
+size_t  wcstombs(char *dst, const wchar_t *src, size_t n);
 #endif

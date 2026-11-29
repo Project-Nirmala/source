@@ -300,21 +300,138 @@ int unsetenv(const char *name)
 
 unsigned long strtoul(const char *s, char **end, int base)
 {
-    return (unsigned long)strtol(s, end, base);
+    const char *p = s, *start;
+    unsigned long v = 0, lim;
+    int neg = 0, any = 0, ovf = 0, d;
+
+    while (*p == ' ' || (*p >= '\t' && *p <= '\r'))
+        p++;
+    if (*p == '-' || *p == '+')
+        neg = *p++ == '-';
+    if ((base == 0 || base == 16) && p[0] == '0' && (p[1] == 'x' || p[1] == 'X') &&
+        ((p[2] >= '0' && p[2] <= '9') || ((p[2] | 32) >= 'a' && (p[2] | 32) <= 'f'))) {
+        p += 2;
+        base = 16;
+    } else if (base == 0) {
+        base = p[0] == '0' ? 8 : 10;
+    }
+    start = p;
+    lim = (unsigned long)-1 / (unsigned long)base;
+    for (;; p++) {
+        if (*p >= '0' && *p <= '9')
+            d = *p - '0';
+        else if ((*p | 32) >= 'a' && (*p | 32) <= 'z')
+            d = (*p | 32) - 'a' + 10;
+        else
+            break;
+        if (d >= base)
+            break;
+        any = 1;
+        if (v > lim || (v == lim && (unsigned long)d > (unsigned long)-1 % (unsigned long)base))
+            ovf = 1;
+        else
+            v = v * (unsigned long)base + (unsigned long)d;
+    }
+    (void)start;
+    if (end)
+        *end = (char *)(any ? p : s);
+    if (ovf) {
+        errno = ERANGE;
+        return (unsigned long)-1;
+    }
+    return neg ? 0UL - v : v;
+}
+
+static int ci_match(const char *p, const char *w)
+{
+    while (*w) {
+        if ((*p | 32) != *w)
+            return 0;
+        p++;
+        w++;
+    }
+    return 1;
 }
 
 double strtod(const char *s, char **end)
 {
     const char *p = s;
-    int neg = 0, digits = 0, ndig = 0;
+    int neg = 0, digits = 0, ndig = 0, dropped = 0;
     unsigned long long mant = 0;
     long exp10 = 0;
-    double v, scale = 1.0;
+    long double v;
 
-    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r' || *p == '\f' || *p == '\v')
+    while (*p == ' ' || (*p >= '\t' && *p <= '\r'))
         p++;
     if (*p == '-' || *p == '+')
         neg = *p++ == '-';
+    if ((*p | 32) == 'i' && ci_match(p, "inf")) {
+        p += ci_match(p, "infinity") ? 8 : 3;
+        if (end)
+            *end = (char *)p;
+        return neg ? -__builtin_inf() : __builtin_inf();
+    }
+    if ((*p | 32) == 'n' && ci_match(p, "nan")) {
+        p += 3;
+        if (*p == '(') {
+            const char *q = p + 1;
+
+            while ((*q >= '0' && *q <= '9') || ((*q | 32) >= 'a' && (*q | 32) <= 'z') || *q == '_')
+                q++;
+            if (*q == ')')
+                p = q + 1;
+        }
+        if (end)
+            *end = (char *)p;
+        return neg ? -__builtin_nan("") : __builtin_nan("");
+    }
+    if (p[0] == '0' && (p[1] | 32) == 'x' && (((p[2] | 32) >= 'a' && (p[2] | 32) <= 'f') ||
+        (p[2] >= '0' && p[2] <= '9') || p[2] == '.')) {
+        long bexp = 0;
+        long double hv = 0;
+
+        p += 2;
+        for (; (*p >= '0' && *p <= '9') || ((*p | 32) >= 'a' && (*p | 32) <= 'f'); p++, digits++)
+            hv = hv * 16 + (*p <= '9' ? *p - '0' : (*p | 32) - 'a' + 10);
+        if (*p == '.') {
+            p++;
+            for (; (*p >= '0' && *p <= '9') || ((*p | 32) >= 'a' && (*p | 32) <= 'f'); p++, digits++) {
+                hv = hv * 16 + (*p <= '9' ? *p - '0' : (*p | 32) - 'a' + 10);
+                bexp -= 4;
+            }
+        }
+        if (!digits) {
+            if (end)
+                *end = (char *)s;
+            return 0.0;
+        }
+        if ((*p | 32) == 'p') {
+            const char *q = p + 1;
+            int eneg = 0;
+            long e = 0;
+
+            if (*q == '-' || *q == '+')
+                eneg = *q++ == '-';
+            if (*q >= '0' && *q <= '9') {
+                for (; *q >= '0' && *q <= '9'; q++)
+                    if (e < 100000)
+                        e = e * 10 + (*q - '0');
+                bexp += eneg ? -e : e;
+                p = q;
+            }
+        }
+        while (bexp > 0 && hv < 1e4000L) {
+            hv *= 2;
+            bexp--;
+        }
+        while (bexp < 0 && hv > 1e-4000L) {
+            hv /= 2;
+            bexp++;
+        }
+        if (end)
+            *end = (char *)p;
+        return neg ? -(double)hv : (double)hv;
+    }
     for (; *p >= '0' && *p <= '9'; p++, digits++) {
         if (ndig < 19) {
             mant = mant * 10 + (unsigned)(*p - '0');
@@ -322,6 +439,8 @@ double strtod(const char *s, char **end)
                 ndig++;
         } else {
             exp10++;
+            if (*p != '0')
+                dropped = 1;
         }
     }
     if (*p == '.') {
@@ -332,6 +451,8 @@ double strtod(const char *s, char **end)
                 exp10--;
                 if (mant)
                     ndig++;
+            } else if (*p != '0') {
+                dropped = 1;
             }
         }
     }
@@ -355,23 +476,41 @@ double strtod(const char *s, char **end)
             p = q;
         }
     }
-    v = (double)mant;
-    if (exp10 < 0) {
-        long n = -exp10;
-
-        for (; n > 0 && scale < 1e300; n--)
-            scale *= 10.0;
-        v = n > 0 ? 0.0 : v / scale;
-    } else if (exp10 > 0) {
+    if (dropped)
+        mant |= 1;
+    v = (long double)mant;
+    if (mant && exp10 > 0) {
+        long double sc = 1.0L, b = 10.0L;
         long n = exp10;
 
-        for (; n > 0 && scale < 1e300; n--)
-            scale *= 10.0;
-        v = n > 0 ? v * 1e300 * 1e300 : v * scale;
+        if (n > 5000)
+            n = 5000;
+        for (; n; n >>= 1, b *= b)
+            if (n & 1)
+                sc *= b;
+        v *= sc;
+    } else if (mant && exp10 < 0) {
+        long double sc = 1.0L, b = 10.0L;
+        long n = -exp10;
+
+        if (n > 5000)
+            n = 5000;
+        for (; n; n >>= 1, b *= b)
+            if (n & 1)
+                sc *= b;
+        v /= sc;
     }
     if (end)
         *end = (char *)p;
-    return neg ? -v : v;
+    if (v > 1.7976931348623157e308L) {
+        errno = ERANGE;
+        return neg ? -__builtin_inf() : __builtin_inf();
+    }
+    if (mant && v < 4.9406564584124654e-324L / 2) {
+        errno = ERANGE;
+        return neg ? -0.0 : 0.0;
+    }
+    return neg ? -(double)v : (double)v;
 }
 
 double atof(const char *s)

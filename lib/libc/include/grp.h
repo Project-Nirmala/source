@@ -13,4 +13,7 @@ struct group {
 struct group *getgrnam(const char *name);
 struct group *getgrgid(gid_t gid);
 
+void setgrent(void);
+void endgrent(void);
+struct group *getgrent(void);
 #endif

@@ -69,4 +69,5 @@ int sigsuspend(const sigset_t *mask);
 #define SA_RESTART  0x10000000
 #define SA_NOCLDSTOP 1
 
+typedef void (*sig_t)(int);
 #endif

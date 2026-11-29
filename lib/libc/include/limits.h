@@ -28,4 +28,19 @@
 
 #define SSIZE_MAX 0x7fffffffffffffffL
 
+#ifndef LLONG_MAX
+#define LLONG_MAX 9223372036854775807LL
+#endif
+#ifndef LLONG_MIN
+#define LLONG_MIN (-LLONG_MAX - 1LL)
+#endif
+#ifndef ULLONG_MAX
+#define ULLONG_MAX 18446744073709551615ULL
+#endif
+#ifndef WORD_BIT
+#define WORD_BIT 32
+#endif
+#ifndef LONG_BIT
+#define LONG_BIT 64
+#endif
 #endif

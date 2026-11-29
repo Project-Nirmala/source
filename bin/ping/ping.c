@@ -47,7 +47,7 @@ int main(int argc, char **argv)
     }
     memset(&sa, 0, sizeof(sa));
     sa.sin_family = AF_INET;
-    sa.sin_addr = ip;
+    sa.sin_addr.s_addr = ip;
     printf("PING %s (%u.%u.%u.%u)\n", argv[1], ip & 255, ip >> 8 & 255, ip >> 16 & 255, ip >> 24);
     for (i = 0; i < count; i++) {
         long t0, r;

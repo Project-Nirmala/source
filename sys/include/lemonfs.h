@@ -17,9 +17,11 @@
 #define LEMON_IFMT  0170000u
 #define LEMON_IFDIR 0040000u
 #define LEMON_IFREG 0100000u
+#define LEMON_IFLNK 0120000u
 
 #define LEMON_DT_DIR 4
 #define LEMON_DT_REG 8
+#define LEMON_DT_LNK 10
 
 struct lemon_sb {
     char     magic[8];

@@ -37,6 +37,8 @@ int     truncate(const char *path, off_t len);
 int     ftruncate(int fd, off_t len);
 int     access(const char *path, int mode);
 void    sync(void);
+int     fsync(int fd);
+int     fdatasync(int fd);
 uid_t   getuid(void);
 uid_t   geteuid(void);
 gid_t   getgid(void);
@@ -89,4 +91,11 @@ int killpg(pid_t pgrp, int sig);
 ssize_t pread(int fd, void *buf, size_t n, off_t off);
 ssize_t pwrite(int fd, const void *buf, size_t n, off_t off);
 
+#define F_ULOCK 0
+#define F_LOCK  1
+#define F_TLOCK 2
+#define F_TEST  3
+int lockf(int fd, int cmd, off_t len);
+
+extern int optreset;
 #endif

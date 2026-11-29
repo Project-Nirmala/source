@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
+#include <stdint.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <errno.h>
@@ -14,6 +15,8 @@
 #define F_UNBUF    0x10
 #define F_STATIC   0x20
 #define F_USERBUF  0x40
+#define F_AUTO     0x80
+#define F_LINE     0x100
 
 struct _FILE {
     int            fd;
@@ -27,13 +30,13 @@ struct _FILE {
     struct _FILE  *next;
 };
 
-static FILE f_stdin  = { 0, F_READ | F_STATIC, 0, 0, 0, 0, 0, -1, 0, 0 };
-static FILE f_stdout = { 1, F_WRITE | F_UNBUF | F_STATIC, 0, 0, 0, 0, 0, -1, 0, 0 };
 static FILE f_stderr = { 2, F_WRITE | F_UNBUF | F_STATIC, 0, 0, 0, 0, 0, -1, 0, 0 };
+static FILE f_stdout = { 1, F_WRITE | F_AUTO | F_STATIC, 0, 0, 0, 0, 0, -1, 0, &f_stderr };
+static FILE f_stdin  = { 0, F_READ | F_STATIC, 0, 0, 0, 0, 0, -1, 0, &f_stdout };
 FILE *stdin  = &f_stdin;
 FILE *stdout = &f_stdout;
 FILE *stderr = &f_stderr;
-static FILE *open_files;
+static FILE *open_files = &f_stdin;
 
 static int write_all(int fd, const void *p, size_t n)
 {
@@ -247,6 +250,11 @@ size_t fwrite(const void *vbuf, size_t size, size_t n, FILE *f)
         errno = EBADF;
         return 0;
     }
+    if (f->flags & F_AUTO) {
+        f->flags &= ~F_AUTO;
+        if (isatty(f->fd))
+            f->flags |= F_LINE;
+    }
     if ((f->rlen > f->rpos || f->ungot >= 0) && drop_input(f) < 0) {
         f->flags |= F_ERR;
         return 0;
@@ -285,6 +293,8 @@ size_t fwrite(const void *vbuf, size_t size, size_t n, FILE *f)
         if (f->wlen == f->bufsize && flush_out(f))
             return 0;
     }
+    if ((f->flags & F_LINE) && memchr(vbuf, '\n', size * n) && flush_out(f))
+        return 0;
     return n;
 }
 
@@ -410,7 +420,9 @@ int setvbuf(FILE *f, char *buf, int mode, size_t size)
         f->flags |= F_UNBUF;
         return 0;
     }
-    f->flags &= ~F_UNBUF;
+    f->flags &= ~(F_UNBUF | F_AUTO | F_LINE);
+    if (mode == _IOLBF)
+        f->flags |= F_LINE;
     if (buf && size > 0) {
         f->buf = (unsigned char *)buf;
         f->bufsize = size;
@@ -473,6 +485,34 @@ FILE *fopen(const char *path, const char *mode)
     f = new_file(fd, fflags);
     if (!f)
         close(fd);
+    return f;
+}
+
+FILE *freopen(const char *path, const char *mode, FILE *f)
+{
+    int oflags, fflags, fd;
+
+    if (!path || parse_mode(mode, &oflags, &fflags) < 0) {
+        errno = EINVAL;
+        return NULL;
+    }
+    fflush(f);
+    fd = open(path, oflags, 0666);
+    if (fd < 0) {
+        close(f->fd);
+        return NULL;
+    }
+    if (fd != f->fd) {
+        if (dup2(fd, f->fd) < 0) {
+            close(fd);
+            return NULL;
+        }
+        close(fd);
+    }
+    release_buf(f);
+    f->rpos = f->rlen = f->wlen = 0;
+    f->ungot = -1;
+    f->flags = (f->flags & (F_STATIC | F_UNBUF)) | fflags;
     return f;
 }
 
@@ -675,10 +715,40 @@ static void out_num(struct out *o, unsigned long v, unsigned base, int upper, in
     out_field(o, tmp, (size_t)len, width, left, zero && !left ? '0' : ' ');
 }
 
+int __fmt_double(char *out, double v, int conv, int prec, int alt);
+
+static void out_double(struct out *o, double d, int conv, int width, int prec, int left, int zero,
+                       int plus, int space, int alt)
+{
+    char buf[1700];
+    uint64_t u;
+    int n, neg, digit;
+    char sign = 0;
+
+    memcpy(&u, &d, sizeof(u));
+    neg = (int)(u >> 63);
+    n = __fmt_double(buf + 1, d, conv, prec, alt);
+    sign = neg ? '-' : plus ? '+' : space ? ' ' : 0;
+    digit = buf[1] >= '0' && buf[1] <= '9';
+    if (zero && !left && digit && width > n + (sign ? 1 : 0)) {
+        if (sign)
+            out_char(o, sign);
+        pad(o, width - n - (sign ? 1 : 0), '0');
+        out_field(o, buf + 1, (size_t)n, 0, 0, ' ');
+        return;
+    }
+    if (sign) {
+        buf[0] = sign;
+        out_field(o, buf, (size_t)n + 1, width, left, ' ');
+    } else {
+        out_field(o, buf + 1, (size_t)n, width, left, ' ');
+    }
+}
+
 static void format(struct out *o, const char *fmt, va_list ap)
 {
     for (; *fmt; fmt++) {
-        int lmod = 0, left = 0, zero = 0, width = 0, prec = -1;
+        int lmod = 0, left = 0, zero = 0, width = 0, prec = -1, plus = 0, space = 0, alt = 0, ldbl = 0;
 
         if (*fmt != '%') {
             out_char(o, *fmt);
@@ -690,6 +760,12 @@ static void format(struct out *o, const char *fmt, va_list ap)
                 left = 1;
             else if (*fmt == '0')
                 zero = 1;
+            else if (*fmt == '+')
+                plus = 1;
+            else if (*fmt == ' ')
+                space = 1;
+            else if (*fmt == '#')
+                alt = 1;
             else
                 break;
         }
@@ -715,9 +791,11 @@ static void format(struct out *o, const char *fmt, va_list ap)
                     prec = prec * 10 + (*fmt++ - '0');
             }
         }
-        while (*fmt == 'l' || *fmt == 'z' || *fmt == 'h' || *fmt == 'j' || *fmt == 't') {
+        while (*fmt == 'l' || *fmt == 'z' || *fmt == 'h' || *fmt == 'j' || *fmt == 't' || *fmt == 'L') {
             if (*fmt == 'l' || *fmt == 'z' || *fmt == 'j' || *fmt == 't')
                 lmod = 1;
+            if (*fmt == 'L')
+                ldbl = 1;
             fmt++;
         }
         switch (*fmt) {
@@ -743,7 +821,7 @@ static void format(struct out *o, const char *fmt, va_list ap)
             long v = lmod ? va_arg(ap, long) : va_arg(ap, int);
 
             out_num(o, v < 0 ? 0UL - (unsigned long)v : (unsigned long)v, 10, 0, v < 0,
-                    width, prec, left, zero, NULL);
+                    width, prec, left, zero, v < 0 ? NULL : plus ? "+" : space ? " " : NULL);
             break;
         }
         case 'u':
@@ -751,16 +829,22 @@ static void format(struct out *o, const char *fmt, va_list ap)
                     width, prec, left, zero, NULL);
             break;
         case 'x':
-            out_num(o, lmod ? va_arg(ap, unsigned long) : va_arg(ap, unsigned), 16, 0, 0,
-                    width, prec, left, zero, NULL);
-            break;
         case 'X':
-            out_num(o, lmod ? va_arg(ap, unsigned long) : va_arg(ap, unsigned), 16, 1, 0,
-                    width, prec, left, zero, NULL);
+        case 'o': {
+            unsigned long v = lmod ? va_arg(ap, unsigned long) : va_arg(ap, unsigned);
+
+            out_num(o, v, *fmt == 'o' ? 8 : 16, *fmt == 'X', 0, width, prec, left, zero,
+                    alt && v ? (*fmt == 'x' ? "0x" : *fmt == 'X' ? "0X" : "0") : NULL);
             break;
-        case 'o':
-            out_num(o, lmod ? va_arg(ap, unsigned long) : va_arg(ap, unsigned), 8, 0, 0,
-                    width, prec, left, zero, NULL);
+        }
+        case 'f':
+        case 'F':
+        case 'e':
+        case 'E':
+        case 'g':
+        case 'G':
+            out_double(o, ldbl ? (double)va_arg(ap, long double) : va_arg(ap, double), *fmt, width,
+                       prec, left, zero, plus, space, alt);
             break;
         case 'p':
             out_num(o, (unsigned long)va_arg(ap, void *), 16, 0, 0, width, prec, left, zero, "0x");

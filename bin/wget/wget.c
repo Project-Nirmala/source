@@ -38,7 +38,7 @@ int main(int argc, char **argv)
     memset(&sa, 0, sizeof(sa));
     sa.sin_family = AF_INET;
     sa.sin_port = htons(port);
-    sa.sin_addr = ip;
+    sa.sin_addr.s_addr = ip;
     if (fd < 0 || connect(fd, &sa, sizeof(sa)) < 0) {
         fprintf(stderr, "wget: cannot connect to %s\n", host);
         return 1;

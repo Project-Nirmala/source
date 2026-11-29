@@ -14,6 +14,7 @@
 #define _IOLBF   1
 #define _IONBF   2
 
+#define FOPEN_MAX 16
 typedef struct _FILE FILE;
 
 extern FILE *stdin;
@@ -22,6 +23,7 @@ extern FILE *stderr;
 
 FILE  *fopen(const char *path, const char *mode);
 FILE  *fdopen(int fd, const char *mode);
+FILE  *freopen(const char *path, const char *mode, FILE *f);
 FILE  *popen(const char *cmd, const char *mode);
 int    fclose(FILE *f);
 int    pclose(FILE *f);
@@ -66,4 +68,12 @@ int vsnprintf(char *buf, size_t size, const char *fmt, va_list ap);
 int sscanf(const char *s, const char *fmt, ...);
 int vsscanf(const char *s, const char *fmt, va_list ap);
 
+int     fseeko(FILE *f, off_t off, int whence);
+off_t   ftello(FILE *f);
+FILE   *tmpfile(void);
+int     asprintf(char **out, const char *fmt, ...);
+int     vasprintf(char **out, const char *fmt, va_list ap);
+ssize_t getdelim(char **line, size_t *n, int delim, FILE *f);
+
+char *fgetln(FILE *f, size_t *len);
 #endif

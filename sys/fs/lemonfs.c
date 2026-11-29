@@ -44,7 +44,7 @@ static struct vnode *vnode_for(uint32_t ino, struct vnode *parent, const char *n
     v = kzalloc(sizeof(*v));
     if (!v)
         return NULL;
-    v->type = (ip.mode & LEMON_IFMT) == LEMON_IFDIR ? VDIR : VREG;
+    v->type = (ip.mode & LEMON_IFMT) == LEMON_IFDIR ? VDIR : (ip.mode & LEMON_IFMT) == LEMON_IFLNK ? VLNK : VREG;
     v->ops = &lemon_vnops;
     v->fs = &lemon_fsops;
     v->ino = ino;
@@ -70,7 +70,7 @@ static void inode_drop(uint32_t ino)
     icache[ino] = NULL;
     if (!v)
         return;
-    if (v->type == VREG)
+    if (v->type != VDIR)
         kfree(v);
     else
         v->priv = NULL;
@@ -166,15 +166,96 @@ static int lemon_create(struct vnode *dir, const char *name, uint32_t mode, int 
     return 0;
 }
 
+static int lemon_symlink(struct vnode *dir, const char *name, const char *target)
+{
+    uint32_t ino;
+    size_t n = strlen(target);
+    int type, r;
+
+    if (!dir->priv)
+        return -ENOENT;
+    if (n >= PATH_MAX)
+        return -ENAMETOOLONG;
+    r = lemon_dir_lookup(&L, ino_of(dir), name, &ino, &type);
+    if (r == 0)
+        return -EEXIST;
+    if (r != -ENOENT)
+        return r;
+    r = lemon_ialloc(&L, LEMON_IFLNK | 0777, &ino);
+    if (r < 0)
+        return r;
+    if (lemon_write(&L, ino, 0, target, n) != (long)n) {
+        lemon_ifree(&L, ino);
+        return -ENOSPC;
+    }
+    r = lemon_dir_add(&L, ino_of(dir), name, ino, LEMON_DT_LNK);
+    if (r < 0) {
+        lemon_ifree(&L, ino);
+        return r;
+    }
+    if (curproc) {
+        struct lemon_inode nip;
+
+        if (lemon_iget(&L, ino, &nip) == 0) {
+            nip.uid = curproc->uid;
+            nip.gid = curproc->gid;
+            lemon_iput(&L, ino, &nip);
+        }
+    }
+    dir->mtime = lemon_now();
+    return 0;
+}
+
 static void release_entry(uint32_t ino)
 {
+    struct lemon_inode ip;
     struct vnode *v = icache[ino];
+
+    if (lemon_iget(&L, ino, &ip) == 0 && ip.nlink > 1) {
+        ip.nlink--;
+        ip.ctime = lemon_now();
+        lemon_iput(&L, ino, &ip);
+        if (v)
+            v->nlink = ip.nlink;
+        return;
+    }
 
     if (v && v->refs > 0) {
         v->nlink = 0;
         return;
     }
     inode_drop(ino);
+}
+
+static int lemon_link(struct vnode *dir, const char *name, struct vnode *target)
+{
+    struct lemon_inode ip;
+    uint32_t ino, tino = ino_of(target);
+    int type, r;
+
+    if (!dir->priv || !target->priv)
+        return -ENOENT;
+    if (target->type != VREG && target->type != VLNK)
+        return -EPERM;
+    r = lemon_dir_lookup(&L, ino_of(dir), name, &ino, &type);
+    if (r == 0)
+        return -EEXIST;
+    if (r != -ENOENT)
+        return r;
+    r = lemon_iget(&L, tino, &ip);
+    if (r < 0)
+        return r;
+    if (ip.nlink >= 0xffff)
+        return -EMLINK;
+    r = lemon_dir_add(&L, ino_of(dir), name, tino, target->type == VLNK ? LEMON_DT_LNK : LEMON_DT_REG);
+    if (r < 0)
+        return r;
+    ip.nlink++;
+    ip.ctime = lemon_now();
+    lemon_iput(&L, tino, &ip);
+    target->nlink = ip.nlink;
+    dir->mtime = lemon_now();
+    return 0;
 }
 
 static int lemon_remove(struct vnode *dir, const char *name, int want_dir)
@@ -331,6 +412,8 @@ static const struct fsops lemon_fsops = {
     .statfs = lemon_statfs,
     .settime = lemon_settime,
     .setattr = lemon_setattr,
+    .link = lemon_link,
+    .symlink = lemon_symlink,
 };
 
 int lemonfs_probe(struct blkdev *dev)

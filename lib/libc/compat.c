@@ -507,17 +507,34 @@ void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off)
     void *p;
 
     (void)addr;
-    (void)prot;
-    (void)fd;
-    (void)off;
-    if (!(flags & MAP_ANONYMOUS) || !len) {
-        errno = ENOSYS;
+    if (!len) {
+        errno = EINVAL;
         return MAP_FAILED;
     }
     p = calloc(1, len);
     if (!p) {
         errno = ENOMEM;
         return MAP_FAILED;
+    }
+    if (!(flags & MAP_ANONYMOUS)) {
+        size_t got = 0;
+
+        if (fd < 0 || ((flags & MAP_SHARED) && (prot & PROT_WRITE))) {
+            free(p);
+            errno = fd < 0 ? EBADF : ENOSYS;
+            return MAP_FAILED;
+        }
+        while (got < len) {
+            ssize_t n = pread(fd, (char *)p + got, len - got, off + (off_t)got);
+
+            if (n < 0) {
+                free(p);
+                return MAP_FAILED;
+            }
+            if (n == 0)
+                break;
+            got += (size_t)n;
+        }
     }
     return p;
 }

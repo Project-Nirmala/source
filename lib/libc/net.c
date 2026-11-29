@@ -100,7 +100,7 @@ int resolve(const char *host, unsigned *ip)
     memset(&sa, 0, sizeof(sa));
     sa.sin_family = AF_INET;
     sa.sin_port = htons(53);
-    sa.sin_addr = htonl(ni.dns);
+    sa.sin_addr.s_addr = htonl(ni.dns);
     fd = socket(AF_INET, SOCK_DGRAM, 0);
     if (fd < 0)
         return -1;

@@ -265,6 +265,11 @@ int unlink(const char *path)
     return (int)fix(raw(SYS_unlink, (long)path, 0, 0));
 }
 
+int link(const char *from, const char *to)
+{
+    return (int)fix(raw(SYS_link, (long)from, (long)to, 0));
+}
+
 int rename(const char *from, const char *to)
 {
     return (int)fix(raw(SYS_rename, (long)from, (long)to, 0));
@@ -283,6 +288,16 @@ int ftruncate(int fd, off_t len)
 int access(const char *path, int mode)
 {
     return (int)fix(raw(SYS_access, (long)path, mode, 0));
+}
+
+int fsync(int fd)
+{
+    return (int)fix(raw(SYS_fsync, fd, 0, 0));
+}
+
+int fdatasync(int fd)
+{
+    return (int)fix(raw(SYS_fsync, fd, 0, 0));
 }
 
 void sync(void)
@@ -521,14 +536,12 @@ int lchown(const char *path, uid_t uid, gid_t gid)
 
 ssize_t readlink(const char *path, char *buf, size_t n)
 {
-    errno = EINVAL;
-    return -1;
+    return (ssize_t)fix(raw(SYS_readlink, (long)path, (long)buf, (long)n));
 }
 
 int symlink(const char *target, const char *path)
 {
-    errno = ENOSYS;
-    return -1;
+    return (int)fix(raw(SYS_symlink, (long)target, (long)path, 0));
 }
 
 int mknod(const char *path, mode_t mode, dev_t dev)

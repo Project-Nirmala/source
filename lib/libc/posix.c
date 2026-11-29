@@ -6,6 +6,7 @@
 #include <unistd.h>
 #include <termios.h>
 #include <poll.h>
+#include <fcntl.h>
 #include <err.h>
 #include <sys/ioctl.h>
 
@@ -93,72 +94,6 @@ int poll(struct pollfd *fds, nfds_t nfds, int timeout)
         usleep(5000);
         waited += 5;
     }
-}
-
-void vwarn(const char *fmt, va_list ap)
-{
-    fprintf(stderr, "error: ");
-    if (fmt) {
-        vfprintf(stderr, fmt, ap);
-        fprintf(stderr, ": ");
-    }
-    fprintf(stderr, "%s\n", strerror(errno));
-}
-
-void vwarnx(const char *fmt, va_list ap)
-{
-    fprintf(stderr, "error: ");
-    if (fmt)
-        vfprintf(stderr, fmt, ap);
-    fprintf(stderr, "\n");
-}
-
-void verr(int code, const char *fmt, va_list ap)
-{
-    vwarn(fmt, ap);
-    exit(code);
-}
-
-void verrx(int code, const char *fmt, va_list ap)
-{
-    vwarnx(fmt, ap);
-    exit(code);
-}
-
-void warn(const char *fmt, ...)
-{
-    va_list ap;
-
-    va_start(ap, fmt);
-    vwarn(fmt, ap);
-    va_end(ap);
-}
-
-void warnx(const char *fmt, ...)
-{
-    va_list ap;
-
-    va_start(ap, fmt);
-    vwarnx(fmt, ap);
-    va_end(ap);
-}
-
-void err(int code, const char *fmt, ...)
-{
-    va_list ap;
-
-    va_start(ap, fmt);
-    verr(code, fmt, ap);
-    va_end(ap);
-}
-
-void errx(int code, const char *fmt, ...)
-{
-    va_list ap;
-
-    va_start(ap, fmt);
-    verrx(code, fmt, ap);
-    va_end(ap);
 }
 
 #include <libgen.h>
@@ -257,12 +192,6 @@ unsigned sleep(unsigned sec)
     while (sec--)
         usleep(1000000);
     return 0;
-}
-
-int link(const char *from, const char *to)
-{
-    errno = ENOSYS;
-    return -1;
 }
 
 int chroot(const char *path)
@@ -412,12 +341,19 @@ int setpriority(int which, int who, int prio)
 
 int symlinkat(const char *target, int dirfd, const char *path)
 {
-    errno = ENOSYS;
-    return -1;
+    if (dirfd != AT_FDCWD && path[0] != '/') {
+        errno = ENOSYS;
+        return -1;
+    }
+    return symlink(target, path);
 }
 
 int linkat(int fd1, const char *p1, int fd2, const char *p2, int flags)
 {
-    errno = ENOSYS;
-    return -1;
+    (void)flags;
+    if ((fd1 != AT_FDCWD && p1[0] != '/') || (fd2 != AT_FDCWD && p2[0] != '/')) {
+        errno = ENOSYS;
+        return -1;
+    }
+    return link(p1, p2);
 }

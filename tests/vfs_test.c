@@ -104,6 +104,21 @@ int main(void)
     T(vfs_unlink("/nothing", R) == -ENOENT, "unlink missing");
     T(vfs_rmdir("/", R) == -EBUSY, "rmdir root");
 
+    { struct vnode *a, *b; struct vstatfs s0, s1;
+      wr("/h1", "linked");
+      vfs_statfs(R, &s0);
+      T(vfs_link("/h1", "/h2", R) == 0, "link file");
+      vfs_lookup("/h1", R, &a); vfs_lookup("/h2", R, &b);
+      T(a == b && a->nlink == 2, "link shares vnode, nlink 2");
+      T(vfs_link("/h1", "/h2", R) == -EEXIST, "link onto existing");
+      T(vfs_link("/nothing", "/h3", R) == -ENOENT, "link missing source");
+      T(vfs_link("/", "/h3", R) == -EPERM, "link directory");
+      T(vfs_unlink("/h1", R) == 0 && exists("/h2") && a->nlink == 1, "unlink one name keeps the other");
+      { char bb[16]; long k = vnode_read(b, 0, bb, 15); T(k == 6 && !memcmp(bb, "linked", 6), "data survives first unlink"); }
+      T(vfs_unlink("/h2", R) == 0, "unlink last name");
+      vfs_statfs(R, &s1);
+      T(s1.ffree == s0.ffree, "inode reclaimed after last link"); }
+
     { struct vnode *v; wr("/tmpfile", "still here"); vfs_lookup("/tmpfile", R, &v);
       v->refs++;
       T(vfs_unlink("/tmpfile", R) == 0 && !exists("/tmpfile"), "unlinked while open");

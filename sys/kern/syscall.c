@@ -413,7 +413,7 @@ static long sys_getdents64(uint64_t fd, uint64_t buf_uva, uint64_t count)
         h.d_ino = e->ino;
         h.d_off = (int64_t)f->off + 1;
         h.d_reclen = (uint16_t)reclen;
-        h.d_type = e->type == VDIR ? 4 : e->type == VCHR ? 2 : e->type == VBLK ? 6 : e->type == VPIPE ? 1 : 8;
+        h.d_type = e->type == VDIR ? 4 : e->type == VCHR ? 2 : e->type == VBLK ? 6 : e->type == VPIPE ? 1 : e->type == VLNK ? 10 : 8;
         memset(tmp + used, 0, reclen);
         memcpy(tmp + used, &h, sizeof(h));
         memcpy(tmp + used + DIRENT_NAME_OFF, name, nlen + 1);
@@ -556,6 +556,43 @@ static long sys_rename(uint64_t from_uva, uint64_t to_uva)
     return r < 0 ? r : vfs_rename(from, to, curproc->cwd);
 }
 
+static long sys_link(uint64_t from_uva, uint64_t to_uva)
+{
+    char from[PATH_MAX], to[PATH_MAX];
+    long r = user_path(from_uva, from);
+
+    if (r < 0)
+        return r;
+    r = user_path(to_uva, to);
+    return r < 0 ? r : vfs_link(from, to, curproc->cwd);
+}
+
+static long sys_symlink(uint64_t target_uva, uint64_t path_uva)
+{
+    char target[PATH_MAX], path[PATH_MAX];
+    long r = user_path(target_uva, target);
+
+    if (r < 0)
+        return r;
+    r = user_path(path_uva, path);
+    return r < 0 ? r : vfs_symlink(target, path, curproc->cwd);
+}
+
+static long sys_readlink(uint64_t path_uva, uint64_t buf_uva, uint64_t size)
+{
+    char path[PATH_MAX], tmp[PATH_MAX];
+    long r = user_path(path_uva, path);
+
+    if (r < 0)
+        return r;
+    if (size > PATH_MAX)
+        size = PATH_MAX;
+    r = vfs_readlink(path, curproc->cwd, tmp, size);
+    if (r <= 0)
+        return r;
+    return copy_to_user(buf_uva, tmp, (size_t)r) < 0 ? -EFAULT : r;
+}
+
 static long sys_truncate(uint64_t path_uva, int64_t len)
 {
     char path[PATH_MAX];
@@ -631,6 +668,18 @@ static long sys_stat(uint64_t path_uva, uint64_t st_uva)
     if (r < 0)
         return r;
     r = vfs_lookup(path, curproc->cwd, &vn);
+    return r < 0 ? r : put_stat(vn, st_uva);
+}
+
+static long sys_lstat(uint64_t path_uva, uint64_t st_uva)
+{
+    char path[PATH_MAX];
+    struct vnode *vn;
+    long r = user_path(path_uva, path);
+
+    if (r < 0)
+        return r;
+    r = vfs_lookup_nofollow(path, curproc->cwd, &vn);
     return r < 0 ? r : put_stat(vn, st_uva);
 }
 
@@ -925,8 +974,10 @@ void syscall_dispatch(struct trapframe *tf)
     case SYS_time:        r = sys_time(tf->rdi); break;
     case SYS_gettimeofday: r = sys_gettimeofday(tf->rdi); break;
     case SYS_utime:       r = sys_utime(tf->rdi, tf->rsi); break;
-    case SYS_stat:
-    case SYS_lstat:       r = sys_stat(tf->rdi, tf->rsi); break;
+    case SYS_stat:        r = sys_stat(tf->rdi, tf->rsi); break;
+    case SYS_lstat:       r = sys_lstat(tf->rdi, tf->rsi); break;
+    case SYS_symlink:     r = sys_symlink(tf->rdi, tf->rsi); break;
+    case SYS_readlink:    r = sys_readlink(tf->rdi, tf->rsi, tf->rdx); break;
     case SYS_fstat:       r = sys_fstat(tf->rdi, tf->rsi); break;
     case SYS_access:      r = sys_access(tf->rdi); break;
     case SYS_kill:        r = sys_kill((int64_t)tf->rdi, (int64_t)tf->rsi); break;
@@ -943,6 +994,7 @@ void syscall_dispatch(struct trapframe *tf)
     case SYS_mkdir:       r = sys_mkdir(tf->rdi, tf->rsi); break;
     case SYS_rmdir:       r = sys_rmdir(tf->rdi); break;
     case SYS_unlink:      r = sys_unlink(tf->rdi); break;
+    case SYS_link:        r = sys_link(tf->rdi, tf->rsi); break;
     case SYS_statfs:      r = sys_statfs(tf->rdi, tf->rsi); break;
     case SYS_chmod:       r = sys_chmod_path(tf->rdi, tf->rsi); break;
     case SYS_fchmod: {

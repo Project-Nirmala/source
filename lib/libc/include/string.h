@@ -37,4 +37,10 @@ char *strsignal(int sig);
 
 int ffs(int v);
 
+size_t strlcat(char *dst, const char *src, size_t size);
+char  *strsep(char **sp, const char *delim);
+size_t strnlen(const char *s, size_t max);
+
+int    strcoll(const char *a, const char *b);
+size_t strxfrm(char *dst, const char *src, size_t n);
 #endif

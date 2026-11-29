@@ -6,6 +6,8 @@ _start:
     leaq 8(%rsp), %rsi
     leaq 16(%rsp,%rdi,8), %rdx
     movq %rdx, environ(%rip)
+    movq 8(%rsp), %rax
+    movq %rax, __argv0(%rip)
     andq $-16, %rsp
     call main
     movl %eax, %edi

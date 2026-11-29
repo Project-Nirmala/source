@@ -762,7 +762,8 @@ int lemon_check(struct lemon *l, uint8_t *seen)
             continue;
         ninodes_used++;
         lemon_iget(l, ino, &ip);
-        CHK((ip.mode & LEMON_IFMT) == LEMON_IFREG || (ip.mode & LEMON_IFMT) == LEMON_IFDIR,
+        CHK((ip.mode & LEMON_IFMT) == LEMON_IFREG || (ip.mode & LEMON_IFMT) == LEMON_IFDIR ||
+            (ip.mode & LEMON_IFMT) == LEMON_IFLNK,
             "inode %u: bad mode %o\n", ino, ip.mode);
         for (i = 0; i < LEMON_NDIRECT; i++)
             if (ip.direct[i])

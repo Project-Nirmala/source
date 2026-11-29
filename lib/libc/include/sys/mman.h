@@ -18,4 +18,13 @@ void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off);
 int munmap(void *addr, size_t len);
 int mprotect(void *addr, size_t len, int prot);
 
+#define MADV_NORMAL     0
+#define MADV_RANDOM     1
+#define MADV_SEQUENTIAL 2
+#define MADV_WILLNEED   3
+#define MADV_DONTNEED   4
+#define MS_ASYNC        1
+#define MS_SYNC         4
+int madvise(void *addr, size_t len, int advice);
+int msync(void *addr, size_t len, int flags);
 #endif
