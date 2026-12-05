@@ -9,6 +9,9 @@ DB=$ROOT/var/db/nirpkg
 CACHE=$ROOT/var/cache/nirpkg
 TMPBASE=${NIRPKG_TMP:-$ROOT/var/tmp/nirpkg}
 INDEX=$DB/APPINDEX
+REPOS=${NIRPKG_REPOS:-$ROOT/etc/nirpkg.repos}
+SCRIPT_BASE=
+SCRIPT_REPO=
 FORCE=${NIRPKG_FORCE:-0}
 VISITED=
 ORDER=
@@ -54,18 +57,17 @@ fetch() {
     mv "$2.part" "$2"
 }
 
-base_url() { printf '%s' "${APPINDEX_URL%/*}"; }
-
-resolve_addr() {
-    case $1 in
-    http://*|https://*|file://*|/*) printf '%s' "$1" ;;
-    *) printf '%s/%s' "$(base_url)" "$1" ;;
-    esac
+repo_list() {
+    echo "main $APPINDEX_URL"
+    [ -f "$REPOS" ] && awk '!/^#/ && NF >= 2 { print $1, $2 }' "$REPOS"
 }
 
 index_lookup() {
     [ -f "$INDEX" ] || die "no package index, run: nirpkg update"
-    awk -v n="$1" '$1 == n { print $2, $3; exit }' "$INDEX"
+    case $1 in
+    *@*) awk -v n="${1%@*}" -v r="${1#*@}" '$1 == n && $5 == r { print $2, $3, $4, $5; exit }' "$INDEX" ;;
+    *) awk -v n="$1" '$1 == n { print $2, $3, $4, $5; exit }' "$INDEX" ;;
+    esac
 }
 
 is_installed() { [ -d "$DB/installed/$1" ]; }
@@ -75,11 +77,16 @@ installed_ver() { cat "$DB/installed/$1/version" 2>/dev/null; }
 fetch_script() {
     entry=$(index_lookup "$1")
     [ -n "$entry" ] || die "package not found: $1"
-    addr=${entry%% *}
-    want=${entry#* }
-    [ "$want" = "$entry" ] && want=
-    SCRIPT=$CACHE/scripts/$1.sh
-    fetch "$(resolve_addr "$addr")" "$SCRIPT" || die "cannot fetch build script for $1"
+    set -- "${1%@*}" $entry
+    SCRIPT_BASE=$4
+    SCRIPT_REPO=$5
+    want=$3
+    [ "$want" = "-" ] && want=
+    if [ -z "$want" ] && [ "${NIRPKG_REQUIRE_SUMS:-0}" = 1 ]; then
+        die "$1: repository $SCRIPT_REPO gives no checksum for the build script"
+    fi
+    SCRIPT=$CACHE/scripts/$SCRIPT_REPO-$1.sh
+    fetch "$2" "$SCRIPT" || die "cannot fetch build script for $1"
     if [ -n "$want" ]; then
         [ "$(sha_of "$SCRIPT")" = "$want" ] || { rm -f "$SCRIPT"; die "checksum mismatch for $1 build script"; }
     fi
@@ -91,8 +98,8 @@ meta() {
 }
 
 resolve() {
-    case " $VISITED " in *" $1 "*) return ;; esac
-    VISITED="$VISITED $1"
+    case " $VISITED " in *" ${1%@*} "*) return ;; esac
+    VISITED="$VISITED ${1%@*}"
     fetch_script "$1"
     for d in $(meta depends); do
         resolve "$d"
@@ -127,7 +134,7 @@ get_sources() {
         *)
             case $s in
             http://*|https://*|file://*|/*) url=$s ;;
-            *) url=$(base_url)/$s ;;
+            *) url=$SCRIPT_BASE/$s ;;
             esac
             f=$CACHE/sources/${s##*/}
             [ -f "$f" ] || fetch "$url" "$f" || die "cannot download $s"
@@ -145,8 +152,9 @@ get_sources() {
 }
 
 build_pkg() {
-    pkg=$1
-    fetch_script "$pkg"
+    spec=$1
+    pkg=${1%@*}
+    fetch_script "$spec"
     ver=$(meta pkgver)
     rel=$(meta pkgrel)
     [ -n "$ver" ] || die "$pkg: pkgver not set"
@@ -230,15 +238,31 @@ install_built() {
     printf '%s\n' "$ver" > "$DB/installed/$pkg/version"
     meta depends > "$DB/installed/$pkg/depends"
     cp "$SCRIPT" "$DB/installed/$pkg/build"
+    printf '%s\n' "$SCRIPT_REPO" > "$DB/installed/$pkg/repo"
     msg "installed $pkg $ver"
     rm -rf "$WORK"
     WORK=
 }
 
 update_index() {
-    fetch "$APPINDEX_URL" "$INDEX.new" || die "cannot fetch $APPINDEX_URL"
+    mkdir -p "$DB/index"
+    : > "$INDEX.new"
+    repo_list | while read -r name url; do
+        if ! fetch "$url" "$DB/index/$name.new"; then
+            echo "nirpkg: warning: cannot fetch repository $name ($url)" >&2
+            [ -f "$DB/index/$name" ] || continue
+        else
+            mv "$DB/index/$name.new" "$DB/index/$name"
+        fi
+        awk -v b="${url%/*}" -v r="$name" '!/^#/ && NF >= 2 {
+            a = $2
+            if (a !~ /^(https?:\/\/|file:\/\/|\/)/) a = b "/" a
+            print $1, a, (NF >= 3 ? $3 : "-"), b, r
+        }' "$DB/index/$name" >> "$INDEX.new"
+    done
+    [ -s "$INDEX.new" ] || { rm -f "$INDEX.new"; die "no repository could be read"; }
     mv "$INDEX.new" "$INDEX"
-    msg "index updated: $(grep -vc '^#' "$INDEX") packages"
+    msg "index updated: $(awk '!seen[$1]++' "$INDEX" | wc -l | tr -d ' ') packages from $(repo_list | wc -l | tr -d ' ') repositories"
 }
 
 cmd_update() {
@@ -247,14 +271,59 @@ cmd_update() {
     update_index
 }
 
+valid_repo_name() {
+    case $1 in
+    ""|main|*[!a-z0-9_-]*) return 1 ;;
+    esac
+}
+
+cmd_repo() {
+    sub=${1:-list}
+    [ $# -ge 1 ] && shift
+    case $sub in
+    list)
+        repo_list | while read -r name url; do echo "$name $url"; done ;;
+    add)
+        [ $# -eq 2 ] || die "usage: nirpkg repo add <name> <APPINDEX url>"
+        need_root
+        valid_repo_name "$1" || die "invalid repository name: $1"
+        repo_list | awk -v n="$1" '$1 == n { f = 1 } END { exit !f }' && die "repository exists: $1"
+        case $2 in
+        http://*) echo "nirpkg: warning: $2 is not HTTPS; the index can be altered in transit" >&2 ;;
+        https://*|file://*|/*) ;;
+        *) die "repository address must be an http(s):// URL or an absolute path" ;;
+        esac
+        lock
+        mkdir -p "$DB/index"
+        fetch "$2" "$DB/index/$1.test" || die "cannot fetch $2"
+        awk '!/^#/ && NF >= 2 { ok = 1 } END { exit !ok }' "$DB/index/$1.test" || { rm -f "$DB/index/$1.test"; die "not a valid APPINDEX: $2"; }
+        rm -f "$DB/index/$1.test"
+        mkdir -p "$(dirname "$REPOS")"
+        printf '%s %s\n' "$1" "$2" >> "$REPOS"
+        msg "added repository $1; its build scripts run as root when you install from it"
+        update_index ;;
+    remove|del)
+        [ $# -eq 1 ] || die "usage: nirpkg repo remove <name>"
+        need_root
+        [ -f "$REPOS" ] && awk -v n="$1" '$1 == n { f = 1 } END { exit !f }' "$REPOS" || die "no such repository: $1"
+        lock
+        awk -v n="$1" '$1 != n' "$REPOS" > "$REPOS.tmp" && mv "$REPOS.tmp" "$REPOS"
+        rm -f "$DB/index/$1"
+        msg "removed repository $1"
+        update_index ;;
+    *) die "usage: nirpkg repo [list | add <name> <url> | remove <name>]" ;;
+    esac
+}
+
 cmd_search() {
     [ -f "$INDEX" ] || die "no package index, run: nirpkg update"
-    awk -v p="${1:-}" '!/^#/ && NF >= 2 && index($1, p) { print $1 }' "$INDEX"
+    awk -v p="${1:-}" 'index($1, p) { print $1 " (" $5 ")" }' "$INDEX"
 }
 
 cmd_info() {
     [ $# -ge 1 ] || die "usage: nirpkg info <pkg>"
     fetch_script "$1"
+    echo "repo:    $SCRIPT_REPO"
     echo "name:    $(meta pkgname)"
     echo "version: $(meta pkgver)"
     echo "desc:    $(meta pkgdesc)"
@@ -270,16 +339,18 @@ cmd_install() {
     [ -f "$INDEX" ] || update_index
     for p in "$@"; do resolve "$p"; done
     todo=
+    asked=
+    for p in "$@"; do asked="$asked ${p%@*}"; done
     for p in $ORDER; do
-        case " $* " in
-        *" $p "*) todo="$todo $p" ;;
-        *) is_installed "$p" || todo="$todo $p" ;;
+        case " $asked " in
+        *" ${p%@*} "*) todo="$todo $p" ;;
+        *) is_installed "${p%@*}" || todo="$todo $p" ;;
         esac
     done
     msg "packages:$todo"
     for p in $todo; do
         build_pkg "$p"
-        install_built "$p"
+        install_built "${p%@*}"
     done
 }
 
@@ -351,17 +422,20 @@ cmd_upgrade() {
     for d in "$DB"/installed/*; do
         [ -d "$d" ] || continue
         p=$(basename "$d")
-        fetch_script "$p"
+        spec=$p
+        [ -f "$d/repo" ] && spec=$p@$(cat "$d/repo")
+        [ -n "$(index_lookup "$spec")" ] || { echo "nirpkg: $p is no longer in its repository, skipping" >&2; continue; }
+        fetch_script "$spec"
         v=$(meta pkgver)
         r=$(meta pkgrel)
         [ -n "$r" ] && v=$v-$r
-        [ "$v" != "$(installed_ver "$p")" ] && todo="$todo $p"
+        [ "$v" != "$(installed_ver "$p")" ] && todo="$todo $spec"
     done
     [ -n "$todo" ] || { msg "everything is up to date"; return 0; }
     msg "upgrading:$todo"
     for p in $todo; do
         build_pkg "$p"
-        install_built "$p"
+        install_built "${p%@*}"
     done
 }
 
@@ -372,7 +446,8 @@ cmd_sums() {
 usage() {
     cat <<USAGE
 usage: nirpkg <command> [args]
-  update              download the package index (APPINDEX)
+  update              download the package indexes of all repositories
+  repo [list|add|remove]  manage external repositories (name + APPINDEX url)
   search [text]       list packages whose name contains text
   info <pkg>          show package metadata
   install <pkg>...    build and install packages with dependencies
@@ -391,6 +466,7 @@ c=$1
 shift
 case $c in
 update) cmd_update "$@" ;;
+repo) cmd_repo "$@" ;;
 search) cmd_search "$@" ;;
 info) cmd_info "$@" ;;
 install|add) cmd_install "$@" ;;
