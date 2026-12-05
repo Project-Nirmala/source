@@ -95,7 +95,7 @@ ULDFLAGS := -m elf_x86_64 -nostdlib -static -z max-page-size=0x1000 -z noexecsta
 
 PROGS    := sbin/init bin/login bin/sh bin/ls bin/cat bin/echo bin/vi bin/mkdir bin/rmdir bin/rm bin/cp bin/mv \
             bin/touch bin/wc bin/head bin/tail bin/sort bin/uniq bin/grep bin/tee bin/uname bin/sleep \
-            bin/true bin/false bin/pwd bin/clear bin/resize bin/df bin/kill bin/test bin/date bin/ttydemo bin/utest bin/selftest bin/lsblk bin/dd bin/sync bin/gpt bin/fat bin/wget bin/ping \
+            bin/true bin/false bin/pwd bin/clear bin/resize bin/df bin/kill bin/test bin/date bin/ttydemo bin/utest bin/selftest bin/lsblk bin/dd bin/sync bin/gpt bin/fat bin/ping \
             bin/chmod bin/chown bin/id bin/loadkeys bin/reboot bin/swapon bin/mkswap bin/ar
 SBASE_REPLACE := ls cat echo mkdir rmdir rm cp mv touch wc head tail sort uniq grep tee uname \
             sleep true false pwd kill test date dd sync chmod chown
@@ -118,7 +118,7 @@ MPROGS   := bin/nirmake bin/nirld bin/nircc bin/gpmd
 CPROGS   := bin/install
 ALIASES  := bin/make:bin/nirmake bin/ld:bin/nirld bin/[:bin/test bin/poweroff:bin/reboot bin/halt:bin/reboot bin/swapoff:bin/swapon bin/ranlib:bin/ar bin/gunzip:bin/gzip bin/zcat:bin/gzip
 DYNFILES := lib/ld-nirmala.so.1 lib/libc.so lib/libdyn.so bin/dyntest
-ROOTBINS := $(addprefix $(BUILD)/rootfs/,$(PROGS) $(MPROGS) $(CPROGS)) $(BUILD)/rootfs/bin/dash $(BUILD)/rootfs/bin/awk $(BUILD)/rootfs/bin/diff $(BUILD)/rootfs/bin/patch $(BUILD)/rootfs/bin/gzip $(BUILD)/rootfs/bin/cc $(SBASE_ROOT)
+ROOTBINS := $(addprefix $(BUILD)/rootfs/,$(PROGS) $(MPROGS) $(CPROGS)) $(BUILD)/rootfs/bin/dash $(BUILD)/rootfs/bin/awk $(BUILD)/rootfs/bin/diff $(BUILD)/rootfs/bin/patch $(BUILD)/rootfs/bin/gzip $(BUILD)/rootfs/bin/wget $(BUILD)/rootfs/bin/cc $(SBASE_ROOT)
 ROOTETC  := $(patsubst rootfs/%,$(BUILD)/rootfs/%,$(shell find rootfs -type f)) $(BUILD)/rootfs/usr/share/doc/LICENSE \
             $(BUILD)/rootfs/usr/lib/crt0.o $(BUILD)/rootfs/usr/lib/libc.a \
             $(BUILD)/rootfs/usr/share/examples/hello/hello.o $(BUILD)/rootfs/usr/include/.installed \
@@ -216,6 +216,12 @@ $(BUILD)/rootfs/bin/awk: scripts/build-awk.sh $(CRT0) $(LIBC_A) $(wildcard lib/l
 	@mkdir -p $(dir $@)
 	$(Q)LIBC_A=$(abspath $(LIBC_A)) CRT0=$(abspath $(CRT0)) scripts/build-awk.sh . $(BUILD)/awk >/dev/null
 	$(Q)cp $(BUILD)/awk/awk $@
+
+$(BUILD)/rootfs/bin/wget: scripts/build-wget.sh bin/wget/wget.c $(CRT0) $(LIBC_A) $(wildcard lib/libc/include/*.h)
+	$(LOG) "WGET" "$@"
+	@mkdir -p $(dir $@)
+	$(Q)LIBC_A=$(abspath $(LIBC_A)) CRT0=$(abspath $(CRT0)) scripts/build-wget.sh . $(BUILD)/wget >/dev/null
+	$(Q)cp $(BUILD)/wget/wget $@
 
 $(BUILD)/rootfs/bin/gzip: scripts/build-gzip.sh bin/gzip/gzip.c $(CRT0) $(LIBC_A) $(wildcard lib/libc/include/*.h)
 	$(LOG) "GZIP" "$@"

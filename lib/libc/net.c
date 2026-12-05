@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
 #include <errno.h>
@@ -70,6 +71,32 @@ static int skip_name(const unsigned char *p, int i, int n)
     return -1;
 }
 
+static int hosts_lookup(const char *host, unsigned *ip)
+{
+    char line[256];
+    FILE *f = fopen("/etc/hosts", "r");
+    int found = 0;
+
+    if (!f)
+        return 0;
+    while (!found && fgets(line, sizeof(line), f)) {
+        char *addr = strtok(line, " \t\r\n"), *name;
+
+        if (!addr || addr[0] == '#')
+            continue;
+        while ((name = strtok(NULL, " \t\r\n")) != NULL) {
+            if (name[0] == '#')
+                break;
+            if (!strcasecmp(name, host) && dotted(addr, ip)) {
+                found = 1;
+                break;
+            }
+        }
+    }
+    fclose(f);
+    return found;
+}
+
 int resolve(const char *host, unsigned *ip)
 {
     unsigned char q[300], r[512];
@@ -79,6 +106,8 @@ int resolve(const char *host, unsigned *ip)
     const char *s = host;
 
     if (dotted(host, ip))
+        return 0;
+    if (hosts_lookup(host, ip))
         return 0;
     if (netinfo(&ni) < 0)
         return -1;

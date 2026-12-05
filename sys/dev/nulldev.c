@@ -6,19 +6,46 @@ extern void devfs_add_chr(struct vnode *vn);
 
 static uint64_t rng_state;
 
-static uint64_t rng_next(void)
+static uint64_t rdtsc64(void)
 {
     uint32_t lo, hi;
 
-    if (!rng_state) {
-        __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi));
-        rng_state = (((uint64_t)hi << 32) | lo) ^ 0x9E3779B97F4A7C15UL;
-        if (!rng_state)
-            rng_state = 0x9E3779B97F4A7C15UL;
-    }
-    rng_state ^= rng_state << 13;
-    rng_state ^= rng_state >> 7;
-    rng_state ^= rng_state << 17;
+    __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi));
+    return ((uint64_t)hi << 32) | lo;
+}
+
+static int have_rdrand(void)
+{
+    uint32_t a = 1, b, c = 0, d;
+
+    __asm__ volatile("cpuid" : "+a"(a), "=b"(b), "+c"(c), "=d"(d));
+    return (c >> 30) & 1;
+}
+
+static uint64_t hw_random(void)
+{
+    uint64_t v = 0;
+    unsigned char ok = 0;
+    int i;
+
+    if (!have_rdrand())
+        return 0;
+    for (i = 0; i < 10 && !ok; i++)
+        __asm__ volatile("rdrand %0; setc %1" : "=r"(v), "=qm"(ok) : : "cc");
+    return ok ? v : 0;
+}
+
+static uint64_t mix64(uint64_t z)
+{
+    z += 0x9E3779B97F4A7C15UL;
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBUL;
+    return z ^ (z >> 31);
+}
+
+static uint64_t rng_next(void)
+{
+    rng_state = mix64(rng_state ^ rdtsc64() ^ hw_random());
     return rng_state;
 }
 
