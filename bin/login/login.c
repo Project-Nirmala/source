@@ -157,7 +157,7 @@ int main(void)
     db[n] = 0;
 
     for (;;) {
-        char e_path[] = "PATH=/bin:/sbin", e_term[] = "TERM=linux", e_home[96], e_user[96], e_shell[96];
+        char e_path[] = "PATH=/usr/bin:/bin:/usr/sbin:/sbin", e_term[] = "TERM=linux", e_home[96], e_user[96], e_shell[96];
         char e_lang[64], e_tz[64], loc[48], tz[48], host[65];
         char *envp[8], *argv[2];
         int ne = 0;
