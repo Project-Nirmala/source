@@ -81,10 +81,30 @@ static void pipe_release(struct vnode *vn)
         kfree(p);
 }
 
+static int pipe_poll(struct vnode *vn, int events)
+{
+    struct pipe *p = vn->priv;
+    int r = 0;
+
+    if (vn == &p->rd) {
+        if ((events & POLLIN) && p->count > 0)
+            r |= POLLIN;
+        if (p->writers == 0)
+            r |= POLLHUP;
+    } else {
+        if ((events & POLLOUT) && p->count < PIPE_SIZE)
+            r |= POLLOUT;
+        if (p->readers == 0)
+            r |= POLLERR;
+    }
+    return r;
+}
+
 static const struct vnops pipe_ops = {
     .read = pipe_read,
     .write = pipe_write,
     .release = pipe_release,
+    .poll = pipe_poll,
 };
 
 int pipe_create(struct file **rd, struct file **wr)

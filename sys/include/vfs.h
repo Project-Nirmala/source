@@ -2,6 +2,7 @@
 #define _NIRMALA_VFS_H
 
 #include <types.h>
+#include <kpoll.h>
 
 struct file;
 struct blkdev;
@@ -23,6 +24,8 @@ struct vnops {
     long (*write)(struct vnode *vn, uint64_t off, const void *buf, size_t n);
     long (*ioctl)(struct vnode *vn, uint64_t req, uint64_t arg);
     void (*release)(struct vnode *vn);
+    int  (*poll)(struct vnode *vn, int events);
+    void (*setfl)(struct vnode *vn, int flags);
 };
 
 struct vstatfs {

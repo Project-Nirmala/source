@@ -68,34 +68,6 @@ int cfsetispeed(struct termios *t, speed_t s)
     return 0;
 }
 
-int poll(struct pollfd *fds, nfds_t nfds, int timeout)
-{
-    int waited = 0;
-
-    for (;;) {
-        nfds_t i;
-        int ready = 0;
-
-        for (i = 0; i < nfds; i++) {
-            int avail = 0;
-
-            fds[i].revents = 0;
-            if (fds[i].fd < 0)
-                continue;
-            if (fds[i].events & POLLOUT)
-                fds[i].revents |= POLLOUT;
-            if ((fds[i].events & POLLIN) && ioctl(fds[i].fd, FIONREAD, &avail) == 0 && avail > 0)
-                fds[i].revents |= POLLIN;
-            if (fds[i].revents)
-                ready++;
-        }
-        if (ready || timeout == 0 || (timeout > 0 && waited >= timeout))
-            return ready;
-        usleep(5000);
-        waited += 5;
-    }
-}
-
 #include <libgen.h>
 #include <string.h>
 

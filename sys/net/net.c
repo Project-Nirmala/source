@@ -20,7 +20,7 @@
 #define MSS    1400
 #define RXSZ   16384
 #define DQ     8
-#define NSOCK  16
+#define NSOCK  32
 
 enum { T_CLOSED, T_SYN, T_EST, T_RST };
 enum { S_STREAM = 1, S_DGRAM = 2, S_ICMP = 3 };
@@ -43,6 +43,10 @@ struct sock {
     uint32_t rx_h, rx_n;
     struct dgram *dq[DQ];
     int      dq_h, dq_n;
+    int      nonblock, async, syn_tries, rd_shut, wr_shut;
+    int      so_reuse, so_keepalive, so_broadcast, nodelay;
+    uint64_t syn_at;
+    uint32_t rcvtmo, sndtmo;
 };
 
 static struct sock socks[NSOCK];
@@ -697,11 +701,172 @@ static int tcp_xmit(struct sock *s, uint8_t flags, const void *data, size_t len,
     return -ETIMEDOUT;
 }
 
+static uint64_t ms_ticks(uint32_t ms)
+{
+    return ((uint64_t)ms * pit_hz() + 999) / 1000;
+}
+
+static void syn_send(struct sock *s)
+{
+    s->snd_nxt = s->snd_una;
+    tcp_out(s, TF_SYN, NULL, 0, 1);
+    s->snd_nxt = s->snd_una + 1;
+    s->syn_at = pit_ticks() + 100;
+    s->syn_tries++;
+}
+
+static void sock_tick(struct sock *s)
+{
+    if (!s->async || s->state != T_SYN || pit_ticks() < s->syn_at)
+        return;
+    if (s->syn_tries >= 5) {
+        s->err = ETIMEDOUT;
+        s->state = T_RST;
+        return;
+    }
+    syn_send(s);
+}
+
+void sock_set_nonblock(struct sock *s, int on)
+{
+    s->nonblock = on;
+}
+
+int sock_avail(struct sock *s)
+{
+    if (s->type == S_STREAM)
+        return (int)s->rx_n;
+    return s->dq_n > 0 ? s->dq[s->dq_h]->len : 0;
+}
+
+int sock_poll(struct sock *s, int events)
+{
+    int r = 0;
+
+    sock_tick(s);
+    if (s->type != S_STREAM) {
+        if ((events & POLLIN) && s->dq_n > 0)
+            r |= POLLIN;
+        if (events & POLLOUT)
+            r |= POLLOUT;
+        return r;
+    }
+    switch (s->state) {
+    case T_SYN:
+        return 0;
+    case T_RST:
+        return POLLERR | POLLHUP | (events & (POLLIN | POLLOUT));
+    case T_CLOSED:
+        return POLLHUP | (events & POLLOUT);
+    default:
+        break;
+    }
+    if ((events & POLLIN) && (s->rx_n > 0 || s->eof || s->rd_shut))
+        r |= POLLIN;
+    if ((events & POLLOUT) && !s->wr_shut)
+        r |= POLLOUT;
+    if (s->eof && s->wr_shut)
+        r |= POLLHUP;
+    return r;
+}
+
+int sock_name(struct sock *s, int peer, uint32_t *addr, uint16_t *port)
+{
+    if (peer) {
+        if (s->type == S_STREAM ? s->state != T_EST : !s->connected)
+            return -ENOTCONN;
+        *addr = s->raddr;
+        *port = s->rport;
+        return 0;
+    }
+    *addr = s->lport ? my_ip : 0;
+    *port = s->lport;
+    return 0;
+}
+
+int sock_setopt(struct sock *s, int level, int opt, int val)
+{
+    if (level == 1) {
+        switch (opt) {
+        case 2:  s->so_reuse = val != 0; return 0;
+        case 6:  s->so_broadcast = val != 0; return 0;
+        case 9:  s->so_keepalive = val != 0; return 0;
+        case 7:
+        case 8:
+        case 13: return 0;
+        case 20: s->rcvtmo = (uint32_t)val; return 0;
+        case 21: s->sndtmo = (uint32_t)val; return 0;
+        default: return -ENOPROTOOPT;
+        }
+    }
+    if (level == 6 && s->type == S_STREAM) {
+        switch (opt) {
+        case 1:  s->nodelay = val != 0; return 0;
+        case 4:
+        case 5:
+        case 6:  return 0;
+        default: return -ENOPROTOOPT;
+        }
+    }
+    return -ENOPROTOOPT;
+}
+
+int sock_getopt(struct sock *s, int level, int opt, int *val)
+{
+    if (level == 1) {
+        switch (opt) {
+        case 2:  *val = s->so_reuse; return 0;
+        case 3:  *val = s->type; return 0;
+        case 4:  *val = s->err; return 0;
+        case 6:  *val = s->so_broadcast; return 0;
+        case 7:  *val = 4 * MSS; return 0;
+        case 8:  *val = RXSZ; return 0;
+        case 9:  *val = s->so_keepalive; return 0;
+        case 13: *val = 0; return 0;
+        case 20: *val = (int)s->rcvtmo; return 0;
+        case 21: *val = (int)s->sndtmo; return 0;
+        default: return -ENOPROTOOPT;
+        }
+    }
+    if (level == 6 && s->type == S_STREAM) {
+        switch (opt) {
+        case 1:  *val = s->nodelay; return 0;
+        case 4:  *val = 7200; return 0;
+        case 5:  *val = 75; return 0;
+        case 6:  *val = 9; return 0;
+        default: return -ENOPROTOOPT;
+        }
+    }
+    return -ENOPROTOOPT;
+}
+
+int sock_shutdown(struct sock *s, int how)
+{
+    int r = 0;
+
+    if (how < 0 || how > 2)
+        return -EINVAL;
+    if (s->type != S_STREAM) {
+        if (!s->connected)
+            return -ENOTCONN;
+        return 0;
+    }
+    if (s->state != T_EST)
+        return -ENOTCONN;
+    if (how != 1)
+        s->rd_shut = 1;
+    if (how != 0 && !s->wr_shut) {
+        s->wr_shut = 1;
+        r = tcp_xmit(s, TF_FIN | TF_ACK, NULL, 0, 0, 2, 30);
+    }
+    return r;
+}
+
 void sock_free(struct sock *s)
 {
     int i;
 
-    if (s->type == S_STREAM && s->state == T_EST)
+    if (s->type == S_STREAM && s->state == T_EST && !s->wr_shut)
         tcp_xmit(s, TF_FIN | TF_ACK, NULL, 0, 0, 2, 30);
     s->state = T_CLOSED;
     if (s->rx)
@@ -732,16 +897,42 @@ int sock_connect(struct sock *s, uint32_t addr, uint16_t port)
         s->connected = 1;
         return 0;
     }
+    if (s->type != S_STREAM)
+        return -EOPNOTSUPP;
+    if (s->async) {
+        sock_tick(s);
+        if (s->state == T_SYN)
+            return -EALREADY;
+        if (s->state == T_RST) {
+            r = -s->err;
+            s->async = 0;
+            s->state = T_CLOSED;
+            return r;
+        }
+        return -EISCONN;
+    }
     if (s->state != T_CLOSED)
         return -EISCONN;
-    s->rx = kmalloc(RXSZ);
-    if (!s->rx)
-        return -ENOMEM;
+    if (!s->rx) {
+        s->rx = kmalloc(RXSZ);
+        if (!s->rx)
+            return -ENOMEM;
+    }
+    s->rx_h = s->rx_n = 0;
+    s->eof = 0;
+    s->err = 0;
+    s->wr_shut = s->rd_shut = 0;
     s->raddr = addr;
     s->rport = port;
     s->lport = port_alloc();
     s->snd_una = s->snd_nxt = (uint32_t)pit_ticks() * 64000u + 0x1000u;
     s->state = T_SYN;
+    if (s->nonblock) {
+        s->async = 1;
+        s->syn_tries = 0;
+        syn_send(s);
+        return -EINPROGRESS;
+    }
     r = tcp_xmit(s, TF_SYN, NULL, 0, 1, 5, 100);
     if (r == 0 && s->state != T_EST)
         r = s->err ? -s->err : -ETIMEDOUT;
@@ -787,6 +978,8 @@ long sock_send(struct sock *s, const void *buf, size_t n, uint32_t addr, uint16_
         return -s->err;
     if (s->state != T_EST)
         return -ENOTCONN;
+    if (s->wr_shut)
+        return -EPIPE;
     while (done < n) {
         size_t c = n - done < MSS ? n - done : MSS;
         int r = tcp_xmit(s, TF_PSH | TF_ACK, p + done, c, 0, 6, 50);
@@ -798,34 +991,52 @@ long sock_send(struct sock *s, const void *buf, size_t n, uint32_t addr, uint16_
     return (long)done;
 }
 
-long sock_recv(struct sock *s, void *buf, size_t n, uint32_t *addr, uint16_t *port)
+long sock_recv(struct sock *s, void *buf, size_t n, uint32_t *addr, uint16_t *port, int flags)
 {
-    int r;
+    int r, nb = s->nonblock || (flags & SKM_DONTWAIT);
 
     if (s->type == S_DGRAM || s->type == S_ICMP) {
         struct dgram *g;
         size_t c;
 
-        WAIT(s->dq_n > 0, 300, r);
-        if (r < 0)
-            return r == -ETIMEDOUT ? -EAGAIN : r;
+        if (nb) {
+            net_poll();
+            if (s->dq_n == 0)
+                return -EAGAIN;
+        } else {
+            WAIT(s->dq_n > 0, s->rcvtmo ? ms_ticks(s->rcvtmo) : 300, r);
+            if (r < 0)
+                return r == -ETIMEDOUT ? -EAGAIN : r;
+        }
         g = s->dq[s->dq_h];
-        s->dq_h = (s->dq_h + 1) % DQ;
-        s->dq_n--;
         c = g->len < n ? g->len : n;
         memcpy(buf, g->data, c);
         if (addr)
             *addr = g->addr;
         if (port)
             *port = g->port;
-        kfree(g);
+        if (!(flags & SKM_PEEK)) {
+            s->dq_h = (s->dq_h + 1) % DQ;
+            s->dq_n--;
+            kfree(g);
+        }
         return (long)c;
     }
-    if (s->state == T_CLOSED)
+    if (s->rd_shut)
+        return 0;
+    if (s->state == T_CLOSED || s->state == T_SYN)
         return -ENOTCONN;
-    WAIT(s->rx_n > 0 || s->eof || s->err, 6000, r);
-    if (r < 0)
-        return r;
+    if (nb) {
+        net_poll();
+        if (s->rx_n == 0 && !s->eof && !s->err)
+            return -EAGAIN;
+    } else {
+        WAIT(s->rx_n > 0 || s->eof || s->err, s->rcvtmo ? ms_ticks(s->rcvtmo) : 6000, r);
+        if (r == -ETIMEDOUT && s->rcvtmo)
+            r = -EAGAIN;
+        if (r < 0)
+            return r;
+    }
     if (s->rx_n == 0)
         return s->err && !s->eof ? -s->err : 0;
     {
@@ -834,6 +1045,8 @@ long sock_recv(struct sock *s, void *buf, size_t n, uint32_t *addr, uint16_t *po
 
         for (k = 0; k < c; k++)
             o[k] = s->rx[(s->rx_h + k) % RXSZ];
+        if (flags & SKM_PEEK)
+            return (long)c;
         s->rx_h = (s->rx_h + c) % RXSZ;
         s->rx_n -= c;
         if (s->state == T_EST && before > RXSZ - 2 * MSS)

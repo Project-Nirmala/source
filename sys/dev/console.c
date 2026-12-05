@@ -21,10 +21,23 @@ static long console_ioctl(struct vnode *vn, uint64_t req, uint64_t arg)
     return tty_ioctl(req, arg);
 }
 
+static int console_poll(struct vnode *vn, int events)
+{
+    int r = 0;
+
+    (void)vn;
+    if ((events & POLLIN) && tty_readable())
+        r |= POLLIN;
+    if (events & POLLOUT)
+        r |= POLLOUT;
+    return r;
+}
+
 static const struct vnops console_ops = {
     .read = console_read,
     .write = console_write,
     .ioctl = console_ioctl,
+    .poll = console_poll,
 };
 
 struct vnode console_vnode = {

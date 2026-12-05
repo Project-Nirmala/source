@@ -214,6 +214,11 @@ long tty_write(const void *buf, size_t n)
     return (long)n;
 }
 
+int tty_readable(void)
+{
+    return tty.q_count > 0 || tty.eof_pending;
+}
+
 long tty_ioctl(uint64_t req, uint64_t arg)
 {
     struct termios nt;

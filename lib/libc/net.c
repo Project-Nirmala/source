@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <string.h>
 #include <unistd.h>
+#include <poll.h>
 
 static long raw6(long n, long a, long b, long c, long d, long e, long f)
 {
@@ -27,6 +28,14 @@ int socket(int d, int t, int p) { return (int)raw6(SYS_socket, d, t, p, 0, 0, 0)
 int connect(int fd, const void *a, unsigned l) { return (int)raw6(SYS_connect, fd, (long)a, l, 0, 0, 0); }
 int bind(int fd, const void *a, unsigned l) { return (int)raw6(SYS_bind, fd, (long)a, l, 0, 0, 0); }
 int netinfo(struct netinfo *o) { return (int)raw6(SYS_netinfo, (long)o, 0, 0, 0, 0, 0); }
+int getsockname(int fd, struct sockaddr *a, socklen_t *l) { return (int)raw6(SYS_getsockname, fd, (long)a, (long)l, 0, 0, 0); }
+int getpeername(int fd, struct sockaddr *a, socklen_t *l) { return (int)raw6(SYS_getpeername, fd, (long)a, (long)l, 0, 0, 0); }
+int getsockopt(int fd, int lv, int opt, void *v, socklen_t *l) { return (int)raw6(SYS_getsockopt, fd, lv, opt, (long)v, (long)l, 0); }
+int setsockopt(int fd, int lv, int opt, const void *v, socklen_t l) { return (int)raw6(SYS_setsockopt, fd, lv, opt, (long)v, l, 0); }
+int shutdown(int fd, int how) { return (int)raw6(SYS_shutdown, fd, how, 0, 0, 0, 0); }
+int poll(struct pollfd *fds, nfds_t n, int timeout) { return (int)raw6(SYS_poll, (long)fds, (long)n, timeout, 0, 0, 0); }
+ssize_t send(int fd, const void *b, size_t n, int fl) { return raw6(SYS_sendto, fd, (long)b, (long)n, fl, 0, 0); }
+ssize_t recv(int fd, void *b, size_t n, int fl) { return raw6(SYS_recvfrom, fd, (long)b, (long)n, fl, 0, 0); }
 
 ssize_t sendto(int fd, const void *b, size_t n, int fl, const void *a, unsigned l)
 {

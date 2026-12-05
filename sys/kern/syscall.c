@@ -310,6 +310,8 @@ static long sys_fcntl(uint64_t fd, uint64_t cmd, uint64_t arg)
         return f->flags;
     case F_SETFL:
         f->flags = (f->flags & ~(O_APPEND | O_NONBLOCK)) | ((int)arg & (O_APPEND | O_NONBLOCK));
+        if (f->vn->ops && f->vn->ops->setfl)
+            f->vn->ops->setfl(f->vn, f->flags);
         return 0;
     default:
         return -EINVAL;
@@ -959,6 +961,12 @@ long sys_bind(uint64_t, uint64_t, uint64_t);
 long sys_sendto(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 long sys_recvfrom(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 long sys_netinfo(uint64_t);
+long sys_shutdown(uint64_t, uint64_t);
+long sys_getsockname(uint64_t, uint64_t, uint64_t);
+long sys_getpeername(uint64_t, uint64_t, uint64_t);
+long sys_setsockopt(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+long sys_getsockopt(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+long sys_poll(uint64_t, uint64_t, int);
 
 void syscall_dispatch(struct trapframe *tf)
 {
@@ -1054,6 +1062,12 @@ void syscall_dispatch(struct trapframe *tf)
     case SYS_sendto:      r = sys_sendto(tf->rdi, tf->rsi, tf->rdx, tf->r10, tf->r8, tf->r9); break;
     case SYS_recvfrom:    r = sys_recvfrom(tf->rdi, tf->rsi, tf->rdx, tf->r10, tf->r8, tf->r9); break;
     case SYS_netinfo:     r = sys_netinfo(tf->rdi); break;
+    case SYS_shutdown:    r = sys_shutdown(tf->rdi, tf->rsi); break;
+    case SYS_getsockname: r = sys_getsockname(tf->rdi, tf->rsi, tf->rdx); break;
+    case SYS_getpeername: r = sys_getpeername(tf->rdi, tf->rsi, tf->rdx); break;
+    case SYS_setsockopt:  r = sys_setsockopt(tf->rdi, tf->rsi, tf->rdx, tf->r10, tf->r8); break;
+    case SYS_getsockopt:  r = sys_getsockopt(tf->rdi, tf->rsi, tf->rdx, tf->r10, tf->r8); break;
+    case SYS_poll:        r = sys_poll(tf->rdi, tf->rsi, (int)tf->rdx); break;
     case SYS_execve:      r = sys_execve(tf, tf->rdi, tf->rsi, tf->rdx); break;
     case SYS_exit:        proc_exit((int)tf->rdi);
     default:              r = -ENOSYS; break;

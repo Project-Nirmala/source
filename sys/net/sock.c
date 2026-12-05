@@ -6,6 +6,7 @@
 #include <uaccess.h>
 #include <sys/errno.h>
 #include <sys/fcntl.h>
+#include <sys/termios.h>
 
 struct sockaddr_in {
     uint16_t family, port;
@@ -13,10 +14,17 @@ struct sockaddr_in {
     uint8_t  zero[8];
 };
 
+#define SOCK_NONBLOCK_FLAG 04000
+#define SOCK_CLOEXEC_FLAG  02000000
+#define SOL_SOCKET_LEVEL   1
+#define SO_RCVTIMEO_OPT    20
+#define SO_SNDTIMEO_OPT    21
+#define SO_LINGER_OPT      13
+
 static long sk_read(struct vnode *vn, uint64_t off, void *buf, size_t n)
 {
     (void)off;
-    return sock_recv(vn->priv, buf, n, NULL, NULL);
+    return sock_recv(vn->priv, buf, n, NULL, NULL, 0);
 }
 
 static long sk_write(struct vnode *vn, uint64_t off, const void *buf, size_t n)
@@ -31,13 +39,80 @@ static void sk_release(struct vnode *vn)
     kfree(vn);
 }
 
-static const struct vnops sock_ops = { sk_read, sk_write, NULL, sk_release };
+static long sk_ioctl(struct vnode *vn, uint64_t req, uint64_t arg)
+{
+    int v;
+
+    switch (req) {
+    case FIONBIO:
+        if (copy_from_user(&v, arg, sizeof(v)) < 0)
+            return -EFAULT;
+        sock_set_nonblock(vn->priv, v != 0);
+        return 0;
+    case FIONREAD:
+        v = sock_avail(vn->priv);
+        return copy_to_user(arg, &v, sizeof(v)) < 0 ? -EFAULT : 0;
+    default:
+        return -ENOTTY;
+    }
+}
+
+static int sk_poll(struct vnode *vn, int events)
+{
+    return sock_poll(vn->priv, events);
+}
+
+static void sk_setfl(struct vnode *vn, int flags)
+{
+    sock_set_nonblock(vn->priv, (flags & O_NONBLOCK) != 0);
+}
+
+static const struct vnops sock_ops = {
+    .read = sk_read,
+    .write = sk_write,
+    .ioctl = sk_ioctl,
+    .release = sk_release,
+    .poll = sk_poll,
+    .setfl = sk_setfl,
+};
 
 static struct sock *get_sock(uint64_t fd)
 {
     struct file *f = fd_get((int)fd);
 
     return f && f->vn->ops == &sock_ops ? f->vn->priv : NULL;
+}
+
+static struct sock *get_sock_err(uint64_t fd, long *err)
+{
+    struct file *f = fd_get((int)fd);
+
+    if (!f) {
+        *err = -EBADF;
+        return NULL;
+    }
+    if (f->vn->ops != &sock_ops) {
+        *err = -ENOTSOCK;
+        return NULL;
+    }
+    return f->vn->priv;
+}
+
+static long put_addr(uint64_t addr_uva, uint64_t len_uva, uint32_t a, uint16_t p)
+{
+    struct sockaddr_in sa;
+    uint32_t cap, l = sizeof(sa);
+
+    if (!addr_uva || !len_uva || copy_from_user(&cap, len_uva, sizeof(cap)) < 0)
+        return -EFAULT;
+    memset(&sa, 0, sizeof(sa));
+    sa.family = 2;
+    sa.port = __builtin_bswap16(p);
+    sa.addr = __builtin_bswap32(a);
+    if (copy_to_user(addr_uva, &sa, cap < l ? cap : l) < 0 ||
+        copy_to_user(len_uva, &l, sizeof(l)) < 0)
+        return -EFAULT;
+    return 0;
 }
 
 static long get_addr(uint64_t uva, uint64_t len, uint32_t *addr, uint16_t *port)
@@ -63,9 +138,13 @@ long sys_socket(uint64_t domain, uint64_t type, uint64_t proto)
     long r;
     int fd;
 
+    uint64_t tflags = type & (SOCK_NONBLOCK_FLAG | SOCK_CLOEXEC_FLAG);
+
     (void)proto;
     if (domain != 2)
         return -EAFNOSUPPORT;
+    if ((type & ~(uint64_t)(0xF | SOCK_NONBLOCK_FLAG | SOCK_CLOEXEC_FLAG)) != 0)
+        return -EINVAL;
     if ((type & 0xF) < 1 || (type & 0xF) > 3)
         return -EPROTONOSUPPORT;
     r = net_up();
@@ -92,9 +171,15 @@ long sys_socket(uint64_t domain, uint64_t type, uint64_t proto)
         kfree(vn);
         return -ENOMEM;
     }
+    if (tflags & SOCK_NONBLOCK_FLAG) {
+        f->flags |= O_NONBLOCK;
+        sock_set_nonblock(s, 1);
+    }
     fd = fd_install(curproc, f);
     if (fd < 0)
         file_unref(f);
+    else if (tflags & SOCK_CLOEXEC_FLAG)
+        curproc->fdflags[fd] = FD_CLOEXEC;
     return fd;
 }
 
@@ -159,12 +244,11 @@ long sys_recvfrom(uint64_t fd, uint64_t buf, uint64_t n, uint64_t flags, uint64_
     uint16_t p = 0;
     long r;
 
-    (void)flags;
     if (!s)
         return -EBADF;
     if (n > sizeof(tmp))
         n = sizeof(tmp);
-    r = sock_recv(s, tmp, n, &a, &p);
+    r = sock_recv(s, tmp, n, &a, &p, (int)flags & (SKM_PEEK | SKM_DONTWAIT));
     if (r < 0)
         return r;
     if (copy_to_user(buf, tmp, (size_t)r) < 0)
@@ -193,4 +277,106 @@ long sys_netinfo(uint64_t uva)
         return r;
     net_info(&ni);
     return copy_to_user(uva, &ni, sizeof(ni)) < 0 ? -EFAULT : 0;
+}
+
+long sys_shutdown(uint64_t fd, uint64_t how)
+{
+    long e = 0;
+    struct sock *s = get_sock_err(fd, &e);
+
+    return s ? sock_shutdown(s, (int)how) : e;
+}
+
+long sys_getsockname(uint64_t fd, uint64_t addr_uva, uint64_t len_uva)
+{
+    long e = 0;
+    struct sock *s = get_sock_err(fd, &e);
+    uint32_t a;
+    uint16_t p;
+
+    if (!s)
+        return e;
+    e = sock_name(s, 0, &a, &p);
+    return e < 0 ? e : put_addr(addr_uva, len_uva, a, p);
+}
+
+long sys_getpeername(uint64_t fd, uint64_t addr_uva, uint64_t len_uva)
+{
+    long e = 0;
+    struct sock *s = get_sock_err(fd, &e);
+    uint32_t a;
+    uint16_t p;
+
+    if (!s)
+        return e;
+    e = sock_name(s, 1, &a, &p);
+    return e < 0 ? e : put_addr(addr_uva, len_uva, a, p);
+}
+
+long sys_setsockopt(uint64_t fd, uint64_t level, uint64_t opt, uint64_t val_uva, uint64_t len)
+{
+    long e = 0;
+    struct sock *s = get_sock_err(fd, &e);
+    int v = 0;
+
+    if (!s)
+        return e;
+    if (level == SOL_SOCKET_LEVEL && (opt == SO_RCVTIMEO_OPT || opt == SO_SNDTIMEO_OPT)) {
+        struct { int64_t sec, usec; } tv;
+        int64_t ms;
+
+        if (len < sizeof(tv))
+            return -EINVAL;
+        if (copy_from_user(&tv, val_uva, sizeof(tv)) < 0)
+            return -EFAULT;
+        if (tv.sec < 0 || tv.usec < 0 || tv.usec >= 1000000)
+            return -EDOM;
+        ms = tv.sec * 1000 + tv.usec / 1000;
+        if (ms == 0 && tv.usec > 0)
+            ms = 1;
+        v = ms > 0x7FFFFFFF ? 0x7FFFFFFF : (int)ms;
+    } else if (level == SOL_SOCKET_LEVEL && opt == SO_LINGER_OPT) {
+        if (len < 8)
+            return -EINVAL;
+    } else {
+        if (len < sizeof(v))
+            return -EINVAL;
+        if (copy_from_user(&v, val_uva, sizeof(v)) < 0)
+            return -EFAULT;
+    }
+    return sock_setopt(s, (int)level, (int)opt, v);
+}
+
+long sys_getsockopt(uint64_t fd, uint64_t level, uint64_t opt, uint64_t val_uva, uint64_t len_uva)
+{
+    long e = 0;
+    struct sock *s = get_sock_err(fd, &e);
+    uint8_t out[16];
+    uint32_t cap, n = sizeof(int);
+    int v;
+
+    if (!s)
+        return e;
+    if (!len_uva || copy_from_user(&cap, len_uva, sizeof(cap)) < 0)
+        return -EFAULT;
+    e = sock_getopt(s, (int)level, (int)opt, &v);
+    if (e < 0)
+        return e;
+    memset(out, 0, sizeof(out));
+    if (level == SOL_SOCKET_LEVEL && (opt == SO_RCVTIMEO_OPT || opt == SO_SNDTIMEO_OPT)) {
+        int64_t tv[2];
+
+        tv[0] = (uint32_t)v / 1000;
+        tv[1] = (int64_t)((uint32_t)v % 1000) * 1000;
+        memcpy(out, tv, sizeof(tv));
+        n = sizeof(tv);
+    } else if (level == SOL_SOCKET_LEVEL && opt == SO_LINGER_OPT) {
+        n = 8;
+    } else {
+        memcpy(out, &v, sizeof(v));
+    }
+    if (!val_uva || copy_to_user(val_uva, out, cap < n ? cap : n) < 0 ||
+        copy_to_user(len_uva, &n, sizeof(n)) < 0)
+        return -EFAULT;
+    return 0;
 }

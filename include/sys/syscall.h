@@ -57,6 +57,12 @@
 #define SYS_sendto      44
 #define SYS_recvfrom    45
 #define SYS_bind        49
+#define SYS_poll        7
+#define SYS_shutdown    48
+#define SYS_getsockname 51
+#define SYS_getpeername 52
+#define SYS_setsockopt  54
+#define SYS_getsockopt  55
 #define SYS_getuid      102
 #define SYS_getgid      104
 #define SYS_setuid      105

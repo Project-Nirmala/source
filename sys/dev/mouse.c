@@ -340,9 +340,16 @@ static long mouse_ioctl(struct vnode *vn, uint64_t req, uint64_t arg)
     }
 }
 
+static int mouse_poll(struct vnode *vn, int events)
+{
+    (void)vn;
+    return (events & POLLIN) && ms.count ? POLLIN : 0;
+}
+
 static const struct vnops mouse_ops = {
     .read = mouse_read,
     .ioctl = mouse_ioctl,
+    .poll = mouse_poll,
 };
 
 struct vnode mouse_vnode = {
