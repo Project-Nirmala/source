@@ -6,15 +6,20 @@
 
 int main(int argc, char **argv)
 {
-    const char *target = NULL;
+    const char *target = NULL, *meta = NULL, *repo = NULL;
     int text_mode = 0, i, r;
 
     for (i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "-t"))
             text_mode = 1;
+        else if (!strcmp(argv[i], "-p") && i + 1 < argc)
+            meta = argv[++i];
+        else if (!strcmp(argv[i], "-r") && i + 1 < argc)
+            repo = argv[++i];
         else
             target = argv[i];
     }
+    inst_set_packages(meta, repo);
     if (!inst_check_system()) {
         dprintf(2, "install: this system image cannot install itself\n");
         return 1;

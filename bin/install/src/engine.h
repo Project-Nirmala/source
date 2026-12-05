@@ -10,7 +10,7 @@
 #define INST_LETTER_DISKS 8
 #define INST_NVME_CTRLS 4
 #define INST_NVME_NS 4
-#define INST_STEPS 7
+#define INST_STEPS 8
 #define INST_ESP_MIB 100u
 #define INST_MIN_ROOT_MIB 64u
 #define INST_MIN_ESP_MIB 64u
@@ -43,6 +43,10 @@ int  inst_valid_ipv4(const char *s);
 int  inst_config_check(const struct sysconfig *cfg, char *err, size_t errsz);
 /* off=0: restart, off=1: power off. Needs root; only returns on failure. */
 int  inst_power(int off);
+
+/* Install from network packages (a nirpkg meta package such as "base") instead of the live image. */
+void inst_set_packages(const char *meta, const char *repo_url);
+const char *inst_get_packages(void);
 
 int inst_check_system(void);
 int inst_list(struct inst_disk *out, int max);

@@ -19,9 +19,11 @@ ORDER=
 WORK=
 
 die() { echo "nirpkg: $*" >&2; exit 1; }
-msg() { echo "-> $*"; }
+msg() { echo "-> $*" >&2; }
 
-cleanup() { [ -n "$WORK" ] && rm -rf "$WORK"; rmdir "$DB/lock" 2>/dev/null; }
+IMG=
+
+cleanup() { [ -n "$WORK" ] && rm -rf "$WORK"; [ -n "$IMG" ] && rm -rf "$IMG"; rmdir "$DB/lock" 2>/dev/null; }
 
 need_root() {
     [ "$(id -u)" = 0 ] || [ -n "$ROOT" ] || die "must be root"
@@ -152,7 +154,8 @@ get_sources() {
             *.tar) tar -x -C "$WORK/src" -f "$f" || die "extract failed: $f" ;;
             *.gz) gzip -dc "$f" > "$WORK/src/$(basename "${f%.gz}")" || die "extract failed: $f" ;;
             *) cp "$f" "$WORK/src/" ;;
-            esac ;;
+            esac
+            [ "${NIRPKG_NOCACHE:-0}" = 1 ] && rm -f "$f" ;;
         esac
     done
 }
@@ -190,8 +193,10 @@ build_pkg() {
         ) || die "build failed: $pkg"
         [ -n "$(ls -A "$WORK/pkg")" ] || die "$pkg: package is empty"
         rm -f "$WORK/pkg/usr/share/info/dir"
-        mkdir -p "$CACHE/bin"
-        tar -c -C "$WORK/pkg" -f - . | gzip -c > "$BIN.part" && mv "$BIN.part" "$BIN"
+        if [ "${NIRPKG_NOCACHE:-0}" != 1 ]; then
+            mkdir -p "$CACHE/bin"
+            tar -c -C "$WORK/pkg" -f - . | gzip -c > "$BIN.part" && mv "$BIN.part" "$BIN"
+        fi
     fi
     PKGVER=$ver
 }
@@ -373,6 +378,61 @@ cmd_build() {
     done
 }
 
+cmd_download() {
+    [ $# -ge 1 ] || die "usage: nirpkg download <pkg>..."
+    need_root
+    lock
+    [ -f "$INDEX" ] || update_index
+    for p in "$@"; do resolve "$p"; done
+    for p in $ORDER; do
+        build_pkg "$p"
+        echo "${p%@*} $PKGVER $BIN"
+        rm -rf "$WORK"
+        WORK=
+    done
+}
+
+cmd_image() {
+    [ $# -ge 2 ] || die "usage: nirpkg image <out.tar> <pkg>..."
+    out=$1
+    shift
+    need_root
+    lock
+    update_index
+    for p in "$@"; do resolve "$p"; done
+    IMG=$TMPBASE/image.$$
+    rm -rf "$IMG"
+    mkdir -p "$IMG/root"
+    for p in $ORDER; do
+        name=${p%@*}
+        build_pkg "$p"
+        tar -c -C "$WORK/pkg" -f - . | tar -x -C "$IMG/root" -f - 2>&1 | quiet_tar
+        db=$IMG/root/var/db/nirpkg/installed/$name
+        mkdir -p "$db"
+        manifest_of "$WORK/pkg" > "$db/manifest"
+        printf '%s\n' "$PKGVER" > "$db/version"
+        meta depends > "$db/depends"
+        cp "$SCRIPT" "$db/build"
+        printf '%s\n' "$SCRIPT_REPO" > "$db/repo"
+        rm -rf "$WORK"
+        WORK=
+    done
+    bootdir=${out%.tar}.boot
+    rm -rf "$bootdir"
+    mkdir -p "$bootdir"
+    if [ -f "$IMG/root/usr/share/nirmala/boot/nirmala" ]; then
+        mv "$IMG/root/usr/share/nirmala/boot/nirmala" "$bootdir/nirmala"
+        rm -rf "$IMG/root/usr/share/nirmala/boot"
+    fi
+    if [ -f "$IMG/root/usr/share/limine/BOOTX64.EFI" ]; then
+        mv "$IMG/root/usr/share/limine/BOOTX64.EFI" "$bootdir/BOOTX64.EFI"
+    fi
+    [ -f "$bootdir/nirmala" ] && [ -f "$bootdir/BOOTX64.EFI" ] || die "the package set has no kernel or boot loader"
+    tops=$(ls -A "$IMG/root")
+    tar -c -C "$IMG/root" -f "$out" $tops || die "cannot write $out"
+    msg "system image: $out"
+}
+
 cmd_remove() {
     [ $# -ge 1 ] || die "usage: nirpkg remove <pkg>..."
     need_root
@@ -459,6 +519,8 @@ usage: nirpkg <command> [args]
   install <pkg>...    build and install packages with dependencies
   build <pkg>...      build binary packages into $CACHE/bin
   remove <pkg>...     remove packages
+  download <pkg>...   build/fetch binary packages (with dependencies) and print their paths
+  image <out.tar> <pkg>...  assemble a boot image from packages (used by the installer)
   upgrade             rebuild installed packages whose version changed
   list                list installed packages
   files <pkg>         list files of an installed package
@@ -478,6 +540,8 @@ info) cmd_info "$@" ;;
 install|add) cmd_install "$@" ;;
 build) cmd_build "$@" ;;
 remove|del) cmd_remove "$@" ;;
+download) cmd_download "$@" ;;
+image) cmd_image "$@" ;;
 upgrade) cmd_upgrade "$@" ;;
 list) cmd_list "$@" ;;
 files) cmd_files "$@" ;;

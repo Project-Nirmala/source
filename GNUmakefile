@@ -126,6 +126,11 @@ ROOTETC  := $(patsubst rootfs/%,$(BUILD)/rootfs/%,$(shell find rootfs -type f)) 
             $(addprefix $(BUILD)/rootfs/,$(DYNFILES))
 SYSHDRS  := $(wildcard lib/libc/include/*.h lib/libc/include/sys/*.h include/sys/*.h)
 
+repo: iso
+	$(LOG) "REPO" "$(BUILD)/repo"
+	$(Q)scripts/mkrepo.sh . $(BUILD) $(BUILD)/repo
+
+.PHONY: repo
 .PHONY: all iso run run-gui debug clean distclean limine test test-toolchain disk-reset \
         menuconfig defconfig showconfig setconfig
 

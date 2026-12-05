@@ -29,3 +29,15 @@ stay on the repository a package was installed from.
 Build scripts run as root, so only add repositories you trust. Prefer `https://`
 repositories and list the sha256 of every build script in `APPINDEX`
 (`NIRPKG_REQUIRE_SUMS=1` refuses entries without one).
+
+## Base system repository
+
+`make repo` runs `scripts/mkrepo.sh`, which splits the built root filesystem into
+binary packages (`nirmala-libc`, `nirmala-core`, `sbase`, `dash`, `curl`, `nirpkg`,
+`limine`, `nirmala-kernel`, ...) plus a meta package `base`, and writes
+`build/repo/{APPINDEX,base/*.sh,dist/*.tar.gz}`. Serve that directory over HTTP(S)
+and set `APPINDEX_URL` (default `http://10.0.2.2:8080/APPINDEX`).
+
+The installer uses it with `install -p base [-r APPINDEX-url]` (or the Source menu
+item): `nirpkg image` downloads the package set, assembles the boot image and
+extracts the kernel and boot loader; the image is written to the boot partition.

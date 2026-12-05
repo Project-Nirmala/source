@@ -1,4 +1,5 @@
 #include <vfs.h>
+#include <mm.h>
 #include <proc.h>
 #include <blk.h>
 #include <cmdline.h>
@@ -6,7 +7,9 @@
 #include <sys/errno.h>
 
 #define RAMDISK_BLOCKS  4096
-#define ROOT_INODES     1024
+#define ROOT_INODES     8192
+#define RAMDISK_MIN     4096
+#define RAMDISK_MAX     32768
 #define DISK_CACHE_BUFS 128
 
 static struct vnode *root_vnode;
@@ -34,7 +37,14 @@ static bool disk_is_blank(struct blkdev *dev)
 
 static struct blkdev *ramdisk_with_fs(void)
 {
-    struct blkdev *dev = ramdisk_create(RAMDISK_BLOCKS);
+    uint64_t blocks = pmm_free_pages() / 3;
+    struct blkdev *dev;
+
+    if (blocks < RAMDISK_MIN)
+        blocks = RAMDISK_MIN;
+    if (blocks > RAMDISK_MAX)
+        blocks = RAMDISK_MAX;
+    dev = ramdisk_create((uint32_t)blocks);
 
     if (!dev)
         panic("vfs: cannot allocate ramdisk");

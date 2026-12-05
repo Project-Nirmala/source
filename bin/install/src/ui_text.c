@@ -151,6 +151,13 @@ int ui_text_run(const char *target)
             snprintf(choice, sizeof(choice), "%s", answer);
         target = choice;
     }
+    if (!inst_get_packages()) {
+        printf("\nInstall from\n  1) The live image\n  2) Network packages (downloaded with nirpkg)\nChoice [1]: ");
+        if (readline(answer, sizeof(answer)) < 0)
+            return 1;
+        if (answer[0] == '2')
+            inst_set_packages("base", NULL);
+    }
     printf("\nPartitioning\n  1) Automatic (%u MiB boot, the rest root, no swap)\n  2) Manual (choose sizes, optional swap)\n"
            "Choice [1]: ", INST_ESP_MIB);
     if (readline(answer, sizeof(answer)) < 0)

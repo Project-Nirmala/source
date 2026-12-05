@@ -554,11 +554,11 @@ static int screen_install(const struct inst_disk *d, const struct inst_layout *l
 }
 
 enum {
-    M_KEYBOARD, M_NETWORK, M_HOSTNAME, M_LOCALE, M_TIMEZONE, M_ROOTPW, M_USER, M_DISK, M_PART, M_INSTALL, M_EXIT, M_COUNT
+    M_KEYBOARD, M_NETWORK, M_HOSTNAME, M_LOCALE, M_TIMEZONE, M_ROOTPW, M_USER, M_DISK, M_PART, M_SOURCE, M_INSTALL, M_EXIT, M_COUNT
 };
 
 static const char *const menu_label[M_COUNT] = {
-    "Keyboard", "Network", "Hostname", "Locale", "Timezone", "RootPassword", "UserAccount", "Disk", "Partitions", "Install", "Exit"
+    "Keyboard", "Network", "Hostname", "Locale", "Timezone", "RootPassword", "UserAccount", "Disk", "Partitions", "Source", "Install", "Exit"
 };
 
 static const char *const menu_help[M_COUNT] = {
@@ -571,6 +571,7 @@ static const char *const menu_help[M_COUNT] = {
     " Create a regular user account (optional)",
     " Choose the disk to install to - required. ALL DATA ON IT WILL BE ERASED",
     " Set partition sizes and an optional swap partition (default: automatic)",
+    " Install from the live image or download the packages from the network repository",
     " Start installation with the saved settings",
     " Exit the installer",
 };
@@ -626,6 +627,7 @@ int ui_curses_run(void)
         else
             snprintf(lines[M_PART] + 13, 67, "boot %u, swap %u, root %u MiB (0 = default/rest)",
                      part_esp ? part_esp : INST_ESP_MIB, part_swap, part_root);
+        snprintf(lines[M_SOURCE] + 13, 67, "%s", inst_get_packages() ? "network packages" : "live image");
         snprintf(lines[M_INSTALL] + 13, 67, "Start installation");
         snprintf(lines[M_EXIT] + 13, 67, "Exit the installer");
 
@@ -674,6 +676,9 @@ int ui_curses_run(void)
         }
         case M_PART:
             screen_partitions();
+            break;
+        case M_SOURCE:
+            inst_set_packages(inst_get_packages() ? "" : "base", NULL);
             break;
         case M_INSTALL:
             if (!root_set) {

@@ -9,9 +9,11 @@
 #include <tz.h>
 #include <netcfg.h>
 #include <sys/reboot.h>
+#include <sys/wait.h>
 #include "engine.h"
 
 const char *const inst_step_names[INST_STEPS] = {
+    "Preparing the system image",
     "Writing the partition table",
     "Formatting the boot partition",
     "Installing the boot loader",
@@ -20,6 +22,58 @@ const char *const inst_step_names[INST_STEPS] = {
     "Creating the root filesystem, accounts and settings",
     "Finishing",
 };
+
+#define IMG_TAR "/tmp/nirmala-image.tar"
+#define IMG_BOOT "/tmp/nirmala-image.boot"
+#define IMG_LOG "/tmp/nirmala-install.log"
+
+static char pkg_meta[64], pkg_repo[256];
+
+void inst_set_packages(const char *meta, const char *repo_url)
+{
+    if (meta)
+        snprintf(pkg_meta, sizeof(pkg_meta), "%s", meta);
+    if (repo_url)
+        snprintf(pkg_repo, sizeof(pkg_repo), "%s", repo_url);
+}
+
+const char *inst_get_packages(void)
+{
+    return pkg_meta[0] ? pkg_meta : NULL;
+}
+
+static int fetch_image(char *err, size_t errsz)
+{
+    char *argv[] = { "nirpkg", "image", IMG_TAR, pkg_meta, NULL };
+    int st = 0;
+    pid_t pid = fork();
+
+    if (pid < 0) {
+        snprintf(err, errsz, "Cannot start the package manager.");
+        return -1;
+    }
+    if (pid == 0) {
+        int log = open(IMG_LOG, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+
+        if (log >= 0) {
+            dup2(log, 1);
+            dup2(log, 2);
+            close(log);
+        }
+        close(0);
+        open("/dev/null", O_RDONLY);
+        setenv("NIRPKG_NOCACHE", "1", 1);
+        if (pkg_repo[0])
+            setenv("APPINDEX_URL", pkg_repo, 1);
+        execv("/usr/bin/nirpkg", argv);
+        _exit(127);
+    }
+    if (waitpid(pid, &st, 0) < 0 || !WIFEXITED(st) || WEXITSTATUS(st) != 0) {
+        snprintf(err, errsz, "Cannot download the packages (see %s). Check the network and the repository.", IMG_LOG);
+        return -1;
+    }
+    return 0;
+}
 
 static int ip_parse_ok(const char *s, unsigned int *v)
 {
@@ -298,6 +352,7 @@ int inst_run(const char *name, const struct inst_layout *lay, const struct accou
     struct fat32 *fs;
     unsigned np = 1;
     int fd, root = 0;
+    const char *efi_src = "/usr/share/limine/BOOTX64.EFI", *kernel_src = "/dev/kernel", *initrd_src = "/dev/initrd";
 
     if (cfg && inst_config_check(cfg, err, errsz) < 0)
         return -1;
@@ -314,6 +369,14 @@ int inst_run(const char *name, const struct inst_layout *lay, const struct accou
     }
 
     cb(0, ctx);
+    if (pkg_meta[0]) {
+        efi_src = IMG_BOOT "/BOOTX64.EFI";
+        kernel_src = IMG_BOOT "/nirmala";
+        initrd_src = IMG_TAR;
+        if (fetch_image(err, errsz) < 0)
+            goto fail;
+    }
+    cb(1, ctx);
     memset(p, 0, sizeof(p));
     gpt_guid_parse(GPT_TYPE_ESP, p[0].type);
     gpt_random_guid(p[0].guid);
@@ -347,7 +410,7 @@ int inst_run(const char *name, const struct inst_layout *lay, const struct accou
         goto fail;
     }
 
-    cb(1, ctx);
+    cb(2, ctx);
     if (fat32_format(fd, p[0].first, lay->esp_sectors, "NIRMALAESP") < 0) {
         snprintf(err, errsz, "Cannot format the boot partition.");
         goto fail;
@@ -362,21 +425,21 @@ int inst_run(const char *name, const struct inst_layout *lay, const struct accou
              "timeout: 3\nserial: yes\n\n/NirmalaSYS\n    protocol: limine\n    path: boot():/boot/nirmala\n"
              "    module_path: boot():/boot/initrd.tar\n    cmdline: root=PARTUUID=%s\n", guid);
 
-    cb(2, ctx);
-    if (put_file(fs, "/EFI/BOOT/BOOTX64.EFI", "/usr/share/limine/BOOTX64.EFI") < 0 ||
+    cb(3, ctx);
+    if (put_file(fs, "/EFI/BOOT/BOOTX64.EFI", efi_src) < 0 ||
         fat32_put_mem(fs, "/limine.conf", conf, strlen(conf)) < 0) {
         snprintf(err, errsz, "Cannot install the boot loader.");
         fat32_close(fs);
         goto fail;
     }
-    cb(3, ctx);
-    if (put_file(fs, "/boot/nirmala", "/dev/kernel") < 0) {
+    cb(4, ctx);
+    if (put_file(fs, "/boot/nirmala", kernel_src) < 0) {
         snprintf(err, errsz, "Cannot copy the kernel.");
         fat32_close(fs);
         goto fail;
     }
-    cb(4, ctx);
-    if (put_file(fs, "/boot/initrd.tar", "/dev/initrd") < 0) {
+    cb(5, ctx);
+    if (put_file(fs, "/boot/initrd.tar", initrd_src) < 0) {
         snprintf(err, errsz, "Cannot copy the system image.");
         fat32_close(fs);
         goto fail;
@@ -386,17 +449,23 @@ int inst_run(const char *name, const struct inst_layout *lay, const struct accou
         goto fail;
     }
 
-    cb(5, ctx);
+    cb(6, ctx);
     if (mkroot(fd, rp->first, lay->root_sectors, acc, nacc, scfg) < 0) {
         zero_range(fd, rp->first, 1u << 20);
         snprintf(err, errsz, "Cannot create the root filesystem.");
         goto fail;
     }
 
-    cb(6, ctx);
+    cb(7, ctx);
     sync();
     ioctl(fd, BLKRRPART, 0);
     close(fd);
+    if (pkg_meta[0]) {
+        unlink(IMG_TAR);
+        unlink(IMG_BOOT "/BOOTX64.EFI");
+        unlink(IMG_BOOT "/nirmala");
+        rmdir(IMG_BOOT);
+    }
     cb(INST_STEPS, ctx);
     return 0;
 fail:
