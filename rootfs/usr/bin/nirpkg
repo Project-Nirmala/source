@@ -14,6 +14,7 @@ SCRIPT_BASE=
 SCRIPT_REPO=
 FORCE=${NIRPKG_FORCE:-0}
 VISITED=
+FETCHED=
 ORDER=
 WORK=
 
@@ -45,9 +46,10 @@ fetch() {
     case $1 in
     http://*|https://*)
         if command -v curl >/dev/null 2>&1; then
-            curl -fsSL -o "$2.part" "$1" || { rm -f "$2.part"; return 1; }
+            echo "-> fetching $1" >&2
+            curl -fL ${NIRPKG_QUIET:+-sS} -o "$2.part" "$1" || { rm -f "$2.part"; return 1; }
         else
-            wget "$1" > "$2.part" || { rm -f "$2.part"; return 1; }
+            wget -O "$2.part" "$1" || { rm -f "$2.part"; return 1; }
         fi ;;
     file://*) cp "${1#file://}" "$2.part" || return 1 ;;
     /*) cp "$1" "$2.part" || return 1 ;;
@@ -86,7 +88,11 @@ fetch_script() {
         die "$1: repository $SCRIPT_REPO gives no checksum for the build script"
     fi
     SCRIPT=$CACHE/scripts/$SCRIPT_REPO-$1.sh
-    fetch "$2" "$SCRIPT" || die "cannot fetch build script for $1"
+    case " $FETCHED " in
+    *" $SCRIPT "*) ;;
+    *) fetch "$2" "$SCRIPT" || die "cannot fetch build script for $1"
+       FETCHED="$FETCHED $SCRIPT" ;;
+    esac
     if [ -n "$want" ]; then
         [ "$(sha_of "$SCRIPT")" = "$want" ] || { rm -f "$SCRIPT"; die "checksum mismatch for $1 build script"; }
     fi

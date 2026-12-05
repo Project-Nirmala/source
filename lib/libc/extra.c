@@ -808,6 +808,65 @@ __attribute__((weak)) int inet_pton(int af, const char *src, void *dst)
     int dots = 0;
     const char *p;
 
+    if (af == AF_INET6) {
+        unsigned short w[8];
+        int n = 0, gap = -1, i;
+        const char *q = src;
+
+        if (*q == ':' && q[1] != ':')
+            return 0;
+        memset(w, 0, sizeof(w));
+        while (*q) {
+            unsigned v = 0, d = 0;
+
+            if (*q == ':') {
+                if (q[1] == ':') {
+                    if (gap >= 0)
+                        return 0;
+                    gap = n;
+                    q += 2;
+                    if (!*q)
+                        break;
+                    continue;
+                }
+                return 0;
+            }
+            while ((*q >= '0' && *q <= '9') || (*q >= 'a' && *q <= 'f') || (*q >= 'A' && *q <= 'F')) {
+                v = v << 4 | (unsigned)(*q <= '9' ? *q - '0' : (*q | 32) - 'a' + 10);
+                q++;
+                d++;
+                if (d > 4)
+                    return 0;
+            }
+            if (!d || n >= 8)
+                return 0;
+            w[n++] = (unsigned short)v;
+            if (*q == ':') {
+                if (q[1] != ':') {
+                    q++;
+                    if (!*q)
+                        return 0;
+                }
+            } else if (*q) {
+                return 0;
+            }
+        }
+        if (gap < 0 && n != 8)
+            return 0;
+        if (gap >= 0 && n >= 8)
+            return 0;
+        if (gap >= 0) {
+            for (i = n - 1; i >= gap; i--)
+                w[8 - (n - i)] = w[i];
+            for (i = gap; i < 8 - (n - gap); i++)
+                w[i] = 0;
+        }
+        for (i = 0; i < 8; i++) {
+            ((unsigned char *)dst)[i * 2] = (unsigned char)(w[i] >> 8);
+            ((unsigned char *)dst)[i * 2 + 1] = (unsigned char)w[i];
+        }
+        return 1;
+    }
     if (af != AF_INET) {
         errno = EAFNOSUPPORT;
         return -1;

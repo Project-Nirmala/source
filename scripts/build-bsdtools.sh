@@ -8,8 +8,8 @@ PATCH_FILES="patch.c inp.c pch.c util.c backupfile.c mkpath.c ed.c common.h inp.
 DIFF_FILES="diff.c diffdir.c diffreg.c diff.h xmalloc.c xmalloc.h"
 mkdir -p "$OUT/patch" "$OUT/diff" "$OUT/obj"
 if [ ! -f "$OUT/.fetched-$PIN" ]; then
-    for f in $PATCH_FILES; do curl -fsSL -o "$OUT/patch/$f" "$BASE/patch/$f"; done
-    for f in $DIFF_FILES; do curl -fsSL -o "$OUT/diff/$f" "$BASE/diff/$f"; done
+    for f in $PATCH_FILES; do curl -fL -o "$OUT/patch/$f" "$BASE/patch/$f"; done
+    for f in $DIFF_FILES; do curl -fL -o "$OUT/diff/$f" "$BASE/diff/$f"; done
     sed -i 's/dp->d_namlen/strlen(dp->d_name)/g; s/->d_namlen/_NIR_NAMLEN/g' "$OUT/patch/backupfile.c"
     touch "$OUT/.fetched-$PIN"
 fi

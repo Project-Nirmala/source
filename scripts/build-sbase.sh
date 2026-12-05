@@ -10,7 +10,7 @@ if [ -z "$SBASE_SRC" ]; then
     if [ ! -f "$OUT/src/.pin-$PIN" ]; then
         rm -rf "$OUT/src"
         mkdir -p "$OUT/src"
-        curl -fsSL -o "$OUT/sbase.tgz" "https://codeload.github.com/michaelforney/sbase/tar.gz/$PIN"
+        curl -fL -o "$OUT/sbase.tgz" "https://codeload.github.com/michaelforney/sbase/tar.gz/$PIN"
         echo "$SUM  $OUT/sbase.tgz" | sha256sum -c - >/dev/null
         tar xzf "$OUT/sbase.tgz" -C "$OUT/src" --strip-components=1
         touch "$OUT/src/.pin-$PIN"

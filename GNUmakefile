@@ -118,7 +118,7 @@ MPROGS   := bin/nirmake bin/nirld bin/nircc bin/gpmd
 CPROGS   := bin/install
 ALIASES  := bin/make:bin/nirmake bin/ld:bin/nirld bin/[:bin/test bin/poweroff:bin/reboot bin/halt:bin/reboot bin/swapoff:bin/swapon bin/ranlib:bin/ar bin/gunzip:bin/gzip bin/zcat:bin/gzip
 DYNFILES := lib/ld-nirmala.so.1 lib/libc.so lib/libdyn.so bin/dyntest
-ROOTBINS := $(addprefix $(BUILD)/rootfs/,$(PROGS) $(MPROGS) $(CPROGS)) $(BUILD)/rootfs/bin/dash $(BUILD)/rootfs/bin/awk $(BUILD)/rootfs/bin/diff $(BUILD)/rootfs/bin/patch $(BUILD)/rootfs/bin/gzip $(BUILD)/rootfs/bin/wget $(BUILD)/rootfs/bin/cc $(SBASE_ROOT)
+ROOTBINS := $(addprefix $(BUILD)/rootfs/,$(PROGS) $(MPROGS) $(CPROGS)) $(BUILD)/rootfs/bin/dash $(BUILD)/rootfs/bin/awk $(BUILD)/rootfs/bin/diff $(BUILD)/rootfs/bin/patch $(BUILD)/rootfs/bin/gzip $(BUILD)/rootfs/bin/wget $(BUILD)/rootfs/bin/curl $(BUILD)/rootfs/bin/cc $(SBASE_ROOT)
 ROOTETC  := $(patsubst rootfs/%,$(BUILD)/rootfs/%,$(shell find rootfs -type f)) $(BUILD)/rootfs/usr/share/doc/LICENSE \
             $(BUILD)/rootfs/usr/lib/crt0.o $(BUILD)/rootfs/usr/lib/libc.a \
             $(BUILD)/rootfs/usr/share/examples/hello/hello.o $(BUILD)/rootfs/usr/include/.installed \
@@ -222,6 +222,12 @@ $(BUILD)/rootfs/bin/wget: scripts/build-wget.sh bin/wget/wget.c $(CRT0) $(LIBC_A
 	@mkdir -p $(dir $@)
 	$(Q)LIBC_A=$(abspath $(LIBC_A)) CRT0=$(abspath $(CRT0)) scripts/build-wget.sh . $(BUILD)/wget >/dev/null
 	$(Q)cp $(BUILD)/wget/wget $@
+
+$(BUILD)/rootfs/bin/curl: scripts/build-curl.sh scripts/curl/curl_config.h $(BUILD)/rootfs/bin/wget $(CRT0) $(LIBC_A) $(wildcard lib/libc/include/*.h)
+	$(LOG) "CURL" "$@"
+	@mkdir -p $(dir $@)
+	$(Q)BSSL_A=$(abspath $(BUILD)/wget/libbearssl.a) LIBC_A=$(abspath $(LIBC_A)) CRT0=$(abspath $(CRT0)) scripts/build-curl.sh . $(BUILD)/curl $(abspath $(BUILD)/wget/bearssl) >/dev/null
+	$(Q)cp $(BUILD)/curl/curl-bin $@
 
 $(BUILD)/rootfs/bin/gzip: scripts/build-gzip.sh bin/gzip/gzip.c $(CRT0) $(LIBC_A) $(wildcard lib/libc/include/*.h)
 	$(LOG) "GZIP" "$@"

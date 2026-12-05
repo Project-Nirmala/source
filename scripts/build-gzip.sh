@@ -7,7 +7,7 @@ SUM=17e88863f3600672ab49182f217281b6fc4d3c762bde361935e436a95214d05c
 if [ ! -f "$OUT/zlib/.pin-$VER" ]; then
     rm -rf "$OUT/zlib"
     mkdir -p "$OUT/zlib"
-    curl -fsSL -o "$OUT/zlib.tgz" "https://codeload.github.com/madler/zlib/tar.gz/refs/tags/v$VER"
+    curl -fL -o "$OUT/zlib.tgz" "https://codeload.github.com/madler/zlib/tar.gz/refs/tags/v$VER"
     echo "$SUM  $OUT/zlib.tgz" | sha256sum -c - >/dev/null
     tar xzf "$OUT/zlib.tgz" -C "$OUT/zlib" --strip-components=1
     touch "$OUT/zlib/.pin-$VER"
