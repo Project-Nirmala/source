@@ -117,11 +117,13 @@ CRT0     := $(BUILD)/lib/libc/crt0.o
 MPROGS   := bin/nirmake bin/nirld bin/nircc bin/gpmd
 CPROGS   := bin/install
 ALIASES  := bin/make:bin/nirmake bin/ld:bin/nirld bin/[:bin/test bin/poweroff:bin/reboot bin/halt:bin/reboot bin/swapoff:bin/swapon bin/ranlib:bin/ar bin/gunzip:bin/gzip bin/zcat:bin/gzip
+DYNFILES := lib/ld-nirmala.so.1 lib/libc.so lib/libdyn.so bin/dyntest
 ROOTBINS := $(addprefix $(BUILD)/rootfs/,$(PROGS) $(MPROGS) $(CPROGS)) $(BUILD)/rootfs/bin/dash $(BUILD)/rootfs/bin/awk $(BUILD)/rootfs/bin/diff $(BUILD)/rootfs/bin/patch $(BUILD)/rootfs/bin/gzip $(BUILD)/rootfs/bin/cc $(SBASE_ROOT)
 ROOTETC  := $(patsubst rootfs/%,$(BUILD)/rootfs/%,$(shell find rootfs -type f)) $(BUILD)/rootfs/usr/share/doc/LICENSE \
             $(BUILD)/rootfs/usr/lib/crt0.o $(BUILD)/rootfs/usr/lib/libc.a \
             $(BUILD)/rootfs/usr/share/examples/hello/hello.o $(BUILD)/rootfs/usr/include/.installed \
-            $(BUILD)/rootfs/usr/lib/nircc/include/.installed
+            $(BUILD)/rootfs/usr/lib/nircc/include/.installed \
+            $(addprefix $(BUILD)/rootfs/,$(DYNFILES))
 SYSHDRS  := $(wildcard lib/libc/include/*.h lib/libc/include/sys/*.h include/sys/*.h)
 
 .PHONY: all iso run run-gui debug clean distclean limine test test-toolchain disk-reset \
@@ -276,6 +278,16 @@ $$(BUILD)/rootfs/$(1): $$($(1)_OBJ) $$(CRT0) $$(LIBC_A) lib/libc/user.ld
 endef
 $(foreach p,$(MPROGS),$(eval $(call MPROG_RULE,$(p))))
 
+$(BUILD)/dyn/.built: scripts/build-dynlibs.sh lib/ld/ld.c $(wildcard tests/dyn/*.c) $(LIBC_SRC) $(CRT0) $(AUTOCONF) $(wildcard lib/libc/include/*.h)
+	$(LOG) "DYNLIBS" "$(BUILD)/dyn"
+	@mkdir -p $(BUILD)/dyn
+	$(Q)scripts/build-dynlibs.sh . $(BUILD)/dyn $(abspath $(AUTOCONF)) $(abspath $(CRT0)) >/dev/null
+	@touch $@
+
+$(addprefix $(BUILD)/rootfs/,$(DYNFILES)): $(BUILD)/rootfs/%: $(BUILD)/dyn/.built
+	@mkdir -p $(dir $@)
+	$(Q)cp $(BUILD)/dyn/$(notdir $@) $@
+
 $(BUILD)/rootfs/bin/cc: $(BUILD)/bin/nircc/driver/driver.o $(CRT0) $(LIBC_A) lib/libc/user.ld
 	$(LOG) "LD" "$@"
 	@mkdir -p $(dir $@)
@@ -332,7 +344,7 @@ $(INITRD): $(ROOTBINS) $(ROOTETC) $(LIMINE_EFI)
 	@chmod 600 "$(BUILD)/rootfs/etc/passwd" 2>/dev/null || true
 	@chmod 1777 "$(BUILD)/rootfs/tmp" "$(BUILD)/rootfs/var/tmp"
 	$(Q)tar --format=ustar --sort=name --owner=0 --group=0 --numeric-owner \
-		-cf $@ -C $(BUILD)/rootfs $(sort $(foreach f,$(PROGS) $(MPROGS) $(patsubst rootfs/%,%,$(shell find rootfs -type f)),$(firstword $(subst /, ,$(f)))))
+		-cf $@ -C $(BUILD)/rootfs $(sort $(foreach f,$(PROGS) $(MPROGS) $(DYNFILES) $(patsubst rootfs/%,%,$(shell find rootfs -type f)),$(firstword $(subst /, ,$(f)))))
 
 limine:
 	$(LOG) "LIMINE" "$(LIMINE)"

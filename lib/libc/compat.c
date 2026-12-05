@@ -504,53 +504,49 @@ ssize_t pwrite(int fd, const void *buf, size_t n, off_t off)
 
 void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off)
 {
-    void *p;
+    long r;
+    register long r10 __asm__("r10") = flags;
+    register long r8 __asm__("r8") = fd;
+    register long r9 __asm__("r9") = off;
 
-    (void)addr;
-    if (!len) {
-        errno = EINVAL;
+    __asm__ volatile("syscall"
+                     : "=a"(r)
+                     : "0"(9L), "D"(addr), "S"(len), "d"((long)prot), "r"(r10), "r"(r8), "r"(r9)
+                     : "rcx", "r11", "memory");
+    if (r < 0 && r > -4096) {
+        errno = (int)-r;
         return MAP_FAILED;
     }
-    p = calloc(1, len);
-    if (!p) {
-        errno = ENOMEM;
-        return MAP_FAILED;
-    }
-    if (!(flags & MAP_ANONYMOUS)) {
-        size_t got = 0;
-
-        if (fd < 0 || ((flags & MAP_SHARED) && (prot & PROT_WRITE))) {
-            free(p);
-            errno = fd < 0 ? EBADF : ENOSYS;
-            return MAP_FAILED;
-        }
-        while (got < len) {
-            ssize_t n = pread(fd, (char *)p + got, len - got, off + (off_t)got);
-
-            if (n < 0) {
-                free(p);
-                return MAP_FAILED;
-            }
-            if (n == 0)
-                break;
-            got += (size_t)n;
-        }
-    }
-    return p;
+    return (void *)r;
 }
 
 int munmap(void *addr, size_t len)
 {
-    (void)len;
-    free(addr);
+    long r;
+
+    __asm__ volatile("syscall"
+                     : "=a"(r)
+                     : "0"(11L), "D"(addr), "S"(len)
+                     : "rcx", "r11", "memory");
+    if (r < 0) {
+        errno = (int)-r;
+        return -1;
+    }
     return 0;
 }
 
 int mprotect(void *addr, size_t len, int prot)
 {
-    (void)addr;
-    (void)len;
-    (void)prot;
+    long r;
+
+    __asm__ volatile("syscall"
+                     : "=a"(r)
+                     : "0"(10L), "D"(addr), "S"(len), "d"((long)prot)
+                     : "rcx", "r11", "memory");
+    if (r < 0) {
+        errno = (int)-r;
+        return -1;
+    }
     return 0;
 }
 

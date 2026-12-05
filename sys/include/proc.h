@@ -23,6 +23,7 @@ struct proc {
     uint64_t    pml4;
     uint64_t    brk_start, brk;
     uint64_t    swap_hand;
+    uint64_t    mmap_next;
     int         in_irq;
     uint64_t    wake_tick;
     int         slice;
@@ -58,6 +59,9 @@ void proc_init(void);
 struct proc *proc_create_exec(const char *path, char *const argv[], char *const envp[]);
 int fd_install(struct proc *p, struct file *f);
 struct file *fd_get(int fd);
+long sys_mmap(uint64_t addr, uint64_t len, uint64_t prot, uint64_t flags, uint64_t fd, uint64_t off);
+long sys_munmap(uint64_t addr, uint64_t len);
+long sys_mprotect(uint64_t addr, uint64_t len, uint64_t prot);
 int fd_close(int fd);
 void proc_exit(int code) __noreturn;
 void proc_kill_self(int sig) __noreturn;

@@ -970,6 +970,9 @@ void syscall_dispatch(struct trapframe *tf)
     case SYS_open:        r = sys_open(tf->rdi, tf->rsi, tf->rdx); break;
     case SYS_creat:       r = sys_open(tf->rdi, O_WRONLY | O_CREAT | O_TRUNC, tf->rsi); break;
     case SYS_brk:         r = proc_brk(curproc, tf->rdi); break;
+    case SYS_mmap:        r = sys_mmap(tf->rdi, tf->rsi, tf->rdx, tf->r10, tf->r8, tf->r9); break;
+    case SYS_munmap:      r = sys_munmap(tf->rdi, tf->rsi); break;
+    case SYS_mprotect:    r = sys_mprotect(tf->rdi, tf->rsi, tf->rdx); break;
     case SYS_clock_gettime: r = sys_clock_gettime(tf->rdi, tf->rsi); break;
     case SYS_time:        r = sys_time(tf->rdi); break;
     case SYS_gettimeofday: r = sys_gettimeofday(tf->rdi); break;

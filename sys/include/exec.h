@@ -4,6 +4,7 @@
 #include <types.h>
 #include <vfs.h>
 #include <cpu.h>
+#include <elf.h>
 
 #define EXEC_MAX_ARGS    64
 #define EXEC_MAX_ARGLEN  1024
@@ -16,6 +17,7 @@ struct exec_image {
     uint64_t entry;
     uint64_t rsp;
     uint64_t brk;
+    struct elf_info elf;
 };
 
 int  exec_prepare(const char *path, struct vnode *cwd, char *const argv[],

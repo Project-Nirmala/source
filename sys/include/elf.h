@@ -5,6 +5,10 @@
 #include <vfs.h>
 
 #define ET_EXEC    2
+#define ET_DYN     3
+#define PT_INTERP  3
+#define PT_PHDR    6
+#define ELF_INTERP_MAX 128
 #define EM_X86_64  62
 #define PT_LOAD    1
 #define PF_X       1
@@ -39,6 +43,17 @@ struct elf64_phdr {
     uint64_t p_align;
 };
 
-int elf_load(struct vnode *vn, uint64_t pml4, uint64_t *entry, uint64_t *brk);
+struct elf_info {
+    uint64_t entry;
+    uint64_t run_entry;
+    uint64_t top;
+    uint64_t phdr;
+    uint64_t phnum;
+    uint64_t phent;
+    uint64_t interp_base;
+    char     interp[ELF_INTERP_MAX];
+};
+
+int elf_load(struct vnode *vn, uint64_t pml4, struct vnode *cwd, struct elf_info *info);
 
 #endif

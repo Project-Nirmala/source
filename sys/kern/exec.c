@@ -25,7 +25,8 @@ static int user_write(uint64_t pml4, uint64_t va, const void *src, size_t len)
     return 0;
 }
 
-static int stack_setup(uint64_t pml4, char *const argv[], char *const envp[], uint64_t *rsp_out)
+static int stack_setup(uint64_t pml4, char *const argv[], char *const envp[],
+                       const struct elf_info *ei, uint64_t *rsp_out)
 {
     uint64_t sp = USER_STACK_TOP, *ptrs, *frame;
     size_t strbytes = 0, words;
@@ -67,7 +68,7 @@ static int stack_setup(uint64_t pml4, char *const argv[], char *const envp[], ui
     }
 
     sp &= ~15UL;
-    words = 1 + (size_t)(argc + 1) + (size_t)(envc + 1) + 2;
+    words = 1 + (size_t)(argc + 1) + (size_t)(envc + 1) + 14;
     if (words & 1)
         sp -= 8;
     sp -= words * 8;
@@ -82,6 +83,16 @@ static int stack_setup(uint64_t pml4, char *const argv[], char *const envp[], ui
         frame[1 + i] = ptrs[i];
     for (i = 0; i < envc; i++)
         frame[1 + argc + 1 + i] = ptrs[argc + 1 + i];
+    {
+        uint64_t *av = &frame[1 + argc + 1 + envc + 1];
+
+        av[0] = 3;  av[1] = ei->phdr;
+        av[2] = 4;  av[3] = ei->phent;
+        av[4] = 5;  av[5] = ei->phnum;
+        av[6] = 6;  av[7] = PAGE_SIZE;
+        av[8] = 7;  av[9] = ei->interp_base;
+        av[10] = 9; av[11] = ei->entry;
+    }
 
     r = user_write(pml4, sp, frame, words * sizeof(uint64_t));
     kfree(frame);
@@ -107,9 +118,12 @@ int exec_prepare(const char *path, struct vnode *cwd, char *const argv[],
     pml4 = vmm_new_user();
     if (!pml4)
         return -ENOMEM;
-    r = elf_load(vn, pml4, &img->entry, &img->brk);
-    if (r == 0)
-        r = stack_setup(pml4, argv, envp, &img->rsp);
+    r = elf_load(vn, pml4, cwd, &img->elf);
+    if (r == 0) {
+        img->entry = img->elf.run_entry;
+        img->brk = img->elf.top;
+        r = stack_setup(pml4, argv, envp, &img->elf, &img->rsp);
+    }
     if (r < 0) {
         vmm_destroy_user(pml4);
         return r;

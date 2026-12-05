@@ -234,6 +234,7 @@ long proc_fork(const struct trapframe *tf)
     c->gid = par->gid;
     c->brk_start = par->brk_start;
     c->brk = par->brk;
+    c->mmap_next = par->mmap_next;
     memcpy(c->name, par->name, sizeof(c->name));
     c->pid = next_pid++;
     c->ppid = par->pid;

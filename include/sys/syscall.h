@@ -6,6 +6,9 @@
 #define SYS_open        2
 #define SYS_close       3
 #define SYS_lseek       8
+#define SYS_mmap        9
+#define SYS_mprotect    10
+#define SYS_munmap      11
 #define SYS_brk         12
 #define SYS_gettimeofday 96
 #define SYS_utime       132
