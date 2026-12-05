@@ -1,0 +1,406 @@
+#!/bin/dash
+set -u
+
+ROOT=${NIRPKG_ROOT:-}
+CONF=${NIRPKG_CONF:-$ROOT/etc/nirpkg.conf}
+[ -f "$CONF" ] && . "$CONF"
+APPINDEX_URL=${APPINDEX_URL:-http://10.0.2.2:8080/APPINDEX}
+DB=$ROOT/var/db/nirpkg
+CACHE=$ROOT/var/cache/nirpkg
+TMPBASE=${NIRPKG_TMP:-$ROOT/var/tmp/nirpkg}
+INDEX=$DB/APPINDEX
+FORCE=${NIRPKG_FORCE:-0}
+VISITED=
+ORDER=
+WORK=
+
+die() { echo "nirpkg: $*" >&2; exit 1; }
+msg() { echo "-> $*"; }
+
+cleanup() { [ -n "$WORK" ] && rm -rf "$WORK"; rmdir "$DB/lock" 2>/dev/null; }
+
+need_root() {
+    [ "$(id -u)" = 0 ] || [ -n "$ROOT" ] || die "must be root"
+}
+
+lock() {
+    mkdir -p "$DB"
+    mkdir "$DB/lock" 2>/dev/null || die "another nirpkg is running ($DB/lock)"
+    trap 'cleanup' EXIT INT TERM
+}
+
+sortf() { sort "$1" > "$1.tmp" && mv "$1.tmp" "$1"; }
+
+quiet_tar() {
+    awk '!/Directory not empty/ && !/remove \.: Invalid/ { print > "/dev/stderr" }'
+}
+
+sha_of() { sha256sum "$1" | cut -d' ' -f1; }
+
+fetch() {
+    mkdir -p "$(dirname "$2")"
+    case $1 in
+    http://*|https://*)
+        if command -v curl >/dev/null 2>&1; then
+            curl -fsSL -o "$2.part" "$1" || { rm -f "$2.part"; return 1; }
+        else
+            wget "$1" > "$2.part" || { rm -f "$2.part"; return 1; }
+        fi ;;
+    file://*) cp "${1#file://}" "$2.part" || return 1 ;;
+    /*) cp "$1" "$2.part" || return 1 ;;
+    *) return 1 ;;
+    esac
+    [ -s "$2.part" ] || { rm -f "$2.part"; return 1; }
+    mv "$2.part" "$2"
+}
+
+base_url() { printf '%s' "${APPINDEX_URL%/*}"; }
+
+resolve_addr() {
+    case $1 in
+    http://*|https://*|file://*|/*) printf '%s' "$1" ;;
+    *) printf '%s/%s' "$(base_url)" "$1" ;;
+    esac
+}
+
+index_lookup() {
+    [ -f "$INDEX" ] || die "no package index, run: nirpkg update"
+    awk -v n="$1" '$1 == n { print $2, $3; exit }' "$INDEX"
+}
+
+is_installed() { [ -d "$DB/installed/$1" ]; }
+
+installed_ver() { cat "$DB/installed/$1/version" 2>/dev/null; }
+
+fetch_script() {
+    entry=$(index_lookup "$1")
+    [ -n "$entry" ] || die "package not found: $1"
+    addr=${entry%% *}
+    want=${entry#* }
+    [ "$want" = "$entry" ] && want=
+    SCRIPT=$CACHE/scripts/$1.sh
+    fetch "$(resolve_addr "$addr")" "$SCRIPT" || die "cannot fetch build script for $1"
+    if [ -n "$want" ]; then
+        [ "$(sha_of "$SCRIPT")" = "$want" ] || { rm -f "$SCRIPT"; die "checksum mismatch for $1 build script"; }
+    fi
+    grep -q '^pkgname=' "$SCRIPT" || { rm -f "$SCRIPT"; die "invalid build script for $1"; }
+}
+
+meta() {
+    ( . "$SCRIPT" >/dev/null 2>&1; eval "printf '%s' \"\${$1:-}\"" )
+}
+
+resolve() {
+    case " $VISITED " in *" $1 "*) return ;; esac
+    VISITED="$VISITED $1"
+    fetch_script "$1"
+    for d in $(meta depends); do
+        resolve "$d"
+    done
+    ORDER="$ORDER $1"
+}
+
+manifest_of() {
+    ( cd "$1" || exit 1
+      { find . ! -type d | sed 's|^\./||'
+        find . -type d | sed 's|^\./||; s|^\.$||; /^$/d; s|$|/|'
+      } | sort )
+}
+
+get_sources() {
+    pkg=$1
+    n=0
+    sums=$(meta sha256)
+    for s in $(meta source); do
+        n=$((n + 1))
+        case $s in
+        git+*)
+            u=${s#git+}
+            ref=
+            case $u in *"#"*) ref=${u#*#}; u=${u%%#*} ;; esac
+            d=$WORK/src/$(basename "${u%.git}")
+            if [ -n "$ref" ]; then
+                git clone -q --depth 1 --branch "$ref" "$u" "$d" || die "git clone failed: $u"
+            else
+                git clone -q --depth 1 "$u" "$d" || die "git clone failed: $u"
+            fi ;;
+        *)
+            case $s in
+            http://*|https://*|file://*|/*) url=$s ;;
+            *) url=$(base_url)/$s ;;
+            esac
+            f=$CACHE/sources/${s##*/}
+            [ -f "$f" ] || fetch "$url" "$f" || die "cannot download $s"
+            want=$(printf '%s\n' $sums | sed -n "${n}p")
+            [ -n "$want" ] || die "missing sha256 for $s"
+            [ "$(sha_of "$f")" = "$want" ] || { rm -f "$f"; die "checksum mismatch: ${s##*/}"; }
+            case $f in
+            *.tar.gz|*.tgz) gzip -dc "$f" 2>/dev/null | tar -x -C "$WORK/src" -f - || die "extract failed: $f" ;;
+            *.tar) tar -x -C "$WORK/src" -f "$f" || die "extract failed: $f" ;;
+            *.gz) gzip -dc "$f" > "$WORK/src/$(basename "${f%.gz}")" || die "extract failed: $f" ;;
+            *) cp "$f" "$WORK/src/" ;;
+            esac ;;
+        esac
+    done
+}
+
+build_pkg() {
+    pkg=$1
+    fetch_script "$pkg"
+    ver=$(meta pkgver)
+    rel=$(meta pkgrel)
+    [ -n "$ver" ] || die "$pkg: pkgver not set"
+    [ -n "$rel" ] && ver=$ver-$rel
+    BIN=$CACHE/bin/$pkg-$ver.tar.gz
+    WORK=$TMPBASE/$pkg.$$
+    rm -rf "$WORK"
+    mkdir -p "$WORK/src" "$WORK/pkg"
+    if [ -f "$BIN" ] && [ "${NIRPKG_REBUILD:-0}" != 1 ]; then
+        msg "using cached binary $pkg $ver"
+        gzip -dc "$BIN" 2>/dev/null | tar -x -C "$WORK/pkg" -f - 2>&1 | quiet_tar; [ -n "$(ls -A "$WORK/pkg")" ] || die "cannot unpack $BIN"
+    else
+        msg "building $pkg $ver"
+        get_sources "$pkg"
+        (
+            set -e
+            srcdir=$WORK/src
+            pkgdir=$WORK/pkg
+            DESTDIR=$pkgdir
+            export srcdir pkgdir DESTDIR
+            . "$SCRIPT"
+            cd "$srcdir"
+            if command -v build >/dev/null 2>&1; then build; fi
+            cd "$srcdir"
+            command -v package >/dev/null 2>&1 || { echo "nirpkg: $pkg has no package()" >&2; exit 1; }
+            package
+        ) || die "build failed: $pkg"
+        [ -n "$(ls -A "$WORK/pkg")" ] || die "$pkg: package is empty"
+        rm -f "$WORK/pkg/usr/share/info/dir"
+        mkdir -p "$CACHE/bin"
+        tar -c -C "$WORK/pkg" -f - . | gzip -c > "$BIN.part" && mv "$BIN.part" "$BIN"
+    fi
+    PKGVER=$ver
+}
+
+install_built() {
+    pkg=$1
+    ver=$PKGVER
+    new=$WORK/manifest
+    manifest_of "$WORK/pkg" > "$new"
+    others=$WORK/others
+    : > "$others"
+    for d in "$DB"/installed/*; do
+        [ -d "$d" ] || continue
+        [ "$(basename "$d")" = "$pkg" ] && continue
+        cat "$d/manifest" >> "$others"
+    done
+    sortf "$others"
+    mine=$WORK/mine
+    if is_installed "$pkg"; then cp "$DB/installed/$pkg/manifest" "$mine"; else : > "$mine"; fi
+    sortf "$mine"
+    bad=0
+    while IFS= read -r f; do
+        case $f in */) continue ;; esac
+        if grep -qFx -- "$f" "$others"; then
+            echo "nirpkg: conflict: /$f is owned by another package" >&2
+            bad=1
+        elif { [ -e "$ROOT/$f" ] || [ -L "$ROOT/$f" ]; } && ! grep -qFx -- "$f" "$mine"; then
+            echo "nirpkg: conflict: /$f exists and is not owned by a package" >&2
+            bad=1
+        fi
+    done < "$new"
+    if [ $bad = 1 ] && [ "$FORCE" != 1 ]; then
+        die "refusing to install $pkg (set NIRPKG_FORCE=1 to override)"
+    fi
+    mkdir -p "${ROOT:-/}"
+    tar -c -C "$WORK/pkg" -f - . | tar -x -C "${ROOT:-/}" -f - 2>&1 | quiet_tar
+    while IFS= read -r f; do
+        case $f in */) continue ;; esac
+        [ -e "$ROOT/$f" ] || [ -L "$ROOT/$f" ] || die "install failed: /$f is missing"
+    done < "$new"
+    sortf "$new"
+    comm -23 "$mine" "$new" | sort -r | while IFS= read -r f; do
+        case $f in
+        */) rmdir "$ROOT/$f" 2>/dev/null ;;
+        *) rm -f "$ROOT/$f" ;;
+        esac
+    done
+    mkdir -p "$DB/installed/$pkg"
+    cp "$new" "$DB/installed/$pkg/manifest"
+    printf '%s\n' "$ver" > "$DB/installed/$pkg/version"
+    meta depends > "$DB/installed/$pkg/depends"
+    cp "$SCRIPT" "$DB/installed/$pkg/build"
+    msg "installed $pkg $ver"
+    rm -rf "$WORK"
+    WORK=
+}
+
+update_index() {
+    fetch "$APPINDEX_URL" "$INDEX.new" || die "cannot fetch $APPINDEX_URL"
+    mv "$INDEX.new" "$INDEX"
+    msg "index updated: $(grep -vc '^#' "$INDEX") packages"
+}
+
+cmd_update() {
+    need_root
+    lock
+    update_index
+}
+
+cmd_search() {
+    [ -f "$INDEX" ] || die "no package index, run: nirpkg update"
+    awk -v p="${1:-}" '!/^#/ && NF >= 2 && index($1, p) { print $1 }' "$INDEX"
+}
+
+cmd_info() {
+    [ $# -ge 1 ] || die "usage: nirpkg info <pkg>"
+    fetch_script "$1"
+    echo "name:    $(meta pkgname)"
+    echo "version: $(meta pkgver)"
+    echo "desc:    $(meta pkgdesc)"
+    echo "depends: $(meta depends)"
+    echo "source:  $(meta source)"
+    if is_installed "$1"; then echo "status:  installed $(installed_ver "$1")"; else echo "status:  not installed"; fi
+}
+
+cmd_install() {
+    [ $# -ge 1 ] || die "usage: nirpkg install <pkg>..."
+    need_root
+    lock
+    [ -f "$INDEX" ] || update_index
+    for p in "$@"; do resolve "$p"; done
+    todo=
+    for p in $ORDER; do
+        case " $* " in
+        *" $p "*) todo="$todo $p" ;;
+        *) is_installed "$p" || todo="$todo $p" ;;
+        esac
+    done
+    msg "packages:$todo"
+    for p in $todo; do
+        build_pkg "$p"
+        install_built "$p"
+    done
+}
+
+cmd_build() {
+    [ $# -ge 1 ] || die "usage: nirpkg build <pkg>..."
+    need_root
+    lock
+    [ -f "$INDEX" ] || update_index
+    for p in "$@"; do
+        build_pkg "$p"
+        msg "binary: $BIN"
+        rm -rf "$WORK"
+        WORK=
+    done
+}
+
+cmd_remove() {
+    [ $# -ge 1 ] || die "usage: nirpkg remove <pkg>..."
+    need_root
+    lock
+    for p in "$@"; do
+        is_installed "$p" || die "not installed: $p"
+        for d in "$DB"/installed/*; do
+            [ -d "$d" ] || continue
+            o=$(basename "$d")
+            [ "$o" = "$p" ] && continue
+            case " $(cat "$d/depends") " in
+            *" $p "*) [ "$FORCE" = 1 ] || die "$o depends on $p" ;;
+            esac
+        done
+        sort -r "$DB/installed/$p/manifest" | while IFS= read -r f; do
+            case $f in
+            */) rmdir "$ROOT/$f" 2>/dev/null ;;
+            *) rm -f "$ROOT/$f" ;;
+            esac
+        done
+        rm -rf "$DB/installed/$p"
+        msg "removed $p"
+    done
+}
+
+cmd_list() {
+    for d in "$DB"/installed/*; do
+        [ -d "$d" ] || continue
+        echo "$(basename "$d") $(cat "$d/version")"
+    done
+}
+
+cmd_files() {
+    [ $# -eq 1 ] && is_installed "$1" || die "usage: nirpkg files <installed pkg>"
+    sed 's|^|/|' "$DB/installed/$1/manifest"
+}
+
+cmd_owner() {
+    [ $# -eq 1 ] || die "usage: nirpkg owner <path>"
+    f=${1#/}
+    for d in "$DB"/installed/*; do
+        [ -d "$d" ] || continue
+        grep -qFx -- "$f" "$d/manifest" && { basename "$d"; return 0; }
+    done
+    return 1
+}
+
+cmd_upgrade() {
+    need_root
+    lock
+    [ -f "$INDEX" ] || update_index
+    todo=
+    for d in "$DB"/installed/*; do
+        [ -d "$d" ] || continue
+        p=$(basename "$d")
+        fetch_script "$p"
+        v=$(meta pkgver)
+        r=$(meta pkgrel)
+        [ -n "$r" ] && v=$v-$r
+        [ "$v" != "$(installed_ver "$p")" ] && todo="$todo $p"
+    done
+    [ -n "$todo" ] || { msg "everything is up to date"; return 0; }
+    msg "upgrading:$todo"
+    for p in $todo; do
+        build_pkg "$p"
+        install_built "$p"
+    done
+}
+
+cmd_sums() {
+    for f in "$@"; do echo "$(sha_of "$f")  $f"; done
+}
+
+usage() {
+    cat <<USAGE
+usage: nirpkg <command> [args]
+  update              download the package index (APPINDEX)
+  search [text]       list packages whose name contains text
+  info <pkg>          show package metadata
+  install <pkg>...    build and install packages with dependencies
+  build <pkg>...      build binary packages into $CACHE/bin
+  remove <pkg>...     remove packages
+  upgrade             rebuild installed packages whose version changed
+  list                list installed packages
+  files <pkg>         list files of an installed package
+  owner <path>        show which package owns a file
+  sums <file>...      print sha256 sums for build scripts
+USAGE
+}
+
+[ $# -ge 1 ] || { usage; exit 1; }
+c=$1
+shift
+case $c in
+update) cmd_update "$@" ;;
+search) cmd_search "$@" ;;
+info) cmd_info "$@" ;;
+install|add) cmd_install "$@" ;;
+build) cmd_build "$@" ;;
+remove|del) cmd_remove "$@" ;;
+upgrade) cmd_upgrade "$@" ;;
+list) cmd_list "$@" ;;
+files) cmd_files "$@" ;;
+owner) cmd_owner "$@" ;;
+sums) cmd_sums "$@" ;;
+help|-h|--help) usage ;;
+*) usage; exit 1 ;;
+esac

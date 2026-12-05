@@ -11,7 +11,7 @@
 
 #define MAX_NODES 48
 #define MAX_PARTS 16
-#define MAX_CHR   6
+#define MAX_CHR   16
 
 struct devnode {
     struct vnode   vn;
@@ -372,6 +372,8 @@ void devfs_add_chr(struct vnode *vn)
         }
 }
 
+extern void nulldev_init(void);
+
 void devfs_init(void)
 {
     unsigned i;
@@ -390,6 +392,7 @@ void devfs_init(void)
         scan_disk(drv);
     }
     devfs_add_chr(&console_vnode);
+    nulldev_init();
     if (mouse_present())
         devfs_add_chr(&mouse_vnode);
     if (fbcon_text_ready())

@@ -103,11 +103,14 @@ static int stack_setup(uint64_t pml4, char *const argv[], char *const envp[],
     return 0;
 }
 
-int exec_prepare(const char *path, struct vnode *cwd, char *const argv[],
-                 char *const envp[], struct exec_image *img)
+#define SHEBANG_DEPTH 4
+
+static int exec_prepare_depth(const char *path, struct vnode *cwd, char *const argv[],
+                              char *const envp[], struct exec_image *img, int depth)
 {
     struct vnode *vn;
     uint64_t pml4;
+    char line[ELF_INTERP_MAX + 2];
     int r;
 
     r = vfs_lookup(path, cwd, &vn);
@@ -115,6 +118,50 @@ int exec_prepare(const char *path, struct vnode *cwd, char *const argv[],
         return r;
     if (vn->type != VREG || vfs_perm(vn, VP_X) < 0)
         return -EACCES;
+    r = (int)vnode_read(vn, 0, line, sizeof(line) - 1);
+    if (r >= 2 && line[0] == '#' && line[1] == '!') {
+        char *interp, *arg = NULL, *nl, *p;
+        char **nargv;
+        int argc = 0, k = 0, i;
+
+        if (depth >= SHEBANG_DEPTH)
+            return -ELOOP;
+        line[r] = 0;
+        for (nl = line + 2; *nl && *nl != '\n'; nl++)
+            ;
+        if (!*nl && r == (int)sizeof(line) - 1)
+            return -ENOEXEC;
+        *nl = 0;
+        for (p = line + 2; *p == ' ' || *p == '\t'; p++)
+            ;
+        interp = p;
+        while (*p && *p != ' ' && *p != '\t')
+            p++;
+        if (*p) {
+            *p++ = 0;
+            while (*p == ' ' || *p == '\t')
+                p++;
+            if (*p)
+                arg = p;
+        }
+        if (!*interp)
+            return -ENOEXEC;
+        while (argv && argv[argc])
+            argc++;
+        nargv = kmalloc((size_t)(argc + 4) * sizeof(char *));
+        if (!nargv)
+            return -ENOMEM;
+        nargv[k++] = interp;
+        if (arg)
+            nargv[k++] = arg;
+        nargv[k++] = (char *)path;
+        for (i = 1; i < argc; i++)
+            nargv[k++] = argv[i];
+        nargv[k] = NULL;
+        r = exec_prepare_depth(interp, cwd, nargv, envp, img, depth + 1);
+        kfree(nargv);
+        return r;
+    }
     pml4 = vmm_new_user();
     if (!pml4)
         return -ENOMEM;
@@ -130,6 +177,12 @@ int exec_prepare(const char *path, struct vnode *cwd, char *const argv[],
     }
     img->pml4 = pml4;
     return 0;
+}
+
+int exec_prepare(const char *path, struct vnode *cwd, char *const argv[],
+                 char *const envp[], struct exec_image *img)
+{
+    return exec_prepare_depth(path, cwd, argv, envp, img, 0);
 }
 
 void exec_commit(struct proc *p, const struct exec_image *img, struct trapframe *tf)

@@ -16,7 +16,11 @@ int main(int argc, char **argv)
     strcpy(p, "anon-ok");
     strcpy(buf, "heap-ok");
     printf("dyntest argc=%d %s %s\n", argc, p, buf);
-    printf("add=%d counter=%d\n", dyn_add(2, 3), dyn_counter);
+    {
+        int sum = dyn_add(2, 3);
+
+        printf("add=%d counter=%d\n", sum, dyn_counter);
+    }
     munmap(p, 8192);
     puts("DYNTEST PASS");
     return 0;

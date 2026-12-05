@@ -1,0 +1,3 @@
+# pkgname pkgaddress [sha256 of build script]
+greetlib core/greetlib.sh
+hello core/hello.sh

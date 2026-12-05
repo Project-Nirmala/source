@@ -183,8 +183,37 @@ ssize_t getline(char **line, size_t *n, FILE *f)
 
 FILE *fmemopen(void *buf, size_t size, const char *mode)
 {
-    errno = ENOSYS;
-    return 0;
+    int fds[2];
+    const char *p = buf;
+    size_t done = 0;
+    FILE *f;
+
+    if (!buf || !mode || mode[0] != 'r' || strchr(mode, '+')) {
+        errno = ENOSYS;
+        return 0;
+    }
+    if (size > 4000) {
+        errno = ENOMEM;
+        return 0;
+    }
+    if (pipe(fds) < 0)
+        return 0;
+    while (done < size) {
+        ssize_t n = write(fds[1], p + done, size - done);
+
+        if (n <= 0) {
+            close(fds[0]);
+            close(fds[1]);
+            errno = ENOMEM;
+            return 0;
+        }
+        done += (size_t)n;
+    }
+    close(fds[1]);
+    f = fdopen(fds[0], "r");
+    if (!f)
+        close(fds[0]);
+    return f;
 }
 
 unsigned sleep(unsigned sec)
