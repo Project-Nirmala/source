@@ -18,10 +18,16 @@ int opt_noseparate;
 int opt_execstack;
 int opt_ignore_undef;
 const char *opt_map;
+int opt_shared;
+int opt_static;
+int opt_exportdyn;
+int opt_no_undefined;
+int opt_entry_set;
+const char *opt_soname;
+const char *opt_interp;
+char *opt_rpath;
 char **defsyms;
 int ndefsyms;
-
-static int capitems;
 
 static void usage(FILE *f)
 {
@@ -43,21 +49,23 @@ static void usage(FILE *f)
 	      "  -Map FILE             write a link map\n"
 	      "  --oformat binary      emit a flat binary image\n"
 	      "  --unresolved-symbols=ignore-all\n", f);
+	fputs("  -T SCRIPT             read a linker script (see README for the supported subset)\n"
+	      "  --whole-archive       load every member of the following archives\n"
+	      "  --no-whole-archive    switch --whole-archive off again\n"
+	      "  --allow-multiple-definition, -z muldefs   keep the first definition\n"
+	      "  --wrap SYMBOL         resolve SYMBOL to __wrap_SYMBOL (and __real_SYMBOL to SYMBOL)\n"
+	      "  --image-base ADDR     load address of the image\n"
+	      "  @FILE                 read options from FILE\n", f);
+	fputs("  -shared               produce a shared object (elf_x86_64)\n"
+	      "  -soname NAME          DT_SONAME of the shared object\n"
+	      "  -rpath DIR            add DIR to the run-time search path\n"
+	      "  -dynamic-linker PATH  program interpreter of dynamic executables\n"
+	      "  -E, --export-dynamic  export all symbols of an executable\n"
+	      "  -static, -Bdynamic    prefer libNAME.a / libNAME.so\n", f);
 	fputs("  --start-group, -(     begin an archive group\n"
 	      "  --end-group, -)       end an archive group\n"
 	      "  -v, --version         print version\n"
 	      "  -h, --help            print this help\n", f);
-}
-
-static void add_item(int kind, const char *arg)
-{
-	if (nitems == capitems) {
-		capitems = capitems ? capitems * 2 : 16;
-		items = xrealloc(items, sizeof(*items) * (size_t)capitems);
-	}
-	items[nitems].kind = kind;
-	items[nitems].arg = arg ? xstrdup(arg) : NULL;
-	nitems++;
 }
 
 static const char *optval(int argc, char **argv, int *i, const char *name)
@@ -104,9 +112,62 @@ static void zopt(const char *s)
 		opt_execstack = 1;
 	} else if (!strcmp(s, "noexecstack")) {
 		opt_execstack = 0;
+	} else if (!strcmp(s, "muldefs")) {
+		opt_muldefs = 1;
 	} else if (!strcmp(s, "undefs")) {
 		opt_ignore_undef = 1;
+	} else if (!strcmp(s, "defs")) {
+		opt_no_undefined = 1;
 	}
+}
+
+static char **expand_rsp(int *pargc, char **argv)
+{
+	char **out;
+	int n;
+	int cap;
+	int i;
+
+	cap = *pargc + 16;
+	out = xalloc(sizeof(*out) * (size_t)cap);
+	n = 0;
+	for (i = 0; i < *pargc; i++) {
+		if (argv[i][0] == '@' && argv[i][1] && i > 0) {
+			size_t len;
+			unsigned char *b;
+			size_t k;
+			size_t s;
+
+			b = read_file(argv[i] + 1, &len);
+			if (!b)
+				die("cannot open response file %s", argv[i] + 1);
+			k = 0;
+			while (k < len) {
+				while (k < len && (b[k] == ' ' || b[k] == '\n' || b[k] == '\t' || b[k] == '\r'))
+					k++;
+				if (k >= len)
+					break;
+				s = k;
+				while (k < len && !(b[k] == ' ' || b[k] == '\n' || b[k] == '\t' || b[k] == '\r'))
+					k++;
+				if (n + 2 >= cap) {
+					cap *= 2;
+					out = xrealloc(out, sizeof(*out) * (size_t)cap);
+				}
+				out[n] = xalloc(k - s + 1);
+				memcpy(out[n], b + s, k - s);
+				n++;
+			}
+			continue;
+		}
+		if (n + 2 >= cap) {
+			cap *= 2;
+			out = xrealloc(out, sizeof(*out) * (size_t)cap);
+		}
+		out[n++] = argv[i];
+	}
+	*pargc = n;
+	return out;
 }
 
 int main(int argc, char **argv)
@@ -115,17 +176,41 @@ int main(int argc, char **argv)
 	const char *v;
 	struct gsym *g;
 	char *end;
+	size_t n;
 	int i;
 
+	argv = expand_rsp(&argc, argv);
 	for (i = 1; i < argc; i++) {
 		a = argv[i];
 		if (a[0] != '-' || a[1] == 0) {
-			add_item(IT_FILE, a);
+			item_add(IT_FILE, a);
 		} else if (!strcmp(a, "-s") || !strcmp(a, "--strip-all")) {
 			opt_strip = 1;
 			opt_debug = 0;
 		} else if (!strcmp(a, "-S") || !strcmp(a, "--strip-debug")) {
 			opt_debug = 0;
+		} else if (!strcmp(a, "-shared") || !strcmp(a, "-Bshareable")) {
+			opt_shared = 1;
+		} else if (!strcmp(a, "-static") || !strcmp(a, "-Bstatic")) {
+			opt_static = 1;
+		} else if (!strcmp(a, "-Bdynamic") || !strcmp(a, "-call_shared")) {
+			opt_static = 0;
+		} else if (!strcmp(a, "--export-dynamic") || !strcmp(a, "-E")) {
+			opt_exportdyn = 1;
+		} else if (!strcmp(a, "-rpath") || !strcmp(a, "--rpath") || !strncmp(a, "-rpath=", 7) ||
+			   !strncmp(a, "--rpath=", 8)) {
+			v = optval(argc, argv, &i, a[1] == '-' ? "--rpath" : "-rpath");
+			n = opt_rpath ? strlen(opt_rpath) : 0;
+			opt_rpath = xrealloc(opt_rpath, n + strlen(v) + 2);
+			if (n)
+				opt_rpath[n++] = ':';
+			strcpy(opt_rpath + n, v);
+		} else if (!strcmp(a, "-soname") || !strcmp(a, "--soname") || !strncmp(a, "-soname=", 8) ||
+			   !strncmp(a, "--soname=", 9)) {
+			opt_soname = optval(argc, argv, &i, a[1] == '-' ? "--soname" : "-soname");
+		} else if (!strcmp(a, "-dynamic-linker") || !strcmp(a, "--dynamic-linker") ||
+			   !strncmp(a, "-dynamic-linker=", 16) || !strncmp(a, "--dynamic-linker=", 17)) {
+			opt_interp = optval(argc, argv, &i, a[1] == '-' ? "--dynamic-linker" : "-dynamic-linker");
 		} else if (!strcmp(a, "--gc-sections")) {
 			opt_gc = 1;
 		} else if (!strcmp(a, "--no-gc-sections")) {
@@ -135,19 +220,64 @@ int main(int argc, char **argv)
 		} else if (!strncmp(a, "--build-id", 10) || !strncmp(a, "--hash-style", 12) ||
 			   !strncmp(a, "-O", 2)) {
 			continue;
+		} else if (!strcmp(a, "--no-undefined")) {
+			opt_no_undefined = 1;
 		} else if (!strcmp(a, "-static") || !strcmp(a, "-Bstatic") ||
-			   !strcmp(a, "-nostdlib") || !strcmp(a, "--no-dynamic-linker")) {
+			   !strcmp(a, "-nostdlib") || !strcmp(a, "--no-dynamic-linker") ||
+			   !strcmp(a, "-Bdynamic") || !strcmp(a, "--as-needed") ||
+			   !strcmp(a, "--no-as-needed") || !strcmp(a, "--eh-frame-hdr") ||
+			   !strcmp(a, "--no-eh-frame-hdr") ||
+			   !strcmp(a, "-pie") || !strcmp(a, "--no-pie") || !strcmp(a, "-no-pie") ||
+			   !strcmp(a, "--export-dynamic") || !strcmp(a, "-E") ||
+			   !strcmp(a, "--no-warn-mismatch") || !strcmp(a, "--warn-common") ||
+			   !strcmp(a, "-N") || !strcmp(a, "-n") || !strcmp(a, "-q") ||
+			   !strcmp(a, "-x") || !strcmp(a, "-X") || !strcmp(a, "-g") ||
+			   !strcmp(a, "-Qy") || !strcmp(a, "--fatal-warnings") ||
+			   !strcmp(a, "--stats") || !strcmp(a, "-t") || !strcmp(a, "--trace") ||
+			   !strcmp(a, "--print-gc-sections") || !strcmp(a, "--nmagic") ||
+			   !strcmp(a, "--no-demangle") || !strcmp(a, "--gc-keep-exported") ||
+			   !strncmp(a, "--sysroot", 9) || !strncmp(a, "-plugin-opt", 11) ||
+			   !strncmp(a, "--version-script", 16) || !strncmp(a, "-soname", 7) ||
+			   !strncmp(a, "--soname", 8) || !strncmp(a, "-rpath", 6) ||
+			   !strncmp(a, "-dynamic-linker", 15) || !strncmp(a, "--dynamic-linker", 16) ||
+			   !strncmp(a, "-plugin", 7) || !strncmp(a, "--rpath", 7)) {
+			if ((!strcmp(a, "-rpath") || !strcmp(a, "-rpath-link") || !strcmp(a, "-soname") ||
+			     !strcmp(a, "--soname") || !strcmp(a, "-dynamic-linker") ||
+			     !strcmp(a, "--dynamic-linker") || !strcmp(a, "-plugin") ||
+			     !strcmp(a, "--rpath")) && i + 1 < argc)
+				i++;
 			continue;
+		} else if (!strcmp(a, "--whole-archive")) {
+			item_add(IT_WHOLE_ON, NULL);
+		} else if (!strcmp(a, "--no-whole-archive")) {
+			item_add(IT_WHOLE_OFF, NULL);
+		} else if (!strcmp(a, "--allow-multiple-definition")) {
+			opt_muldefs = 1;
 		} else if (!strcmp(a, "--start-group") || !strcmp(a, "-(")) {
-			add_item(IT_GROUP_START, NULL);
+			item_add(IT_GROUP_START, NULL);
 		} else if (!strcmp(a, "--end-group") || !strcmp(a, "-)")) {
-			add_item(IT_GROUP_END, NULL);
+			item_add(IT_GROUP_END, NULL);
 		} else if (!strcmp(a, "-v") || !strcmp(a, "--version")) {
 			puts("nirld 0.1 (Nirmala binutils)");
 			return 0;
 		} else if (!strcmp(a, "-h") || !strcmp(a, "--help")) {
 			usage(stdout);
 			return 0;
+		} else if ((v = optval(argc, argv, &i, "--wrap")) != NULL) {
+			wraps = xrealloc(wraps, sizeof(*wraps) * (size_t)(nwraps + 1));
+			wraps[nwraps++] = xstrdup(v);
+		} else if ((v = optval(argc, argv, &i, "--image-base")) != NULL ||
+			   (v = optval(argc, argv, &i, "-Ttext-segment")) != NULL) {
+			have_imgbase = 1;
+			opt_imgbase = parse_num(v, "address");
+		} else if (a[0] == '-' && a[1] == 'T' && (!strncmp(a, "-Tdata", 6) || !strncmp(a, "-Tbss", 5) ||
+			   !strncmp(a, "-Trodata-segment", 16))) {
+			(void)optval(argc, argv, &i, !strncmp(a, "-Tdata", 6) ? "-Tdata" :
+				     !strncmp(a, "-Tbss", 5) ? "-Tbss" : "-Trodata-segment");
+			warn("%s is ignored; nirld places data after code automatically", a);
+		} else if (a[0] == '-' && a[1] == 'T' && strncmp(a, "-Ttext", 6) != 0) {
+			v = optval(argc, argv, &i, "-T");
+			script_load_file(v);
 		} else if (!strcmp(a, "-z")) {
 			if (i + 1 >= argc)
 				die("option '-z' needs an argument");
@@ -169,6 +299,7 @@ int main(int argc, char **argv)
 		} else if ((v = optval(argc, argv, &i, "--entry")) != NULL ||
 			   (v = optval(argc, argv, &i, "-e")) != NULL) {
 			opt_entry = v;
+			opt_entry_set = 1;
 		} else if ((v = optval(argc, argv, &i, "-o")) != NULL) {
 			opt_out = v;
 		} else if ((v = optval(argc, argv, &i, "-m")) != NULL) {
@@ -176,10 +307,9 @@ int main(int argc, char **argv)
 			if (!mach)
 				die("unknown emulation '%s'", v);
 		} else if ((v = optval(argc, argv, &i, "-L")) != NULL) {
-			libdirs = xrealloc(libdirs, sizeof(*libdirs) * (size_t)(nlibdirs + 1));
-			libdirs[nlibdirs++] = xstrdup(v);
+			add_libdir(v);
 		} else if ((v = optval(argc, argv, &i, "-l")) != NULL) {
-			add_item(IT_LIB, v);
+			item_add(IT_LIB, v);
 		} else {
 			usage(stderr);
 			die("unrecognized option '%s'", a);
@@ -192,11 +322,16 @@ int main(int argc, char **argv)
 
 	osec_init();
 	strtoul(opt_entry, &end, 0);
-	if (*opt_entry == 0 || *end != 0) {
+	if ((*opt_entry == 0 || *end != 0) && !(opt_shared && !opt_entry_set)) {
 		g = gsym_get(opt_entry);
 		g->pull = 1;
 	}
 	link_inputs();
+	if (opt_shared) {
+		if (mach->em != EM_X86_64)
+			die("-shared is only supported for elf_x86_64");
+		dynamic = 1;
+	}
 	if (opt_gc)
 		gc_sections();
 	place_sections();
@@ -211,7 +346,9 @@ int main(int argc, char **argv)
 		return 1;
 
 	strtoul(opt_entry, &end, 0);
-	if (*opt_entry != 0 && *end == 0) {
+	if (opt_shared && !opt_entry_set) {
+		entry_addr = 0;
+	} else if (*opt_entry != 0 && *end == 0) {
 		entry_addr = parse_num(opt_entry, "entry address");
 	} else {
 		g = gsym_find(opt_entry);

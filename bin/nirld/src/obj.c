@@ -76,10 +76,12 @@ static void read_syms(struct input *in)
 			s->value = rd(p + 4, 4);
 			s->size = rd(p + 8, 4);
 			info = p[12];
+			s->other = p[13];
 			shndx = rd(p + 14, 2);
 		} else {
 			nameoff = rd(p, 4);
 			info = p[4];
+			s->other = p[5];
 			shndx = rd(p + 6, 2);
 			s->value = rd(p + 8, 8);
 			s->size = rd(p + 16, 8);
@@ -273,6 +275,8 @@ void obj_load(struct input *in)
 		sym_resolve(in, &in->syms[i]);
 }
 
+/* ---- archives ---- */
+
 static u64 ar_num(const unsigned char *p, int n)
 {
 	u64 v;
@@ -418,6 +422,37 @@ int ar_scan(struct archive *a)
 			obj_load(m->obj);
 			loaded++;
 		}
+	}
+	return loaded;
+}
+
+int ar_load_all(struct archive *a)
+{
+	struct member *m;
+	char *full;
+	size_t n1;
+	size_t n2;
+	int i;
+	int loaded;
+
+	loaded = 0;
+	for (i = 0; i < a->nmem; i++) {
+		m = &a->mem[i];
+		if (m->loaded)
+			continue;
+		if (!m->obj) {
+			n1 = strlen(a->name);
+			n2 = strlen(m->name);
+			full = xalloc(n1 + n2 + 3);
+			memcpy(full, a->name, n1);
+			full[n1] = '(';
+			memcpy(full + n1 + 1, m->name, n2);
+			full[n1 + n2 + 1] = ')';
+			m->obj = obj_parse(full, a->buf + m->off, m->size);
+		}
+		m->loaded = 1;
+		obj_load(m->obj);
+		loaded++;
 	}
 	return loaded;
 }

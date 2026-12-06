@@ -5,6 +5,7 @@ struct type *ty_char;
 struct type *ty_int;
 struct type *ty_long;
 struct type *ty_short;
+struct type *ty_bool;
 struct type *ty_uchar; 
 struct type *ty_ushort; 
 struct type *ty_uint; 
@@ -33,6 +34,9 @@ void types_init(void)
     ty_short = make(TY_SHORT, 2, 2);
     ty_uchar = make(TY_CHAR, 1, 1);
     ty_uchar->is_unsigned = 1;
+    ty_bool = make(TY_CHAR, 1, 1);
+    ty_bool->is_unsigned = 1;
+    ty_bool->is_bool = 1;
     ty_ushort = make(TY_SHORT, 2, 2);
     ty_ushort->is_unsigned = 1;
     ty_uint = make(TY_INT, 4, 4);
@@ -41,8 +45,7 @@ void types_init(void)
     ty_ulong->is_unsigned = 1;
     ty_float = make(TY_FLOAT, 4, 4);
     ty_double = make(TY_DOUBLE, 8, tg->bits == 64 ? 8 : 4);
-    ty_ldouble = make(TY_DOUBLE, tg->bits == 64 ? 16 : 12,
-                      tg->bits == 64 ? 16 : 4);
+    ty_ldouble = ty_double;
 }
 
 struct type *promote(struct type *t)
@@ -54,6 +57,11 @@ struct type *promote(struct type *t)
 
 struct type *common_type(struct type *a, struct type *b)
 {
+    if (is_fp(a) || is_fp(b)) {
+        if (a->kind == TY_DOUBLE || b->kind == TY_DOUBLE)
+            return ty_double;
+        return ty_float;
+    }
     a = promote(a);
     b = promote(b);
     if (a->size > b->size)
@@ -111,9 +119,14 @@ int is_ptr(struct type *t)
 	return t->kind == TY_PTR;
 }
 
+int is_fp(struct type *t)
+{
+	return t->kind == TY_FLOAT || t->kind == TY_DOUBLE;
+}
+
 int is_scalar(struct type *t)
 {
-	return is_integer(t) || is_ptr(t);
+	return is_integer(t) || is_ptr(t) || is_fp(t);
 }
 
 struct type *func_of(struct type *ret)

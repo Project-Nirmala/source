@@ -7,6 +7,7 @@
 
 #define ET_REL 1
 #define ET_EXEC 2
+#define ET_DYN 3
 
 #define EM_386 3
 #define EM_X86_64 62
@@ -16,9 +17,12 @@
 #define SHT_SYMTAB 2
 #define SHT_STRTAB 3
 #define SHT_RELA 4
+#define SHT_HASH 5
+#define SHT_DYNAMIC 6
 #define SHT_NOTE 7
 #define SHT_NOBITS 8
 #define SHT_REL 9
+#define SHT_DYNSYM 11
 #define SHT_INIT_ARRAY 14
 #define SHT_FINI_ARRAY 15
 #define SHT_PREINIT_ARRAY 16
@@ -50,11 +54,37 @@
 #define STT_TLS 6
 
 #define PT_LOAD 1
+#define PT_DYNAMIC 2
+#define PT_INTERP 3
 #define PT_TLS 7
 #define PT_GNU_STACK 0x6474e551
 
 #define PF_X 1
 #define PF_W 2
 #define PF_R 4
+
+#define DT_NULL 0
+#define DT_NEEDED 1
+#define DT_HASH 4
+#define DT_STRTAB 5
+#define DT_SYMTAB 6
+#define DT_RELA 7
+#define DT_RELASZ 8
+#define DT_RELAENT 9
+#define DT_STRSZ 10
+#define DT_SYMENT 11
+#define DT_SONAME 14
+#define DT_DEBUG 21
+#define DT_BIND_NOW 24
+#define DT_RUNPATH 29
+#define DT_FLAGS 30
+#define DT_FLAGS_1 0x6ffffffb
+#define DF_BIND_NOW 8
+#define DF_1_NOW 1
+
+#define R_X86_64_64 1
+#define R_X86_64_COPY 5
+#define R_X86_64_GLOB_DAT 6
+#define R_X86_64_RELATIVE 8
 
 #endif

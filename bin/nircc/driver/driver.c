@@ -223,7 +223,7 @@ static void assemble(struct opts *o, const char *in, const char *obj)
 {
     char *argv[8];
 
-    argv[0] = "as";
+    argv[0] = native_ld() ? "niras" : "as";
     argv[1] = o->bits == 32 ? "--32" : "--64";
     argv[2] = (char *)in;
     argv[3] = "-o";
@@ -320,7 +320,7 @@ int main(int argc, char **argv)
             objs[nobj++] = o.inputs[i];
             continue;
         }
-        if (strcmp(ext, ".c") == 0 && !o.only_pp && !o.stop_s && o.bits == 64) {
+        if (0 && strcmp(ext, ".c") == 0 && !o.only_pp && !o.stop_s && o.bits == 64) {
             if (o.stop_c && o.out && o.ninputs == 1)
                 obj_path = (char *)o.out;
             else if (o.stop_c)

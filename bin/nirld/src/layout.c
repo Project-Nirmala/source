@@ -13,6 +13,8 @@ u64 tls_filesz;
 u64 tls_memsz;
 u64 tls_align = 1;
 u64 image_base;
+int have_imgbase;
+u64 opt_imgbase;
 u64 file_end;
 u64 etext_addr;
 u64 edata_addr;
@@ -25,19 +27,28 @@ static const struct {
 	u32 type;
 	u64 flags;
 	int group;
+	int link;
+	u64 entsize;
 } odefs[O_COUNT] = {
-	{ ".init", SHT_PROGBITS, SHF_ALLOC | SHF_EXECINSTR, 0 },
-	{ ".text", SHT_PROGBITS, SHF_ALLOC | SHF_EXECINSTR, 0 },
-	{ ".fini", SHT_PROGBITS, SHF_ALLOC | SHF_EXECINSTR, 0 },
-	{ ".rodata", SHT_PROGBITS, SHF_ALLOC, 1 },
-	{ ".tdata", SHT_PROGBITS, SHF_ALLOC | SHF_WRITE | SHF_TLS, 2 },
-	{ ".tbss", SHT_NOBITS, SHF_ALLOC | SHF_WRITE | SHF_TLS, 2 },
-	{ ".preinit_array", SHT_PREINIT_ARRAY, SHF_ALLOC | SHF_WRITE, 2 },
-	{ ".init_array", SHT_INIT_ARRAY, SHF_ALLOC | SHF_WRITE, 2 },
-	{ ".fini_array", SHT_FINI_ARRAY, SHF_ALLOC | SHF_WRITE, 2 },
-	{ ".data", SHT_PROGBITS, SHF_ALLOC | SHF_WRITE, 2 },
-	{ ".got", SHT_PROGBITS, SHF_ALLOC | SHF_WRITE, 2 },
-	{ ".bss", SHT_NOBITS, SHF_ALLOC | SHF_WRITE, 2 }
+	{ ".init", SHT_PROGBITS, SHF_ALLOC | SHF_EXECINSTR, 0, 0, 0 },
+	{ ".plt", SHT_PROGBITS, SHF_ALLOC | SHF_EXECINSTR, 0, 0, 8 },
+	{ ".text", SHT_PROGBITS, SHF_ALLOC | SHF_EXECINSTR, 0, 0, 0 },
+	{ ".fini", SHT_PROGBITS, SHF_ALLOC | SHF_EXECINSTR, 0, 0, 0 },
+	{ ".interp", SHT_PROGBITS, SHF_ALLOC, 1, 0, 0 },
+	{ ".hash", SHT_HASH, SHF_ALLOC, 1, O_DYNSYM + 1, 4 },
+	{ ".dynsym", SHT_DYNSYM, SHF_ALLOC, 1, O_DYNSTR + 1, 24 },
+	{ ".dynstr", SHT_STRTAB, SHF_ALLOC, 1, 0, 0 },
+	{ ".rela.dyn", SHT_RELA, SHF_ALLOC, 1, O_DYNSYM + 1, 24 },
+	{ ".rodata", SHT_PROGBITS, SHF_ALLOC, 1, 0, 0 },
+	{ ".tdata", SHT_PROGBITS, SHF_ALLOC | SHF_WRITE | SHF_TLS, 2, 0, 0 },
+	{ ".tbss", SHT_NOBITS, SHF_ALLOC | SHF_WRITE | SHF_TLS, 2, 0, 0 },
+	{ ".preinit_array", SHT_PREINIT_ARRAY, SHF_ALLOC | SHF_WRITE, 2, 0, 0 },
+	{ ".init_array", SHT_INIT_ARRAY, SHF_ALLOC | SHF_WRITE, 2, 0, 0 },
+	{ ".fini_array", SHT_FINI_ARRAY, SHF_ALLOC | SHF_WRITE, 2, 0, 0 },
+	{ ".dynamic", SHT_DYNAMIC, SHF_ALLOC | SHF_WRITE, 2, O_DYNSTR + 1, 16 },
+	{ ".data", SHT_PROGBITS, SHF_ALLOC | SHF_WRITE, 2, 0, 0 },
+	{ ".got", SHT_PROGBITS, SHF_ALLOC | SHF_WRITE, 2, 0, 0 },
+	{ ".bss", SHT_NOBITS, SHF_ALLOC | SHF_WRITE, 2, 0, 0 }
 };
 
 void osec_init(void)
@@ -49,6 +60,8 @@ void osec_init(void)
 		osecs[i].type = odefs[i].type;
 		osecs[i].flags = odefs[i].flags;
 		osecs[i].group = odefs[i].group;
+		osecs[i].linksec = odefs[i].link;
+		osecs[i].entsize = odefs[i].entsize;
 		osecs[i].align = 1;
 	}
 }
@@ -161,7 +174,23 @@ void alloc_commons(void)
 		if (g->align > o->align)
 			o->align = g->align;
 	}
+	for (i = 0; i < ngsyms; i++) {
+		g = gsyms[i];
+		if (!g->copy || g->copylead)
+			continue;
+		g->commonoff = align_up(o->size, 16);
+		o->size = g->commonoff + g->size;
+		if (o->align < 16)
+			o->align = 16;
+	}
+	for (i = 0; i < ngsyms; i++) {
+		g = gsyms[i];
+		if (g->copy && g->copylead)
+			g->commonoff = g->copylead->commonoff;
+	}
 }
+
+/* ---- address assignment ---- */
 
 u64 tls_tpoff(u64 s)
 {
@@ -186,7 +215,9 @@ void layout(void)
 	int lastg;
 
 	if (opt_noseparate)
-		osecs[O_RODATA].group = 0;
+		for (i = 0; i < O_COUNT; i++)
+			if (osecs[i].group == 1)
+				osecs[i].group = 0;
 	if (opt_binary)
 		for (i = 0; i < O_COUNT; i++)
 			osecs[i].group = 0;
@@ -214,7 +245,8 @@ void layout(void)
 		nphdr = 0;
 		hdr = 0;
 	} else {
-		nphdr = 1 + segs[1].used + segs[2].used + (have_tls ? 1 : 0) + 1;
+		nphdr = 1 + segs[1].used + segs[2].used + (have_tls ? 1 : 0) + 1 +
+			(dynamic && !opt_shared ? 1 : 0) + (dynamic ? 1 : 0);
 		hdr = (u64)ehsz + (u64)nphdr * (u64)phsz;
 	}
 
@@ -231,7 +263,7 @@ void layout(void)
 			die("-Ttext address 0x%lx is too low", opt_ttext);
 		base = opt_ttext - off0;
 	} else {
-		base = mach->base;
+		base = have_imgbase ? opt_imgbase : opt_shared ? 0 : mach->base;
 		off0 = hdr;
 	}
 	image_base = base;
@@ -308,6 +340,8 @@ void layout(void)
 		die("image does not fit in a 32-bit address space");
 }
 
+/* ---- symbols ---- */
+
 static void def_abs(const char *name, u64 v)
 {
 	struct gsym *g;
@@ -343,6 +377,8 @@ void define_linker_syms(void)
 	def_abs("__fini_array_start", osecs[O_FINIARR].addr);
 	def_abs("__fini_array_end", osecs[O_FINIARR].addr + osecs[O_FINIARR].size);
 	def_abs("_GLOBAL_OFFSET_TABLE_", osecs[O_GOT].addr);
+	if (dynamic)
+		def_abs("_DYNAMIC", osecs[O_DYNAMIC].addr);
 }
 
 void finalize_syms(void)
@@ -355,6 +391,17 @@ void finalize_syms(void)
 		g = gsyms[i];
 		if (g->linker)
 			continue;
+		if (g->imp) {
+			if (g->copy) {
+				g->osec = &osecs[O_BSS];
+				g->addr = osecs[O_BSS].addr + g->commonoff;
+			} else if (g->plt >= 0) {
+				g->addr = osecs[O_PLT].addr + (u64)g->plt * 8;
+			} else {
+				g->addr = 0;
+			}
+			continue;
+		}
 		if (g->state == G_DEF) {
 			if (g->shndx == SHN_ABS) {
 				g->addr = g->value;
@@ -378,35 +425,122 @@ void finalize_syms(void)
 	}
 }
 
+/* expression grammar: term (('+'|'-') term)*, term: factor (('*'|'/') factor)*,
+ * factor: number[K|M] | symbol | '(' expr ')' | '-' factor */
+static const char *ds_p;
+static int ds_ok;
+
+static u64 ds_expr(void);
+
+static u64 ds_factor(void)
+{
+	u64 v;
+	char *end;
+	size_t n;
+	char *name;
+	struct gsym *g;
+
+	while (*ds_p == ' ')
+		ds_p++;
+	if (*ds_p == '(') {
+		ds_p++;
+		v = ds_expr();
+		if (*ds_p == ')')
+			ds_p++;
+		else
+			ds_ok = 0;
+		return v;
+	}
+	if (*ds_p == '-') {
+		ds_p++;
+		return 0 - ds_factor();
+	}
+	if (*ds_p >= '0' && *ds_p <= '9') {
+		v = strtoul(ds_p, &end, 0);
+		ds_p = end;
+		if (*ds_p == 'K' || *ds_p == 'k') {
+			v <<= 10;
+			ds_p++;
+		} else if (*ds_p == 'M' || *ds_p == 'm') {
+			v <<= 20;
+			ds_p++;
+		}
+		return v;
+	}
+	n = 0;
+	while (ds_p[n] && ds_p[n] != '+' && ds_p[n] != '-' && ds_p[n] != '*' && ds_p[n] != '/' &&
+	       ds_p[n] != '(' && ds_p[n] != ')' && ds_p[n] != ' ')
+		n++;
+	if (!n) {
+		ds_ok = 0;
+		return 0;
+	}
+	name = xalloc(n + 1);
+	memcpy(name, ds_p, n);
+	ds_p += n;
+	g = gsym_find(name);
+	if (!g || g->state == G_UNDEF) {
+		ds_ok = 0;
+		return 0;
+	}
+	return g->addr;
+}
+
+static u64 ds_term(void)
+{
+	u64 v;
+	u64 r;
+
+	v = ds_factor();
+	for (;;) {
+		while (*ds_p == ' ')
+			ds_p++;
+		if (*ds_p == '*') {
+			ds_p++;
+			v *= ds_factor();
+		} else if (*ds_p == '/') {
+			ds_p++;
+			r = ds_factor();
+			if (!r) {
+				ds_ok = 0;
+				return 0;
+			}
+			v /= r;
+		} else {
+			return v;
+		}
+	}
+}
+
+static u64 ds_expr(void)
+{
+	u64 v;
+
+	v = ds_term();
+	for (;;) {
+		while (*ds_p == ' ')
+			ds_p++;
+		if (*ds_p == '+') {
+			ds_p++;
+			v += ds_term();
+		} else if (*ds_p == '-') {
+			ds_p++;
+			v -= ds_term();
+		} else {
+			return v;
+		}
+	}
+}
+
 static int defsym_value(const char *expr, u64 *out)
 {
-	struct gsym *g;
-	char *end;
-	char *name;
-	size_t n;
 	u64 v;
-	u64 add;
 
-	v = strtoul(expr, &end, 0);
-	if (*expr && !*end) {
-		*out = v;
-		return 1;
-	}
-	n = strcspn(expr, "+-");
-	name = xalloc(n + 1);
-	memcpy(name, expr, n);
-	g = gsym_find(name);
-	if (!g || g->state == G_UNDEF)
+	ds_p = expr;
+	ds_ok = 1;
+	v = ds_expr();
+	if (!ds_ok || *ds_p)
 		return 0;
-	v = g->addr;
-	if (expr[n]) {
-		if (!expr[n + 1])
-			return 0;
-		add = strtoul(expr + n + 1, &end, 0);
-		if (*end)
-			return 0;
-		v = expr[n] == '-' ? v - add : v + add;
-	}
 	*out = v;
 	return 1;
 }
@@ -420,13 +554,25 @@ void apply_defsyms(void)
 	int i;
 
 	for (i = 0; i < ndefsyms; i++) {
-		eq = strchr(defsyms[i], '=');
-		if (!eq || eq == defsyms[i]) {
-			err("--defsym expects SYMBOL=EXPRESSION, got '%s'", defsyms[i]);
+		const char *spec;
+		int provide;
+
+		spec = defsyms[i];
+		provide = *spec == '?';
+		if (provide)
+			spec++;
+		eq = strchr(spec, '=');
+		if (!eq || eq == spec) {
+			err("--defsym expects SYMBOL=EXPRESSION, got '%s'", spec);
 			continue;
 		}
-		name = xalloc((size_t)(eq - defsyms[i]) + 1);
-		memcpy(name, defsyms[i], (size_t)(eq - defsyms[i]));
+		name = xalloc((size_t)(eq - spec) + 1);
+		memcpy(name, spec, (size_t)(eq - spec));
+		if (provide) {
+			g = gsym_find(name);
+			if (!g || g->state != G_UNDEF)
+				continue;
+		}
 		if (!defsym_value(eq + 1, &v)) {
 			err("--defsym %s: cannot evaluate '%s'", name, eq + 1);
 			continue;
@@ -447,7 +593,7 @@ void report_undefined(void)
 	struct gsym *g;
 	long i;
 
-	if (opt_ignore_undef)
+	if (opt_ignore_undef || (opt_shared && !opt_no_undefined))
 		return;
 	for (i = 0; i < ngsyms; i++) {
 		g = gsyms[i];
@@ -508,6 +654,8 @@ void build_sections(void)
 		}
 	}
 }
+
+/* ---- map file ---- */
 
 static int cmp_gsym(const void *a, const void *b)
 {

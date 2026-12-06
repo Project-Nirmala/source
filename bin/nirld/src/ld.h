@@ -24,8 +24,9 @@ typedef unsigned int u32;
 enum { G_UNDEF, G_DEF, G_COMMON };
 
 enum {
-	O_INIT, O_TEXT, O_FINI, O_RODATA, O_TDATA, O_TBSS, O_PREINIT, O_INITARR,
-	O_FINIARR, O_DATA, O_GOT, O_BSS, O_COUNT
+	O_INIT, O_PLT, O_TEXT, O_FINI, O_INTERP, O_HASH, O_DYNSYM, O_DYNSTR, O_RELADYN,
+	O_RODATA, O_TDATA, O_TBSS, O_PREINIT, O_INITARR, O_FINIARR, O_DYNAMIC, O_DATA,
+	O_GOT, O_BSS, O_COUNT
 };
 
 enum {
@@ -33,7 +34,7 @@ enum {
 	C_TPOFF, C_TPOFFPOS, C_TPSLOTPC, C_TPSLOT, C_TPSLOTABS
 };
 enum { R_WRAP, R_UNSIGNED, R_SIGNED };
-enum { IT_FILE, IT_LIB, IT_GROUP_START, IT_GROUP_END };
+enum { IT_FILE, IT_LIB, IT_GROUP_START, IT_GROUP_END, IT_WHOLE_ON, IT_WHOLE_OFF };
 
 struct buf {
 	unsigned char *p;
@@ -78,6 +79,7 @@ struct isym {
 	u64 size;
 	int bind;
 	int type;
+	int other;
 	struct gsym *g;
 	long got;
 	long gottp;
@@ -117,6 +119,15 @@ struct gsym {
 	long got;
 	long gottp;
 	struct osec *osec;
+	int imp;
+	int dso;
+	int copy;
+	int hidden;
+	int dynused;
+	u32 dynidx;
+	long plt;
+	long pltgot;
+	struct gsym *copylead;
 };
 
 struct osec {
@@ -134,6 +145,9 @@ struct osec {
 	long capsecs;
 	int shidx;
 	u64 nameoff;
+	int linksec;
+	u32 info;
+	u64 entsize;
 };
 
 struct seg {
@@ -211,6 +225,7 @@ extern int opt_binary;
 extern int opt_noseparate;
 extern int opt_execstack;
 extern int opt_ignore_undef;
+extern int opt_no_undefined;
 extern const char *opt_map;
 extern char **defsyms;
 extern int ndefsyms;
@@ -229,6 +244,20 @@ extern u64 bss_start_addr;
 extern u64 end_addr;
 extern u64 entry_addr;
 extern int nerrors;
+extern int opt_muldefs;
+extern int have_imgbase;
+extern u64 opt_imgbase;
+extern char **wraps;
+extern int nwraps;
+extern int dynamic;
+extern long nplt;
+extern int opt_shared;
+extern int opt_static;
+extern int opt_exportdyn;
+extern int opt_entry_set;
+extern const char *opt_soname;
+extern const char *opt_interp;
+extern char *opt_rpath;
 
 void die(const char *fmt, ...);
 void err(const char *fmt, ...);
@@ -248,6 +277,11 @@ struct input *obj_parse(const char *name, const unsigned char *buf, size_t len);
 void obj_load(struct input *in);
 struct archive *archive_open(const char *path, const unsigned char *buf, size_t len);
 int ar_scan(struct archive *a);
+int ar_load_all(struct archive *a);
+void item_add(int kind, const char *arg);
+void script_parse(const char *path, const unsigned char *buf, size_t len, int dolink);
+void script_load_file(const char *path);
+void add_libdir(const char *d);
 
 struct gsym *gsym_find(const char *name);
 struct gsym *gsym_get(const char *name);
@@ -274,6 +308,12 @@ const struct machine *machine_by_emul(const char *emul);
 void scan_relocs(void);
 void fill_got(void);
 void apply_relocs(void);
+
+void dso_load(const char *path, const unsigned char *buf, size_t len);
+void dyn_scan_reloc(struct input *in, struct isec *t, int calc, int size, u32 symidx, u64 off, s64 addend);
+void dyn_prepare(void);
+void dyn_finish(void);
+int dyn_used(const struct gsym *g);
 
 void link_inputs(void);
 void write_output(const char *path);

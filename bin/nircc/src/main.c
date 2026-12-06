@@ -11,8 +11,6 @@ int main(int argc, char **argv)
 	int bits;
 	int i;
 	int only_pp;
-	int obj;
-	char *tmp;
 	char *eq;
 	char *pre;
 
@@ -20,12 +18,9 @@ int main(int argc, char **argv)
 	outpath = NULL;
 	bits = host_bits();
 	only_pp = 0;
-	obj = 0;
 	for (i = 1; i < argc; i++) {
 		if (strcmp(argv[i], "-o") == 0 && i + 1 < argc)
 			outpath = argv[++i];
-        else if (strcmp(argv[i], "-c") == 0)
-            obj = 1;
         else if (strcmp(argv[i], "-E") == 0)
             only_pp = 1;
         else if (strncmp(argv[i], "-D", 2) == 0) {
@@ -37,6 +32,8 @@ int main(int argc, char **argv)
                 pp_define(argv[i] + 2, "1");
             }
         }
+		else if (strncmp(argv[i], "-U", 2) == 0)
+			pp_undef_name(argv[i] + 2);
 		else if (strcmp(argv[i], "-O0") == 0)
 			gen_set_opt(0);
 		else if (strcmp(argv[i], "-O1") == 0 || strcmp(argv[i], "-O") == 0)
@@ -53,6 +50,14 @@ int main(int argc, char **argv)
 			bits = 32;
 		else if (strcmp(argv[i], "-m64") == 0)
 			bits = 64;
+		else if (strcmp(argv[i], "-fPIC") == 0 || strcmp(argv[i], "-fpic") == 0
+			 || strcmp(argv[i], "-fPIE") == 0 || strcmp(argv[i], "-fpie") == 0)
+			gen_set_pic(1);
+		else if (strcmp(argv[i], "-fno-PIC") == 0 || strcmp(argv[i], "-fno-pic") == 0
+			 || strcmp(argv[i], "-fno-PIE") == 0 || strcmp(argv[i], "-fno-pie") == 0)
+			gen_set_pic(0);
+		else if (argv[i][0] == '-')
+			continue;
 		else
 			in = argv[i];
 	}
@@ -76,26 +81,6 @@ int main(int argc, char **argv)
     }
     toks = lex_all(pre);
 	unit = parse_unit(toks);
-	if (obj) {
-		if (bits != 64)
-			die("-c supports only 64-bit targets");
-		if (!outpath)
-			die("-c needs -o");
-		tmp = malloc(strlen(outpath) + 8);
-		if (!tmp)
-			die("out of memory");
-		sprintf(tmp, "%s.tmp.s", outpath);
-		out = fopen(tmp, "w");
-		if (!out)
-			die("cannot write '%s'", tmp);
-		gen_unit(unit, out);
-		fclose(out);
-		pre = read_file(tmp);
-		remove(tmp);
-		enc_run(pre, outpath);
-		free(src);
-		return 0;
-	}
 	out = stdout;
 	if (outpath) {
 		out = fopen(outpath, "w");

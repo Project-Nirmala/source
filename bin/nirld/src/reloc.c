@@ -186,13 +186,14 @@ static void scan_one(struct input *in, struct isec *t, const struct isec *rs, co
 	const struct rtype *rt;
 	long *slot;
 
-	(void)t;
 	(void)rs;
 	rt = find_rtype(r->type);
 	if (!rt) {
 		err("%s: unsupported relocation type %u", in->name, r->type);
 		return;
 	}
+	if (dynamic)
+		dyn_scan_reloc(in, t, rt->calc, rt->size, r->sym, r->off, r->addend);
 	if (is_tp_slot(rt->calc))
 		slot = tp_ref(&in->syms[r->sym]);
 	else if (is_got_slot(rt->calc))
@@ -209,6 +210,7 @@ void scan_relocs(void)
 	osecs[O_GOT].size = (u64)ngot * (u64)word_size();
 	if (ngot)
 		osecs[O_GOT].align = (u64)word_size();
+	dyn_prepare();
 }
 
 void fill_got(void)
@@ -348,6 +350,8 @@ void apply_relocs(void)
 {
 	walk_relocs(apply_one);
 }
+
+/* ---- section garbage collection ---- */
 
 static int mark_sec(struct isec *s)
 {

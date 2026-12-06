@@ -24,7 +24,7 @@ pkg_of() {
     usr/share/limine/*) echo limine ;;
     lib/ld-nirmala.so.1|lib/libc.so|usr/include/*|usr/lib/crt0.o|usr/lib/libc.a|usr/lib/user.ld) echo nirmala-libc ;;
     lib/libdyn.so|bin/dyntest|bin/selftest|bin/utest|bin/ttydemo|usr/share/examples/*) echo nirmala-tests ;;
-    usr/lib/nircc/*|bin/cc|bin/nircc|bin/nirld|bin/nirmake|bin/make) echo nircc-toolchain ;;
+    usr/lib/nircc/*|bin/cc|bin/nircc|bin/niras|bin/nirld|bin/ld|bin/nirmake|bin/make) echo nircc-toolchain ;;
     bin/dash) echo dash ;;
     bin/gzip|bin/gunzip|bin/zcat) echo gzip ;;
     bin/awk) echo awk ;;

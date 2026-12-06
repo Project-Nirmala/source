@@ -3,7 +3,7 @@
 
 #define MAX_COND 64
 #define MAX_INCLUDE 16
-#define MAX_EXPAND 32
+#define MAX_EXPAND 128
 
 struct sb {
 	char *data;
@@ -11,7 +11,7 @@ struct sb {
 	size_t cap;
 };
 
-#define MAX_PARAMS 16
+#define MAX_PARAMS 32
 #define MAX_INC_DIRS 16
 
 struct macro {
@@ -20,6 +20,7 @@ struct macro {
 	char *params[MAX_PARAMS];
 	int nparams;
 	int is_func;
+	int variadic;
 	int busy;
 	struct macro *next;
 };
@@ -75,6 +76,7 @@ void pp_define(const char *name, const char *value)
 	m->value = xstrdup(value);
 	m->is_func = 0;
 	m->nparams = 0;
+	m->variadic = 0;
 }
 
 static void pp_undef(const char *name, size_t n)
@@ -87,6 +89,16 @@ static void pp_undef(const char *name, size_t n)
 			*pp = (*pp)->next;
 			return;
 		}
+}
+
+static const char *pending_undef[64];
+static int npending_undef;
+
+void pp_undef_name(const char *name)
+{
+	if (npending_undef == 64)
+		die("too many -U options");
+	pending_undef[npending_undef++] = name;
 }
 
 static void sb_init(struct sb *b)
@@ -122,7 +134,7 @@ static int is_id_char(char c)
 
 static const char *ws(const char *s)
 {
-	while (*s == ' ' || *s == '\t')
+	while (*s == ' ' || *s == '\t' || *s == '\f' || *s == '\v' || *s == '\r')
 		s++;
 	return s;
 }
@@ -141,7 +153,7 @@ static char *trim_dup(const char *a, const char *b)
 }
 
 static const char *collect_args(const char *s, char **args, int *count,
-				int line)
+				int line, int fixed)
 {
 	const char *start;
 	int level;
@@ -157,7 +169,7 @@ static const char *collect_args(const char *s, char **args, int *count,
 		}
 		if (*s == '(') {
 			level++;
-		} else if (*s == ')' || (*s == ',' && level == 1)) {
+		} else if (*s == ')' || (*s == ',' && level == 1 && n != fixed)) {
 			if (*s == ')' && --level == 0) {
 				if (n == MAX_PARAMS)
 					die_at(line, "too many macro arguments");
@@ -227,6 +239,16 @@ static void substitute(struct macro *m, char **args, struct sb *out,
 				out->data[--out->len] = '\0';
 			b = ws(b + 2);
 			pasted = 1;
+			if (m->variadic && is_id_start(*b)) {
+				const char *e = b;
+
+				while (is_id_char(*e))
+					e++;
+				i = param_index(m, b, (size_t)(e - b));
+				if (i == m->nparams - 1 && !args[i][0]
+				    && out->len && out->data[out->len - 1] == ',')
+					out->data[--out->len] = '\0';
+			}
 		} else if (*b == '#') {
 			look = ws(b + 1);
 			i = is_id_start(*look) ? param_index(m, look,
@@ -275,7 +297,7 @@ static void expand(const char *s, struct sb *out, int depth, int line)
 	struct macro *m;
 	struct sb body;
 	char *args[MAX_PARAMS];
-	int count = 0;
+	int count;
 
 	while (*s) {
 		if (*s == '"' || *s == '\'') {
@@ -315,9 +337,13 @@ static void expand(const char *s, struct sb *out, int depth, int line)
 				sb_add(out, start, (size_t)(s - start));
 				continue;
 			}
-			end = collect_args(p, args, &count, line);
+			end = collect_args(p, args, &count, line,
+			    m->variadic ? m->nparams - 1 : -1);
 			if (count == 1 && !args[0][0] && m->nparams == 0)
 				count = 0;
+			if (m->variadic && count == m->nparams - 1) {
+				args[count++] = xstrdup("");
+			}
 			if (count != m->nparams)
 				die_at(line, "macro '%s' expects %d arguments",
 				       m->name, m->nparams);
@@ -359,6 +385,15 @@ static char *strip(const char *src)
 			if (*p)
 				p += 2;
 			sb_add(&b, " ", 1);
+		} else if (p[0] == '/' && p[1] == '/') {
+			while (*p && *p != '\n') {
+				if (p[0] == '\\' && p[1] == '\n') {
+					sb_add(&b, "\n", 1);
+					p++;
+				}
+				p++;
+			}
+			sb_add(&b, " ", 1);
 		} else if (*p == '"' || *p == '\'') {
 			quote = *p;
 			sb_add(&b, p++, 1);
@@ -378,7 +413,7 @@ static char *strip(const char *src)
 
 static const char *skip_ws(const char *s)
 {
-	while (*s == ' ' || *s == '\t')
+	while (*s == ' ' || *s == '\t' || *s == '\f' || *s == '\v' || *s == '\r')
 		s++;
 	return s;
 }
@@ -718,12 +753,25 @@ static void define_func(char *name, const char *a, int line)
 	m->is_func = 1;
 	a = skip_ws(a);
 	while (*a && *a != ')') {
+		if (a[0] == '.' && a[1] == '.' && a[2] == '.') {
+			if (m->nparams == MAX_PARAMS)
+				die_at(line, "bad macro parameter list");
+			m->params[m->nparams++] = xstrdup("__VA_ARGS__");
+			m->variadic = 1;
+			a = skip_ws(a + 3);
+			break;
+		}
 		n = ident_len(a);
 		if (!n || m->nparams == MAX_PARAMS)
 			die_at(line, "bad macro parameter list");
 		m->params[m->nparams] = xalloc(n + 1);
 		memcpy(m->params[m->nparams++], a, n);
 		a = skip_ws(a + n);
+		if (a[0] == '.' && a[1] == '.' && a[2] == '.') {
+			m->variadic = 1;
+			a = skip_ws(a + 3);
+			break;
+		}
 		if (*a == ',')
 			a = skip_ws(a + 1);
 	}
@@ -797,6 +845,8 @@ static int call_open(const char *s)
 		if (!m || !m->is_func)
 			continue;
 		p = ws(s);
+		if (!*p)
+			return 2;
 		if (*p != '(')
 			continue;
 		depth = 0;
@@ -844,7 +894,7 @@ char *preprocess(const char *src, const char *path)
 	const char *p;
 	const char *q;
 	const char *eol;
-	char *incpath = NULL;
+	char *incpath;
 	char *incsrc;
 	char *incout;
 	char *incname;
@@ -857,6 +907,7 @@ char *preprocess(const char *src, const char *path)
 	int lineno;
 	int skipping;
 	int extra;
+	int co;
 	const char *saved_file;
 	const char *saved_cur;
 
@@ -866,6 +917,47 @@ char *preprocess(const char *src, const char *path)
 	sb_add(&out, "", 0);
 	if (inc_depth == 0) {
 		pp_define("__STDC__", "1");
+		pp_define("__STDC_VERSION__", "199901L");
+		pp_define("__STDC_HOSTED__", "1");
+		pp_define("__NIRCC__", "1");
+		pp_define("__linux__", "1");
+		pp_define("__linux", "1");
+		pp_define("__unix__", "1");
+		pp_define("__unix", "1");
+		pp_define("__ELF__", "1");
+		pp_define("__CHAR_BIT__", "8");
+		if (tg->bits == 64) {
+			pp_define("__LP64__", "1");
+			pp_define("_LP64", "1");
+			pp_define("__SIZEOF_LONG__", "8");
+			pp_define("__SIZEOF_POINTER__", "8");
+		} else {
+			pp_define("__ILP32__", "1");
+			pp_define("__SIZEOF_LONG__", "4");
+			pp_define("__SIZEOF_POINTER__", "4");
+		}
+		pp_define("__SIZEOF_INT__", "4");
+		pp_define("__SIZEOF_SHORT__", "2");
+		pp_define("__SIZEOF_LONG_LONG__", "8");
+		pp_define("__ORDER_LITTLE_ENDIAN__", "1234");
+		pp_define("__ORDER_BIG_ENDIAN__", "4321");
+		pp_define("__BYTE_ORDER__", "__ORDER_LITTLE_ENDIAN__");
+		pp_define("__SIZE_TYPE__", tg->bits == 64 ? "long unsigned int" : "unsigned int");
+		pp_define("__PTRDIFF_TYPE__", tg->bits == 64 ? "long int" : "int");
+		pp_define("__INTPTR_TYPE__", tg->bits == 64 ? "long int" : "int");
+		pp_define("__UINTPTR_TYPE__", tg->bits == 64 ? "long unsigned int" : "unsigned int");
+		pp_define("__INTMAX_TYPE__", tg->bits == 64 ? "long int" : "long long int");
+		pp_define("__UINTMAX_TYPE__", tg->bits == 64 ? "long unsigned int" : "long long unsigned int");
+		pp_define("__WCHAR_TYPE__", "int");
+		pp_define("__WINT_TYPE__", "unsigned int");
+		pp_define("__SIZEOF_SIZE_T__", tg->bits == 64 ? "8" : "4");
+		pp_define("__SIZEOF_WCHAR_T__", "4");
+		{
+			int u;
+
+			for (u = 0; u < npending_undef; u++)
+				pp_undef(pending_undef[u], strlen(pending_undef[u]));
+		}
 		pp_define(tg->bits == 64 ? "__x86_64__" : "__i386__", "1");
 	}
 	saved_file = pp_file;
@@ -985,10 +1077,19 @@ char *preprocess(const char *src, const char *path)
 			}
 		} else if (!skipping) {
 			extra = 0;
-			while (*eol && call_open(line.data)) {
+			while (*eol && (co = call_open(line.data))) {
 				const char *nx;
 
 				nx = eol + 1;
+				if (co == 2) {
+					const char *pk = nx;
+
+					while (*pk == ' ' || *pk == '\t' || *pk == '\n'
+					       || *pk == '\r')
+						pk++;
+					if (*pk != '(')
+						break;
+				}
 				eol = strchr(nx, '\n');
 				if (!eol)
 					eol = nx + strlen(nx);

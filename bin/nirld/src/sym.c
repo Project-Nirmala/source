@@ -41,6 +41,8 @@ struct gsym *gsym_get(const char *name)
 	g->name = xstrdup(name);
 	g->got = -1;
 	g->gottp = -1;
+	g->plt = -1;
+	g->pltgot = -1;
 	h = hash_str(name) % HASHSZ;
 	g->next = htab[h];
 	htab[h] = g;
@@ -72,6 +74,9 @@ struct comdat *comdat_seen(const char *sig, struct input *in, int grp)
 
 static void define(struct gsym *g, struct input *in, const struct isym *s)
 {
+	g->imp = 0;
+	if ((s->other & 3) == 1 || (s->other & 3) == 2)
+		g->hidden = 1;
 	g->state = G_DEF;
 	g->obj = in;
 	g->shndx = s->shndx;
@@ -81,13 +86,33 @@ static void define(struct gsym *g, struct input *in, const struct isym *s)
 	g->type = s->type;
 }
 
+int opt_muldefs;
+char **wraps;
+int nwraps;
+
+static const char *wrap_name(const char *name)
+{
+	static char buf[512];
+	int i;
+
+	for (i = 0; i < nwraps; i++) {
+		if (strcmp(name, wraps[i]) == 0 && strlen(name) + 8 < sizeof(buf)) {
+			sprintf(buf, "__wrap_%s", name);
+			return buf;
+		}
+		if (strncmp(name, "__real_", 7) == 0 && strcmp(name + 7, wraps[i]) == 0)
+			return name + 7;
+	}
+	return name;
+}
+
 void sym_resolve(struct input *in, struct isym *s)
 {
 	struct gsym *g;
 
 	if (s->name[0] == 0)
 		return;
-	g = gsym_get(s->name);
+	g = gsym_get(s->shndx == SHN_UNDEF && nwraps ? wrap_name(s->name) : s->name);
 	s->g = g;
 	if (s->shndx == SHN_UNDEF) {
 		if (s->bind != STB_WEAK && !g->pull) {
@@ -97,7 +122,8 @@ void sym_resolve(struct input *in, struct isym *s)
 		return;
 	}
 	if (s->shndx == SHN_COMMON) {
-		if (g->state == G_UNDEF) {
+		if (g->state == G_UNDEF || (g->state == G_DEF && g->imp)) {
+			g->imp = 0;
 			g->state = G_COMMON;
 			g->size = s->size;
 			g->align = s->value ? s->value : 1;
@@ -116,6 +142,10 @@ void sym_resolve(struct input *in, struct isym *s)
 		return;
 	if (s->shndx >= SHN_LORESERVE && s->shndx != SHN_ABS)
 		die("%s: symbol '%s' has unsupported section index", in->name, s->name);
+	if (g->state == G_DEF && g->imp) {
+		define(g, in, s);
+		return;
+	}
 	if (g->state == G_DEF) {
 		if (s->bind == STB_WEAK)
 			return;
@@ -123,6 +153,8 @@ void sym_resolve(struct input *in, struct isym *s)
 			define(g, in, s);
 			return;
 		}
+		if (opt_muldefs)
+			return;
 		err("multiple definition of `%s'; first defined in %s, again in %s",
 		    s->name, g->obj->name, in->name);
 		return;

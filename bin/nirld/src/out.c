@@ -134,6 +134,12 @@ static u32 build_symtab(struct buf *sym, struct buf *str)
 		g = gsyms[i];
 		if (g->state == G_UNDEF)
 			continue;
+		if (g->imp && !g->copy) {
+			if (dyn_used(g))
+				put_sym(sym, buf_str(str, g->name), 0, g->size,
+					(STB_GLOBAL << 4) | (g->type & 15), 0);
+			continue;
+		}
 		put_sym(sym, buf_str(str, g->name),
 			g->type == STT_TLS ? g->addr - tls_addr : g->addr, g->size,
 			(g->bind << 4) | (g->type & 15), shndx_of(g->osec));
@@ -190,7 +196,7 @@ static void put_ehdr(unsigned char *img, u64 shoff, int nsh, int shstridx)
 	img[4] = (unsigned char)cls;
 	img[5] = ELFDATA2LSB;
 	img[6] = 1;
-	wr(img + 16, 2, ET_EXEC);
+	wr(img + 16, 2, opt_shared ? ET_DYN : ET_EXEC);
 	wr(img + 18, 2, (u64)mach->em);
 	wr(img + 20, 4, 1);
 	if (cls == ELFCLASS32) {
@@ -302,13 +308,24 @@ void write_output(const char *path)
 	total = shoff + (u64)nsh * (u64)shsz;
 	img = xalloc((size_t)total);
 
+	dyn_finish();
 	put_ehdr(img, shoff, nsh, shstridx);
 	p = img + ehsz;
+	if (dynamic && !opt_shared) {
+		put_phdr(p, PT_INTERP, PF_R, osecs[O_INTERP].off, osecs[O_INTERP].addr,
+			 osecs[O_INTERP].size, osecs[O_INTERP].size, 1);
+		p += phsz;
+	}
 	for (i = 0; i < 3; i++) {
 		if (!segs[i].used)
 			continue;
 		put_phdr(p, PT_LOAD, segs[i].flags, segs[i].off, segs[i].addr,
 			 segs[i].filesz, segs[i].memsz, pagesize);
+		p += phsz;
+	}
+	if (dynamic) {
+		put_phdr(p, PT_DYNAMIC, PF_R | PF_W, osecs[O_DYNAMIC].off, osecs[O_DYNAMIC].addr,
+			 osecs[O_DYNAMIC].size, osecs[O_DYNAMIC].size, 8);
 		p += phsz;
 	}
 	if (have_tls) {
@@ -335,7 +352,8 @@ void write_output(const char *path)
 		if (!o->size)
 			continue;
 		put_shdr(p, o->nameoff, o->type, o->flags, o->addr, o->off, o->size,
-			 0, 0, o->align, 0);
+			 o->linksec ? (u32)osecs[o->linksec - 1].shidx : 0, o->info, o->align,
+			 o->entsize);
 		p += shsz;
 	}
 	if (!opt_strip) {

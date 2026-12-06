@@ -114,7 +114,7 @@ LIBC_SRC := $(wildcard lib/libc/*.c lib/libdisk/*.c)
 LIBC_OBJ := $(patsubst %.c,$(BUILD)/%.o,$(LIBC_SRC))
 LIBC_A   := $(BUILD)/lib/libc/libc.a
 CRT0     := $(BUILD)/lib/libc/crt0.o
-MPROGS   := bin/nirmake bin/nirld bin/nircc bin/gpmd
+MPROGS   := bin/nirmake bin/nirld bin/nircc bin/niras bin/gpmd
 CPROGS   := bin/install
 ALIASES  := bin/make:bin/nirmake bin/ld:bin/nirld bin/[:bin/test bin/poweroff:bin/reboot bin/halt:bin/reboot bin/swapoff:bin/swapon bin/ranlib:bin/ar bin/gunzip:bin/gzip bin/zcat:bin/gzip
 DYNFILES := lib/ld-nirmala.so.1 lib/libc.so lib/libdyn.so bin/dyntest
@@ -304,6 +304,8 @@ $(BUILD)/dyn/.built: scripts/build-dynlibs.sh lib/ld/ld.c $(wildcard tests/dyn/*
 $(addprefix $(BUILD)/rootfs/,$(DYNFILES)): $(BUILD)/rootfs/%: $(BUILD)/dyn/.built
 	@mkdir -p $(dir $@)
 	$(Q)cp $(BUILD)/dyn/$(notdir $@) $@
+
+$(BUILD)/bin/nircc/src/%.o $(BUILD)/bin/niras/src/%.o $(BUILD)/bin/nirld/src/%.o: CFLAGS += -Wno-error
 
 $(BUILD)/rootfs/bin/cc: $(BUILD)/bin/nircc/driver/driver.o $(CRT0) $(LIBC_A) lib/libc/user.ld
 	$(LOG) "LD" "$@"

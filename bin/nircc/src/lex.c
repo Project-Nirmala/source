@@ -41,6 +41,11 @@ static const struct kw kws[] = {
 	{ "inline", T_KW_INLINE },
 	{ "__inline", T_KW_INLINE },
 	{ "__inline__", T_KW_INLINE },
+	{ "restrict", T_KW_RESTRICT },
+	{ "_Bool", T_KW_BOOL },
+	{ "_Noreturn", T_KW_EXTENSION },
+	{ "_Thread_local", T_KW_EXTENSION },
+	{ "__thread", T_KW_EXTENSION },
 	{ "__restrict", T_KW_RESTRICT },
 	{ "__restrict__", T_KW_RESTRICT },
 	{ "__const", T_KW_CONST },
@@ -173,12 +178,12 @@ static const char *line_marker(const char *p, int *line)
 	int num;
 
 	p++;
-	while (*p == ' ' || *p == '\t')
+	while (*p == ' ' || *p == '\t' || *p == '\f' || *p == '\v' || *p == '\r')
 		p++;
 	num = 0;
 	while (isdigit((unsigned char)*p))
 		num = num * 10 + (*p++ - '0');
-	while (*p == ' ' || *p == '\t')
+	while (*p == ' ' || *p == '\t' || *p == '\f' || *p == '\v' || *p == '\r')
 		p++;
 	if (*p == '"') {
 		p++;
@@ -278,7 +283,7 @@ struct token *lex_all(const char *src)
 	p = src;
 	
 	for (;;) {
-		while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') {
+		while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n' || *p == '\f' || *p == '\v') {
 			if (*p == '\n') {
 				line++;
 				bol = 1;
@@ -299,6 +304,11 @@ struct token *lex_all(const char *src)
 			if (!*p)
 				die_at(line, "unterminated comment");
 			p += 2;
+			continue;
+		}
+		if (p[0] == '/' && p[1] == '/') {
+			while (*p && *p != '\n')
+				p++;
 			continue;
 		}
 		if (n + 1 >= cap) {

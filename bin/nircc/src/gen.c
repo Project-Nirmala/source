@@ -28,6 +28,7 @@ static int fcount;
 static int fcap;
 static int buffering;
 static int opt_level = 1;
+static int opt_pic = 0;
 
 void gen_set_opt(int level)
 {
@@ -37,6 +38,16 @@ void gen_set_opt(int level)
 int gen_opt(void)
 {
 	return opt_level;
+}
+
+void gen_set_pic(int v)
+{
+	opt_pic = v;
+}
+
+int gen_pic(void)
+{
+	return opt_pic;
 }
 
 static void emit(const char *fmt, ...)
@@ -94,6 +105,25 @@ static int new_label(void)
 	return nlabel++;
 }
 
+static void fp_round(void)
+{
+	emit("\tmovq %%rax, %%xmm0");
+	emit("\tcvtsd2ss %%xmm0, %%xmm0");
+	emit("\tcvtss2sd %%xmm0, %%xmm0");
+	emit("\tmovq %%xmm0, %%rax");
+}
+
+static void emit_fp_test(void)
+{
+	emit("\tmovq %%rax, %%xmm0");
+	emit("\txorpd %%xmm1, %%xmm1");
+	emit("\tucomisd %%xmm1, %%xmm0");
+	emit("\tsetne %%al");
+	emit("\tsetp %%cl");
+	emit("\torb %%cl, %%al");
+	emit("\tmovzbq %%al, %%rax");
+}
+
 static void emit_label(int l)
 {
 	emit(".L%d:", l);
@@ -104,11 +134,26 @@ static void emit_test(void)
 	emit("\tcmp%c $0, %s", tg->sfx, tg->ax);
 }
 
+static void emit_test_ty(struct type *ty)
+{
+	if (is_fp(ty))
+		emit_fp_test();
+	emit_test();
+}
+
 static void load_ax(struct type *ty, const char *mem)
 {
     int size;
     int u;
 
+    if (is_fp(ty) && tg->bits != 64)
+        die("floating point needs -m64");
+    if (ty->kind == TY_FLOAT) {
+        emit("\tmovss %s, %%xmm0", mem);
+        emit("\tcvtss2sd %%xmm0, %%xmm0");
+        emit("\tmovq %%xmm0, %%rax");
+        return;
+    }
     size = ty->size;
     u = ty->is_unsigned;
     if (size == 1)
@@ -137,9 +182,24 @@ static void store_ax(int size, const char *mem)
         emit("\tmov%c %s, %s", tg->sfx, tg->ax, mem);
 }
 
+static void store_ty(struct type *ty, const char *mem)
+{
+    if (ty->kind == TY_FLOAT) {
+        emit("\tmovq %%rax, %%xmm0");
+        emit("\tcvtsd2ss %%xmm0, %%xmm0");
+        emit("\tmovss %%xmm0, %s", mem);
+        return;
+    }
+    store_ax(ty->size, mem);
+}
+
 static void normalize(struct type *t)
 {
-    if (t->kind == TY_CHAR)
+    if (t->is_bool) {
+        emit("\tcmp%c $0, %s", tg->sfx, tg->ax);
+        emit("\tsetne %%al");
+        emit("\tmovzbl %%al, %%eax");
+    } else if (t->kind == TY_CHAR)
         emit("\tmov%cb%c %%al, %s", t->is_unsigned ? 'z' : 's', tg->sfx,
              tg->ax);
     else if (t->kind == TY_SHORT)
@@ -149,6 +209,96 @@ static void normalize(struct type *t)
         emit("\tmovl %%eax, %%eax");
     else if (tg->bits == 64 && t->kind == TY_INT)
         emit("\tmovslq %%eax, %%rax");
+}
+
+static void gen_fp_binop(int op, struct type *ty)
+{
+    const char *ins;
+
+    emit("\tmovq %%rax, %%xmm0");
+    emit("\tmovq %%rdi, %%xmm1");
+    switch (op) {
+    case T_PLUS: ins = "addsd"; break;
+    case T_MINUS: ins = "subsd"; break;
+    case T_STAR: ins = "mulsd"; break;
+    case T_SLASH: ins = "divsd"; break;
+    default: ins = NULL; break;
+    }
+    if (ins) {
+        emit("\t%s %%xmm1, %%xmm0", ins);
+        if (ty->kind == TY_FLOAT) {
+            emit("\tcvtsd2ss %%xmm0, %%xmm0");
+            emit("\tcvtss2sd %%xmm0, %%xmm0");
+        }
+        emit("\tmovq %%xmm0, %%rax");
+        return;
+    }
+    if (op == T_LT || op == T_LE)
+        emit("\tucomisd %%xmm0, %%xmm1");
+    else
+        emit("\tucomisd %%xmm1, %%xmm0");
+    switch (op) {
+    case T_GT: case T_LT: emit("\tseta %%al"); break;
+    case T_GE: case T_LE: emit("\tsetae %%al"); break;
+    case T_EQ:
+        emit("\tsete %%al");
+        emit("\tsetnp %%cl");
+        emit("\tandb %%cl, %%al");
+        break;
+    default:
+        emit("\tsetne %%al");
+        emit("\tsetp %%cl");
+        emit("\torb %%cl, %%al");
+        break;
+    }
+    emit("\tmovzbq %%al, %%rax");
+}
+
+static void gen_cast(struct type *from, struct type *to)
+{
+    int lb;
+    int ld;
+
+    if (!is_fp(from) && !is_fp(to)) {
+        normalize(to);
+        return;
+    }
+    if (is_fp(from) && is_fp(to)) {
+        if (to->kind == TY_FLOAT && from->kind != TY_FLOAT)
+            fp_round();
+        return;
+    }
+    if (is_fp(to)) {
+        if (from->is_unsigned && from->size == 8) {
+            lb = new_label();
+            ld = new_label();
+            emit("\tmovq %%rax, %%rcx");
+            emit("\ttestq %%rax, %%rax");
+            emit("\tjs .L%d", lb);
+            emit("\tcvtsi2sdq %%rax, %%xmm0");
+            emit("\tjmp .L%d", ld);
+            emit_label(lb);
+            emit("\tshrq %%rcx");
+            emit("\tandl $1, %%eax");
+            emit("\torq %%rax, %%rcx");
+            emit("\tcvtsi2sdq %%rcx, %%xmm0");
+            emit("\taddsd %%xmm0, %%xmm0");
+            emit_label(ld);
+        } else {
+            emit("\tcvtsi2sdq %%rax, %%xmm0");
+        }
+        emit("\tmovq %%xmm0, %%rax");
+        if (to->kind == TY_FLOAT)
+            fp_round();
+        return;
+    }
+    if (to->is_bool) {
+        emit_fp_test();
+        return;
+    }
+    emit("\tmovq %%rax, %%xmm0");
+    emit("\tcvttsd2siq %%xmm0, %%rax");
+    normalize(to);
 }
 
 static void gen_binop(int op, struct type *ty, int uns)
@@ -235,10 +385,14 @@ static void gen_addr(struct node *n)
 		return;
 	case N_GVAR:
 	case N_STR:
-		if (tg->bits == 64)
-			emit("\tleaq %s(%%rip), %%rax", n->name);
-		else
+		if (tg->bits == 64) {
+			if (opt_pic && n->is_extern)
+				emit("\tmovq %s@GOTPCREL(%%rip), %%rax", n->name);
+			else
+				emit("\tleaq %s(%%rip), %%rax", n->name);
+		} else {
 			emit("\tmovl $%s, %%eax", n->name);
+		}
 		return;
 	case N_DEREF:
 		gen_expr(n->lhs);
@@ -248,10 +402,15 @@ static void gen_addr(struct node *n)
 		if (n->offset)
 			emit("\tadd%c $%d, %s", tg->sfx, n->offset, tg->ax);
 		return;
+	case N_COMMA:
+		gen_expr(n->lhs);
+		gen_addr(n->rhs);
+		return;
 	default:
 		die_at(n->line, "cannot get address");
 	}
 }
+
 
 static void gen_load_value(struct node *n)
 {
@@ -262,7 +421,7 @@ static void gen_load_value(struct node *n)
 		load_ax(n->ty, buf);
 		return;
 	}
-	if (n->kind == N_GVAR) {
+	if (n->kind == N_GVAR && !(opt_pic && n->is_extern && tg->bits == 64)) {
 		sprintf(buf, tg->bits == 64 ? "%s(%%rip)" : "%s", n->name);
 		load_ax(n->ty, buf);
 		return;
@@ -271,6 +430,8 @@ static void gen_load_value(struct node *n)
 	sprintf(buf, "(%s)", tg->ax);
 	load_ax(n->ty, buf);
 }
+
+
 
 static void gen_opassign(struct node *n)
 {
@@ -283,10 +444,15 @@ static void gen_opassign(struct node *n)
 	peek_to(tg->ax);
 	sprintf(buf, "(%s)", tg->ax);
 	load_ax(n->lhs->ty, buf);
-	gen_binop(n->op, n->ty, n->lhs->ty->is_unsigned);
+	if (is_fp(n->lhs->ty))
+		gen_fp_binop(n->op, n->lhs->ty);
+	else
+		gen_binop(n->op, n->ty, n->lhs->ty->is_unsigned);
+	if (n->lhs->ty->is_bool)
+		normalize(n->lhs->ty);
 	peek_to(tg->di);
 	sprintf(buf, "(%s)", tg->di);
-	store_ax(n->lhs->ty->size, buf);
+	store_ty(n->lhs->ty, buf);
 	emit("\tadd%c $%d, %s", tg->sfx, tg->word, tg->sp);
 	depth--;
 }
@@ -296,7 +462,6 @@ static void gen_call(struct node *n)
     struct node *args[MAX_ARGS];
     struct node *a;
     int nargs;
-    int nreg;
     int nstack;
     int pad;
     int i;
@@ -307,51 +472,74 @@ static void gen_call(struct node *n)
             die_at(n->line, "too many arguments");
         args[nargs++] = a;
     }
-    if (n->lhs && tg->bits == 64) {
-        nreg = nargs < 6 ? nargs : 6;
-        nstack = nargs - nreg;
+    if (tg->bits == 64) {
+        int cls[MAX_ARGS];
+        int ix[MAX_ARGS];
+        int ngp;
+        int nfp;
+
+        ngp = 0;
+        nfp = 0;
+        nstack = 0;
+        for (i = 0; i < nargs; i++) {
+            if (is_fp(args[i]->ty) ? nfp < 8 : ngp < 6) {
+                cls[i] = is_fp(args[i]->ty);
+                ix[i] = cls[i] ? nfp++ : ngp++;
+            } else {
+                cls[i] = 2;
+                nstack++;
+            }
+        }
         pad = (depth + nstack) & 1;
         if (pad) {
             emit("\tsubq $8, %%rsp");
             depth++;
         }
         for (i = nargs - 1; i >= 0; i--) {
-            gen_expr(args[i]);
-            push_ax();
+            if (cls[i] == 2) {
+                gen_expr(args[i]);
+                push_ax();
+            }
         }
-        gen_expr(n->lhs);
-        emit("\tmovq %%rax, %%r11");
-        for (i = 0; i < nreg; i++)
-            pop_to(argreg[i]);
-        emit("\tmovl $0, %%eax");
-        emit("\tcall *%%r11");
+        for (i = nargs - 1; i >= 0; i--) {
+            if (cls[i] != 2) {
+                gen_expr(args[i]);
+                push_ax();
+            }
+        }
+        if (n->lhs) {
+            gen_expr(n->lhs);
+            emit("\tmovq %%rax, %%r11");
+        }
+        for (i = 0; i < nargs; i++) {
+            if (cls[i] == 0) {
+                pop_to(argreg[ix[i]]);
+            } else if (cls[i] == 1) {
+                pop_to("%rax");
+                emit("\tmovq %%rax, %%xmm%d", ix[i]);
+                if (args[i]->ty->kind == TY_FLOAT)
+                    emit("\tcvtsd2ss %%xmm%d, %%xmm%d", ix[i], ix[i]);
+            }
+        }
+        emit("\tmovl $%d, %%eax", nfp);
+        if (n->lhs)
+            emit("\tcall *%%r11");
+        else if (opt_pic && n->is_extern)
+            emit("\tcall %s@PLT", n->name);
+        else
+            emit("\tcall %s", n->name);
         if (nstack + pad) {
             emit("\taddq $%d, %%rsp", 8 * (nstack + pad));
             depth -= nstack + pad;
+        }
+        if (is_fp(n->ty)) {
+            if (n->ty->kind == TY_FLOAT)
+                emit("\tcvtss2sd %%xmm0, %%xmm0");
+            emit("\tmovq %%xmm0, %%rax");
+            return;
         }
         normalize(n->ty);
         return;
-    }
-    if (tg->bits == 64) {
-        nreg = nargs < 6 ? nargs : 6;
-        nstack = nargs - nreg;
-        pad = (depth + nstack) & 1;
-        if (pad) {
-            emit("\tsubq $8, %%rsp");
-            depth++;
-        }
-        for (i = nargs - 1; i >= 0; i--) {
-            gen_expr(args[i]);
-            push_ax();
-        }
-        for (i = 0; i < nreg; i++)
-            pop_to(argreg[i]);
-        emit("\tmovl $0, %%eax");
-        emit("\tcall %s", n->name);
-        if (nstack + pad) {
-            emit("\taddq $%d, %%rsp", 8 * (nstack + pad));
-            depth -= nstack + pad;
-        }
     } else {
         pad = (4 - (depth + nargs) % 4) % 4;
         if (pad) {
@@ -390,11 +578,14 @@ static void gen_expr(struct node *n)
 		return;
 	case N_NEG:
 		gen_expr(n->lhs);
-		emit("\tneg%c %s", tg->sfx, tg->ax);
+		if (is_fp(n->ty))
+			emit("\tbtcq $63, %%rax");
+		else
+			emit("\tneg%c %s", tg->sfx, tg->ax);
 		return;
 	case N_NOT:
 		gen_expr(n->lhs);
-		emit_test();
+		emit_test_ty(n->lhs->ty);
 		emit("\tsete %%al");
 		emit("\tmovzb%c %%al, %s", tg->sfx, tg->ax);
 		return;
@@ -410,7 +601,7 @@ static void gen_expr(struct node *n)
 		lf = new_label();
 		le = new_label();
 		gen_expr(n->lhs);
-		emit_test();
+		emit_test_ty(n->lhs->ty);
 		emit("\tje .L%d", lf);
 		gen_expr(n->rhs);
 		emit("\tjmp .L%d", le);
@@ -423,6 +614,14 @@ static void gen_expr(struct node *n)
 		return;
 	case N_POSTINC:
 		gen_opassign(n);
+		if (is_fp(n->ty)) {
+			emit("\tmovq %%rax, %%xmm0");
+			emit("\tmovabsq $4607182418800017408, %%rcx");
+			emit("\tmovq %%rcx, %%xmm1");
+			emit("\t%s %%xmm1, %%xmm0", n->op == T_PLUS ? "subsd" : "addsd");
+			emit("\tmovq %%xmm0, %%rax");
+			return;
+		}
 		emit("\t%s%c $%ld, %s", n->op == T_PLUS ? "sub" : "add",
 		     tg->sfx, n->rhs->ival, tg->ax);
 		return;
@@ -431,10 +630,10 @@ static void gen_expr(struct node *n)
 		lf = new_label();
 		le = new_label();
 		gen_expr(n->lhs);
-		emit_test();
+		emit_test_ty(n->lhs->ty);
 		emit("\t%s .L%d", n->kind == N_AND ? "je" : "jne", lf);
 		gen_expr(n->rhs);
-		emit_test();
+		emit_test_ty(n->rhs->ty);
 		emit("\t%s .L%d", n->kind == N_AND ? "je" : "jne", lf);
 		emit("\tmov%c $%d, %s", tg->sfx, n->kind == N_AND, tg->ax);
 		emit("\tjmp .L%d", le);
@@ -450,12 +649,12 @@ static void gen_expr(struct node *n)
 		return;
 	case N_CAST:
 		gen_expr(n->lhs);
-		normalize(n->ty);
+		gen_cast(n->lhs->ty, n->ty);
 		return;
 	case N_VASTART:
 		gen_expr(n->lhs);
 		emit("\tmovl $%ld, (%%rax)", n->ival);
-		emit("\tmovl $48, 4(%%rax)");
+		emit("\tmovl $%d, 4(%%rax)", n->op);
 		emit("\tleaq %d(%%rbp), %%rdx", n->offset);
 		emit("\tmovq %%rdx, 8(%%rax)");
 		emit("\tleaq %d(%%rbp), %%rdx", n->label);
@@ -465,6 +664,16 @@ static void gen_expr(struct node *n)
 		lf = new_label();
 		le = new_label();
 		gen_expr(n->lhs);
+		if (is_fp(n->ty)) {
+			emit("\tmovl 4(%%rax), %%ecx");
+			emit("\tcmpl $176, %%ecx");
+			emit("\tjae .L%d", lf);
+			emit("\tmovq 16(%%rax), %%rdx");
+			emit("\tmovslq %%ecx, %%rcx");
+			emit("\taddq %%rcx, %%rdx");
+			emit("\taddl $16, 4(%%rax)");
+			emit("\tjmp .L%d", le);
+		} else {
 		emit("\tmovl (%%rax), %%ecx");
 		emit("\tcmpl $48, %%ecx");
 		emit("\tjae .L%d", lf);
@@ -473,12 +682,13 @@ static void gen_expr(struct node *n)
 		emit("\taddq %%rcx, %%rdx");
 		emit("\taddl $8, (%%rax)");
 		emit("\tjmp .L%d", le);
+		}
 		emit_label(lf);
 		emit("\tmovq 8(%%rax), %%rdx");
 		emit("\tleaq 8(%%rdx), %%rcx");
 		emit("\tmovq %%rcx, 8(%%rax)");
 		emit_label(le);
-		load_ax(n->ty, "(%rdx)");
+		load_ax(is_fp(n->ty) ? ty_double : n->ty, "(%rdx)");
 		return;
 	case N_BINOP:
 		gen_expr(n->lhs);
@@ -486,7 +696,10 @@ static void gen_expr(struct node *n)
 		gen_expr(n->rhs);
 		emit("\tmov%c %s, %s", tg->sfx, tg->ax, tg->di);
 		pop_to(tg->ax);
-		gen_binop(n->op, n->ty, (int)n->ival);
+		if (is_fp(n->lhs->ty))
+			gen_fp_binop(n->op, n->ty);
+		else
+			gen_binop(n->op, n->ty, (int)n->ival);
 		return;
 	case N_VAR:
 	case N_GVAR:
@@ -497,12 +710,24 @@ static void gen_expr(struct node *n)
 			gen_addr(n);
 		else
 			gen_load_value(n);
+		if (n->kind == N_MEMBER && n->ival) {
+			int w = tg->bits == 64 ? 64 : 32;
+
+			emit("\tshl%c $%d, %s", tg->sfx,
+			     w - n->label - (int)n->ival, tg->ax);
+			emit("\t%s%c $%d, %s", n->ty->is_unsigned ? "shr" : "sar",
+			     tg->sfx, w - (int)n->ival, tg->ax);
+		}
 		return;
     case N_FUNCADDR:
-        if (tg->bits == 64)
-            emit("\tleaq %s(%%rip), %%rax", n->name);
-        else
+        if (tg->bits == 64) {
+            if (opt_pic && n->is_extern)
+                emit("\tmovq %s@GOTPCREL(%%rip), %%rax", n->name);
+            else
+                emit("\tleaq %s(%%rip), %%rax", n->name);
+        } else {
             emit("\tmovl $%s, %%eax", n->name);
+        }
         return;
 	case N_ASSIGN:
 		if (n->ty->kind == TY_STRUCT) {
@@ -516,9 +741,11 @@ static void gen_expr(struct node *n)
 			return;
 		}
 		gen_expr(n->rhs);
+		if (n->ty->is_bool)
+			normalize(n->ty);
 		if (n->lhs->kind == N_VAR) {
 			sprintf(buf, "%d(%s)", n->lhs->offset, tg->bp);
-			store_ax(n->ty->size, buf);
+			store_ty(n->ty, buf);
 			return;
 		}
 		push_ax();
@@ -526,7 +753,7 @@ static void gen_expr(struct node *n)
 		emit("\tmov%c %s, %s", tg->sfx, tg->ax, tg->di);
 		pop_to(tg->ax);
 		sprintf(buf, "(%s)", tg->di);
-		store_ax(n->ty->size, buf);
+		store_ty(n->ty, buf);
 		return;
 	default:
 		die_at(n->line, "cannot generate expression");
@@ -555,6 +782,8 @@ static int user_label(const char *name)
 	return u->id;
 }
 
+static struct type *cur_ret;
+
 static void gen_stmt(struct node *n)
 {
 	struct node *s;
@@ -567,13 +796,22 @@ static void gen_stmt(struct node *n)
 	case N_RETURN:
 		if (n->lhs)
 			gen_expr(n->lhs);
+		if (n->lhs && cur_ret && cur_ret->is_bool)
+			normalize(cur_ret);
+		if (n->lhs && cur_ret && is_fp(cur_ret)) {
+			emit("\tmovq %%rax, %%xmm0");
+			if (cur_ret->kind == TY_FLOAT)
+				emit("\tcvtsd2ss %%xmm0, %%xmm0");
+		}
 		epilogue();
 		return;
 	case N_DECL:
 		if (n->rhs) {
 			gen_expr(n->rhs);
+			if (n->ty->is_bool)
+				normalize(n->ty);
 			sprintf(buf, "%d(%s)", n->offset, tg->bp);
-			store_ax(n->ty->size, buf);
+			store_ty(n->ty, buf);
 		}
 		return;
 	case N_EXPR_STMT:
@@ -587,7 +825,7 @@ static void gen_stmt(struct node *n)
 		a = new_label();
 		b = new_label();
 		gen_expr(n->lhs);
-		emit_test();
+		emit_test_ty(n->lhs->ty);
 		emit("\tje .L%d", a);
 		gen_stmt(n->rhs);
 		emit("\tjmp .L%d", b);
@@ -609,7 +847,7 @@ static void gen_stmt(struct node *n)
 		emit_label(a);
 		if (n->kind != N_DO && n->lhs) {
 			gen_expr(n->lhs);
-			emit_test();
+			emit_test_ty(n->lhs->ty);
 			emit("\tje .L%d", b);
 		}
 		brk_stack[brk_top++] = b;
@@ -622,7 +860,7 @@ static void gen_stmt(struct node *n)
 			gen_expr(n->step);
 		if (n->kind == N_DO) {
 			gen_expr(n->lhs);
-			emit_test();
+			emit_test_ty(n->lhs->ty);
 			emit("\tjne .L%d", a);
 		} else {
 			emit("\tjmp .L%d", a);
@@ -677,6 +915,7 @@ static void gen_func(struct node *fn)
 	struct node *p;
 	int i;
 
+	cur_ret = fn->ty;
 	buffering = 1;
 	ulabels = NULL;
 	depth = 0;
@@ -694,11 +933,29 @@ static void gen_func(struct node *fn)
 		for (i = 0; i < 6; i++)
 			emit("\tmovq %s, %d(%%rbp)", argreg[i],
 			     fn->label + 8 * i);
+		for (i = 0; i < 8; i++)
+			emit("\tmovsd %%xmm%d, %d(%%rbp)", i,
+			     fn->label + 48 + 16 * i);
 	}
 	if (tg->bits == 64) {
-		i = 0;
-		for (p = fn->lhs; p && i < 6; p = p->next, i++)
-			emit("\tmovq %s, %d(%%rbp)", argreg[i], p->offset);
+		int gp;
+		int fp;
+
+		gp = 0;
+		fp = 0;
+		for (p = fn->lhs; p; p = p->next) {
+			if (is_fp(p->ty)) {
+				if (fp < 8) {
+					emit("\t%s %%xmm%d, %d(%%rbp)",
+					     p->ty->kind == TY_FLOAT ? "movss" : "movsd",
+					     fp, p->offset);
+					fp++;
+				}
+			} else if (gp < 6) {
+				emit("\tmovq %s, %d(%%rbp)", argreg[gp], p->offset);
+				gp++;
+			}
+		}
 	}
 	for (p = fn->body; p; p = p->next)
 		gen_stmt(p);
@@ -737,6 +994,8 @@ static void gen_global(struct node *g)
     emit("\t.align %d", g->ty->align);
     if (!g->label)
         emit("\t.globl %s", g->name);
+    emit("\t.type %s, @object", g->name);
+    emit("\t.size %s, %d", g->name, g->ty->size ? g->ty->size : 1);
     emit("%s:", g->name);
     written = 0;
     for (it = g->init; it; it = it->next) {
