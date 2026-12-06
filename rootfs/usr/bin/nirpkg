@@ -49,7 +49,7 @@ fetch() {
     http://*|https://*)
         if command -v curl >/dev/null 2>&1; then
             echo "-> fetching $1" >&2
-            curl -fL ${NIRPKG_QUIET:+-sS} -o "$2.part" "$1" || { rm -f "$2.part"; return 1; }
+            curl -fL --retry 4 --retry-delay 1 --retry-all-errors ${NIRPKG_QUIET:+-sS} -o "$2.part" "$1" || { rm -f "$2.part"; return 1; }
         else
             wget -O "$2.part" "$1" || { rm -f "$2.part"; return 1; }
         fi ;;

@@ -313,7 +313,7 @@ $(BUILD)/rootfs/bin/cc: $(BUILD)/bin/nircc/driver/driver.o $(CRT0) $(LIBC_A) lib
 $(BUILD)/rootfs/usr/lib/nircc/include/.installed: $(wildcard bin/nircc/include/*.h)
 	$(LOG) "INST" "$(dir $@)"
 	@mkdir -p $(dir $@)
-	$(Q)cp bin/nircc/include/stddef.h bin/nircc/include/stdarg.h bin/nircc/include/lim.h $(dir $@)
+	$(Q)cp bin/nircc/include/stddef.h bin/nircc/include/stdarg.h bin/nircc/include/stdbool.h bin/nircc/include/lim.h $(dir $@)
 	@touch $@
 
 $(BUILD)/rootfs/usr/lib/crt0.o: $(CRT0)
