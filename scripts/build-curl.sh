@@ -14,7 +14,7 @@ if [ ! -f "$OUT/curl/.pin-$VER" ]; then
     touch "$OUT/curl/.pin-$VER"
 fi
 cp "$SRC/scripts/curl/curl_config.h" "$OUT/curl/lib/curl_config.h"
-CF="-std=gnu11 -O2 -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -fno-pie -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections -m64 -nostdinc -I$(gcc -print-file-name=include) -I$OUT/curl/include -I$OUT/curl/lib -I$OUT/curl/src -I$BSSL/inc -I$SRC/lib/libc/include -I$SRC/include -idirafter $SRC/sys/include -D_DEFAULT_SOURCE -include sys/types.h -include sys/select.h -include sys/socket.h -include fcntl.h -include unistd.h -DHAVE_CONFIG_H -DCURL_STATICLIB -w"
+CF="-std=gnu11 -O2 -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -fno-pie -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections -m64 -nostdinc -I$(gcc -print-file-name=include) -I$OUT/curl/include -I$OUT/curl/lib -I$OUT/curl/src -I$BSSL/inc -I$SRC/lib/libc/include -I$SRC/include -idirafter $SRC/sys/include -D_DEFAULT_SOURCE -include sys/types.h -include sys/select.h -include sys/socket.h -include fcntl.h -include unistd.h -DHAVE_CONFIG_H -DCURL_STATICLIB -w -Wno-error=implicit-function-declaration -Daccept(...)=-1"
 LDF="-m elf_x86_64 -nostdlib -static -z max-page-size=0x1000 -z noexecstack --gc-sections -s -T $SRC/lib/libc/user.ld"
 cat > "$OUT/lst.mk" <<MK
 top_srcdir=.
@@ -57,11 +57,8 @@ mkdir -p "$OUT/obj"
 for f in $(make -s -f "$OUT/lst.mk" libsrc); do echo "lib/$f"; done | grep -vE "asyn-ares|c-hyper|krb5|curl_gssapi|gsasl|spnego|_sspi|win32|dllmain|amigaos|macos|ldap|rtmp|libssh|wolfssh|msh3|ngtcp2|osslq|quiche|gtls|mbedtls|openssl|rustls|schannel|sectransp|wolfssl|psl\.c|curl_multibyte" > "$OUT/libsrcs.txt"
 for f in $(make -s -f "$OUT/lst.mk" toolsrc); do echo "src/$f"; done | grep -vE "doswin|vms|xattr" > "$OUT/toolsrcs.txt"
 for f in $(make -s -f "$OUT/lst.mk" curlxsrc); do echo "src/$f"; done | grep -vE "multibyte|win32" > "$OUT/curlxsrcs.txt"
-obj() { bash -c 'gcc '"$1"' -c '"$2"' -o '"$OUT"'/obj/$(echo '"$2"' | tr / _ | sed "s/\.c$/.o/")'; }
-objx() { bash -c 'gcc '"$1"' -c '"$2"' -o '"$OUT"'/obj/x_$(basename '"$2"' .c).o'; }
-export -f obj objx
-export OUT
-xargs -P "$(nproc)" -I{} bash -c 'obj "$0" {}' "$CF -DBUILDING_LIBCURL" < "$OUT/libsrcs.txt"
-xargs -P "$(nproc)" -I{} bash -c 'obj "$0" {}' "$CF" < "$OUT/toolsrcs.txt"
-xargs -P "$(nproc)" -I{} bash -c 'objx "$0" {}' "$CF -DCURL_STATICLIB" < "$OUT/curlxsrcs.txt"
+export OUT CFL="$CF -DBUILDING_LIBCURL" CFT="$CF" CFX="$CF -DCURL_STATICLIB"
+xargs -P "$(nproc)" -I{} bash -c 'f=$1; o=${f//\//_}; gcc $CFL -c "$f" -o "$OUT/obj/${o%.c}.o"' _ {} < "$OUT/libsrcs.txt"
+xargs -P "$(nproc)" -I{} bash -c 'f=$1; o=${f//\//_}; gcc $CFT -c "$f" -o "$OUT/obj/${o%.c}.o"' _ {} < "$OUT/toolsrcs.txt"
+xargs -P "$(nproc)" -I{} bash -c 'f=$1; gcc $CFX -c "$f" -o "$OUT/obj/x_$(basename "$f" .c).o"' _ {} < "$OUT/curlxsrcs.txt"
 ld $LDF --allow-multiple-definition -o "$OUT/curl-bin" "$CRT0" "$OUT"/obj/*.o "$BSSL_A" "$LIBC_A"
