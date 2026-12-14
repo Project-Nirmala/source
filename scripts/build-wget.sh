@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/bin/sh
 set -e
 SRC=$(cd "${1:-$PWD}" && pwd)
 OUT=$(mkdir -p "${2:-/tmp/nirmala-wget}" && cd "${2:-/tmp/nirmala-wget}" && pwd)
@@ -18,7 +18,7 @@ rm -rf "$OUT/obj"
 mkdir -p "$OUT/obj"
 for n in $(grep '^OBJ' "$OUT/bearssl/Makefile" | grep -o 'BUILD)/[A-Za-z0-9_]*\.o' | sed 's|BUILD)/||; s|\.o$||' | sort -u); do
     find "$OUT/bearssl/src" -name "$n.c"
-done | xargs -P "$(nproc)" -I{} bash -c 'gcc '"$CF"' -c {} -o '"$OUT"'/obj/$(basename {} .c).o'
+done | xargs -P "$(nproc)" -I{} sh -c 'gcc '"$CF"' -c {} -o '"$OUT"'/obj/$(basename {} .c).o'
 rm -f "$OUT/libbearssl.a"
 ar rcs "$OUT/libbearssl.a" "$OUT"/obj/*.o
 gcc $CF -I"$SRC/bin/wget" -c "$SRC/bin/wget/wget.c" -o "$OUT/wget.o"

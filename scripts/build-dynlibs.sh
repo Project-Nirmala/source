@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/bin/sh
 set -e
 SRC=$(cd "${1:-$PWD}" && pwd)
 OUT=$(mkdir -p "${2:-/tmp/nirmala-dyn}" && cd "${2:-/tmp/nirmala-dyn}" && pwd)
@@ -10,7 +10,7 @@ rm -rf "$OUT/obj"
 mkdir -p "$OUT/obj"
 for f in "$SRC"/lib/libc/*.c "$SRC"/lib/libc/[!c]*.S "$SRC"/lib/libdisk/*.c; do
     echo "$f"
-done | xargs -P "$(nproc)" -I{} bash -c 'gcc '"$PF"' -c {} -o '"$OUT"'/obj/$(basename $(dirname {}))_$(basename {} .c).o'
+done | xargs -P "$(nproc)" -I{} sh -c 'gcc '"$PF"' -c {} -o '"$OUT"'/obj/$(basename $(dirname {}))_$(basename {} .c).o'
 ld $LF -shared -soname libc.so -o "$OUT/libc.so" "$OUT"/obj/*.o
 gcc $PF -fvisibility=hidden -c "$SRC/lib/ld/ld.c" -o "$OUT/ld.o"
 ld $LF -shared -Bsymbolic -e _start -o "$OUT/ld-nirmala.so.1" "$OUT/ld.o"

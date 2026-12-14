@@ -1,0 +1,18 @@
+--- a/lib/vtls/bearssl.c
++++ b/lib/vtls/bearssl.c
+@@ -1,7 +1,11 @@
+-    br_prng_seeder seeder;
++    unsigned char seedbuf[32];
++    int sfd = open("/dev/urandom", O_RDONLY);
+ 
+-    br_hmac_drbg_init(&ctx, &br_sha256_vtable, NULL, 0);
+-    seeder = br_prng_seeder_system(NULL);
+-    if(!seeder || !seeder(&ctx.vtable))
++    if(sfd < 0 || read(sfd, seedbuf, sizeof(seedbuf)) != (ssize_t)sizeof(seedbuf)) {
++      if(sfd >= 0)
++        close(sfd);
+       return CURLE_FAILED_INIT;
++    }
++    close(sfd);
++    br_hmac_drbg_init(&ctx, &br_sha256_vtable, seedbuf, sizeof(seedbuf));
+     br_hmac_drbg_generate(&ctx, entropy, length);

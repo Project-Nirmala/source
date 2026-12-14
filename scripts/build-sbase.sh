@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/bin/sh
 set -e
 SRC=$(cd "${1:-$PWD}" && pwd)
 OUT=$(mkdir -p "${2:-/tmp/nirmala-sbase}" && cd "${2:-/tmp/nirmala-sbase}" && pwd)
@@ -32,10 +32,5 @@ for f in "$SBASE_SRC"/libutil/*.c "$SBASE_SRC"/libutf/*.c; do
 done
 rm -f "$OUT/libsb.a"
 ar rcs "$OUT/libsb.a" "$OUT"/obj/*.o
-build_one() {
-    gcc $CF -c "$SBASE_SRC/$1.c" -o "$OUT/obj/t_$1.o"
-    ld $LDF -o "$OUT/bin/$1" "$CRT0" "$OUT/obj/t_$1.o" "$OUT/libsb.a" "$LIBC_A"
-}
-export -f build_one
 export CF LDF OUT SBASE_SRC CRT0 LIBC_A SRC
-printf '%s\n' $TOOLS | xargs -P "$(nproc)" -I{} bash -c 'build_one {}'
+printf '%s\n' $TOOLS | xargs -P "$(nproc)" -I{} sh -c 'gcc $CF -c "$SBASE_SRC/$1.c" -o "$OUT/obj/t_$1.o" && ld $LDF -o "$OUT/bin/$1" "$CRT0" "$OUT/obj/t_$1.o" "$OUT/libsb.a" "$LIBC_A"' _ {}

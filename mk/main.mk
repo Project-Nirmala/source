@@ -64,8 +64,11 @@ $(INITRD): $(ROOTBINS) $(ROOTETC)
 
 $(LIMINE)/limine:
 	$(LOG) "LIMINE" "$(LIMINE)"
-	@test -d $(LIMINE) || git clone --depth=1 --branch=$(LIMINE_BRANCH) \
-		https://github.com $(LIMINE)
+	@test -d $(LIMINE) || { rm -rf $(LIMINE).tmp && mkdir -p $(LIMINE).tmp && \
+		curl -fL -o $(LIMINE).tmp/limine.tar.gz \
+		https://codeload.github.com/Limine-Bootloader/Limine/tar.gz/refs/heads/$(LIMINE_BRANCH) && \
+		tar xzf $(LIMINE).tmp/limine.tar.gz -C $(LIMINE).tmp --strip-components=1 && \
+		rm $(LIMINE).tmp/limine.tar.gz && mv $(LIMINE).tmp $(LIMINE); }
 	$(Q)cd $(LIMINE) && $(MAKE)
 
 limine: $(LIMINE)/limine

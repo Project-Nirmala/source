@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/bin/sh
 set -e
 SRC=$(cd "${1:-$PWD}" && pwd)
 OUT=$(mkdir -p "${2:-/tmp/nirmala-gzip}" && cd "${2:-/tmp/nirmala-gzip}" && pwd)

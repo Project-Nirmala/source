@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/bin/sh
 set -e
 SRC=$(cd "${1:-$PWD}" && pwd)
 OUT=$(mkdir -p "${2:-/tmp/nirmala-curl}" && cd "${2:-/tmp/nirmala-curl}" && pwd)
@@ -8,7 +8,7 @@ SUM=a889ac9dbba3644271bd9d1302b5c22a088893719b72be3487bc3d401e5c4e80
 if [ ! -f "$OUT/curl/.pin-$VER" ]; then
     rm -rf "$OUT/curl"
     mkdir -p "$OUT/curl"
-    curl -fL -o "$OUT/curl.tgz" "https://github.com/curl/curl/releases/download/curl-${VER//./_}/curl-$VER.tar.gz"
+    curl -fL -o "$OUT/curl.tgz" "https://github.com/curl/curl/releases/download/curl-$(echo "$VER" | tr . _)/curl-$VER.tar.gz"
     echo "$SUM  $OUT/curl.tgz" | sha256sum -c - >/dev/null
     tar xzf "$OUT/curl.tgz" -C "$OUT/curl" --strip-components=1
     touch "$OUT/curl/.pin-$VER"
@@ -28,37 +28,16 @@ curlxsrc:
 	@echo \$(CURLX_CFILES)
 MK
 cd "$OUT/curl"
-python3 - <<'PY'
-p = "lib/vtls/bearssl.c"
-s = open(p).read()
-old = """    br_prng_seeder seeder;
-
-    br_hmac_drbg_init(&ctx, &br_sha256_vtable, NULL, 0);
-    seeder = br_prng_seeder_system(NULL);
-    if(!seeder || !seeder(&ctx.vtable))
-      return CURLE_FAILED_INIT;
-"""
-new = """    unsigned char seedbuf[32];
-    int sfd = open("/dev/urandom", O_RDONLY);
-
-    if(sfd < 0 || read(sfd, seedbuf, sizeof(seedbuf)) != (ssize_t)sizeof(seedbuf)) {
-      if(sfd >= 0)
-        close(sfd);
-      return CURLE_FAILED_INIT;
-    }
-    close(sfd);
-    br_hmac_drbg_init(&ctx, &br_sha256_vtable, seedbuf, sizeof(seedbuf));
-"""
-if old in s:
-    open(p, "w").write(s.replace(old, new))
-PY
+if grep -q "br_prng_seeder seeder;" lib/vtls/bearssl.c; then
+    patch -p1 < "$SRC/scripts/curl/bearssl-seed.patch" >/dev/null
+fi
 rm -rf "$OUT/obj"
 mkdir -p "$OUT/obj"
 for f in $(make -s -f "$OUT/lst.mk" libsrc); do echo "lib/$f"; done | grep -vE "asyn-ares|c-hyper|krb5|curl_gssapi|gsasl|spnego|_sspi|win32|dllmain|amigaos|macos|ldap|rtmp|libssh|wolfssh|msh3|ngtcp2|osslq|quiche|gtls|mbedtls|openssl|rustls|schannel|sectransp|wolfssl|psl\.c|curl_multibyte" > "$OUT/libsrcs.txt"
 for f in $(make -s -f "$OUT/lst.mk" toolsrc); do echo "src/$f"; done | grep -vE "doswin|vms|xattr" > "$OUT/toolsrcs.txt"
 for f in $(make -s -f "$OUT/lst.mk" curlxsrc); do echo "src/$f"; done | grep -vE "multibyte|win32" > "$OUT/curlxsrcs.txt"
 export OUT CFL="$CF -DBUILDING_LIBCURL" CFT="$CF" CFX="$CF -DCURL_STATICLIB"
-xargs -P "$(nproc)" -I{} bash -c 'f=$1; o=${f//\//_}; gcc $CFL -c "$f" -o "$OUT/obj/${o%.c}.o"' _ {} < "$OUT/libsrcs.txt"
-xargs -P "$(nproc)" -I{} bash -c 'f=$1; o=${f//\//_}; gcc $CFT -c "$f" -o "$OUT/obj/${o%.c}.o"' _ {} < "$OUT/toolsrcs.txt"
-xargs -P "$(nproc)" -I{} bash -c 'f=$1; gcc $CFX -c "$f" -o "$OUT/obj/x_$(basename "$f" .c).o"' _ {} < "$OUT/curlxsrcs.txt"
+xargs -P "$(nproc)" -I{} sh -c 'f=$1; o=$(printf %s "$f" | tr / _); gcc $CFL -c "$f" -o "$OUT/obj/${o%.c}.o"' _ {} < "$OUT/libsrcs.txt"
+xargs -P "$(nproc)" -I{} sh -c 'f=$1; o=$(printf %s "$f" | tr / _); gcc $CFT -c "$f" -o "$OUT/obj/${o%.c}.o"' _ {} < "$OUT/toolsrcs.txt"
+xargs -P "$(nproc)" -I{} sh -c 'f=$1; gcc $CFX -c "$f" -o "$OUT/obj/x_$(basename "$f" .c).o"' _ {} < "$OUT/curlxsrcs.txt"
 ld $LDF --allow-multiple-definition -o "$OUT/curl-bin" "$CRT0" "$OUT"/obj/*.o "$BSSL_A" "$LIBC_A"
