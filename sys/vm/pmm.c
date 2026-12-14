@@ -68,7 +68,13 @@ paddr_t pmm_try_alloc(void)
     for (n = 0; n < words; n++) {
         uint64_t w = (hint + n) % words;
         if (bitmap[w] != ~0UL) {
-            int b = __builtin_ctzl(~bitmap[w]);
+            uint64_t inv = ~bitmap[w];
+            int b = 0;
+
+            while (!(inv & 1)) {
+                inv >>= 1;
+                b++;
+            }
             bitmap[w] |= 1UL << b;
             free_pages--;
             hint = w;

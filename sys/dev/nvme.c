@@ -51,16 +51,16 @@ static int submit(struct q *q, uint32_t c[16])
     c[0] = (c[0] & 0xFFFFu) | ((uint32_t)++cid << 16);
     for (i = 0; i < 16; i++)
         q->sq[16 * q->tail + i] = c[i];
-    __sync_synchronize();
+    cpu_mfence();
     q->tail = (uint16_t)((q->tail + 1) % q->qsz);
     *q->sqdb = q->tail;
     e = q->cq + 4 * q->head;
     for (spins = 0; ((e[3] >> 16) & 1) != q->phase; spins++) {
         if (spins > SPIN_LIMIT)
             return -EIO;
-        __asm__ volatile("pause" : : : "memory");
+        cpu_pause();
     }
-    __sync_synchronize();
+    cpu_mfence();
     st = (e[3] >> 17) & 0x7FFF;
     if (++q->head == q->qsz) {
         q->head = 0;
@@ -132,7 +132,7 @@ static bool wait_rdy(uint32_t want)
     for (i = 0; i < SPIN_LIMIT; i++) {
         if ((rd(R_CSTS) & 1) == want)
             return true;
-        __asm__ volatile("pause" : : : "memory");
+        cpu_pause();
     }
     return false;
 }

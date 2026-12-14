@@ -43,9 +43,16 @@ static const struct kw kws[] = {
 	{ "__inline__", T_KW_INLINE },
 	{ "restrict", T_KW_RESTRICT },
 	{ "_Bool", T_KW_BOOL },
-	{ "_Noreturn", T_KW_EXTENSION },
-	{ "_Thread_local", T_KW_EXTENSION },
-	{ "__thread", T_KW_EXTENSION },
+	{ "_Noreturn", T_KW_NORETURN },
+	{ "_Thread_local", T_KW_THREAD_LOCAL },
+	{ "__thread", T_KW_THREAD_LOCAL },
+	{ "_Static_assert", T_KW_STATIC_ASSERT },
+	{ "_Alignas", T_KW_ALIGNAS },
+	{ "_Alignof", T_KW_ALIGNOF },
+	{ "__alignof", T_KW_ALIGNOF },
+	{ "__alignof__", T_KW_ALIGNOF },
+	{ "_Generic", T_KW_GENERIC },
+	{ "_Atomic", T_KW_ATOMIC },
 	{ "__restrict", T_KW_RESTRICT },
 	{ "__restrict__", T_KW_RESTRICT },
 	{ "__const", T_KW_CONST },
@@ -90,21 +97,90 @@ static const struct op ops[] = {
 
 static int is_ident_start(int c)
 {
-	return isalpha(c) || c == '_';
+	return isalpha(c) || c == '_' || c >= 0x80;
 }
 
 static int is_ident_char(int c)
 {
-	return isalnum(c) || c == '_';
+	return isalnum(c) || c == '_' || c >= 0x80;
 }
 
-static int escape(const char **pp, int line)
+static int hexval(int c)
+{
+	if (isdigit(c))
+		return c - '0';
+	return tolower(c) - 'a' + 10;
+}
+
+unsigned long utf8_decode(const char **pp)
+{
+	const unsigned char *p;
+	unsigned long v;
+	int n;
+	int i;
+
+	p = (const unsigned char *)*pp;
+	if (p[0] < 0x80) {
+		*pp += 1;
+		return p[0];
+	}
+	if ((p[0] & 0xE0) == 0xC0) {
+		v = p[0] & 0x1F;
+		n = 1;
+	} else if ((p[0] & 0xF0) == 0xE0) {
+		v = p[0] & 0x0F;
+		n = 2;
+	} else if ((p[0] & 0xF8) == 0xF0) {
+		v = p[0] & 0x07;
+		n = 3;
+	} else {
+		*pp += 1;
+		return p[0];
+	}
+	for (i = 1; i <= n; i++) {
+		if ((p[i] & 0xC0) != 0x80) {
+			*pp += 1;
+			return p[0];
+		}
+		v = (v << 6) | (p[i] & 0x3F);
+	}
+	*pp += n + 1;
+	return v;
+}
+
+static int utf8_encode(unsigned long v, char *out)
+{
+	if (v < 0x80) {
+		out[0] = (char)v;
+		return 1;
+	}
+	if (v < 0x800) {
+		out[0] = (char)(0xC0 | (v >> 6));
+		out[1] = (char)(0x80 | (v & 0x3F));
+		return 2;
+	}
+	if (v < 0x10000) {
+		out[0] = (char)(0xE0 | (v >> 12));
+		out[1] = (char)(0x80 | ((v >> 6) & 0x3F));
+		out[2] = (char)(0x80 | (v & 0x3F));
+		return 3;
+	}
+	out[0] = (char)(0xF0 | (v >> 18));
+	out[1] = (char)(0x80 | ((v >> 12) & 0x3F));
+	out[2] = (char)(0x80 | ((v >> 6) & 0x3F));
+	out[3] = (char)(0x80 | (v & 0x3F));
+	return 4;
+}
+
+static unsigned long escape(const char **pp, int line, int *is_ucn)
 {
 	const char *p;
-	int v;
+	unsigned long v;
 	int n;
+	int digits;
 
 	p = *pp;
+	*is_ucn = 0;
 	if (*p != '\\') {
 		*pp = p + 1;
 		return (unsigned char)*p;
@@ -118,16 +194,34 @@ static int escape(const char **pp, int line)
 	case 'b': v = 8; break;
 	case 'f': v = 12; break;
 	case 'v': v = 11; break;
+	case 'e': v = 27; break;
 	case 'x':
 		p++;
 		v = 0;
+		if (!isxdigit((unsigned char)*p))
+			die_at(line, "\\x used with no following hex digits");
 		while (isxdigit((unsigned char)*p)) {
-			v = v * 16 + (isdigit((unsigned char)*p) ? *p - '0'
-			    : (tolower((unsigned char)*p) - 'a' + 10));
+			v = v * 16 + (unsigned long)hexval((unsigned char)*p);
 			p++;
 		}
 		*pp = p;
-		return v & 255;
+		return v;
+	case 'u':
+	case 'U':
+		digits = *p == 'u' ? 4 : 8;
+		p++;
+		v = 0;
+		for (n = 0; n < digits; n++) {
+			if (!isxdigit((unsigned char)*p))
+				die_at(line, "incomplete universal character name");
+			v = v * 16 + (unsigned long)hexval((unsigned char)*p);
+			p++;
+		}
+		if (v > 0x10FFFFUL || (v >= 0xD800UL && v <= 0xDFFFUL))
+			die_at(line, "invalid universal character name");
+		*is_ucn = 1;
+		*pp = p;
+		return v;
 	case '\0':
 		die_at(line, "bad escape");
 		return 0;
@@ -135,9 +229,9 @@ static int escape(const char **pp, int line)
 		if (*p >= '0' && *p <= '7') {
 			v = 0;
 			for (n = 0; n < 3 && *p >= '0' && *p <= '7'; n++)
-				v = v * 8 + (*p++ - '0');
+				v = v * 8 + (unsigned long)(*p++ - '0');
 			*pp = p;
-			return v & 255;
+			return v;
 		}
 		v = (unsigned char)*p;
 		break;
@@ -209,7 +303,13 @@ static const char *line_marker(const char *p, int *line)
 
 static int is_float_literal(const char *p)
 {
-	if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X'))
+	if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) {
+		p += 2;
+		while (isxdigit((unsigned char)*p) || *p == '.')
+			p++;
+		return *p == 'p' || *p == 'P';
+	}
+	if (p[0] == '0' && (p[1] == 'b' || p[1] == 'B'))
 		return 0;
 	while (isdigit((unsigned char)*p))
 		p++;
@@ -224,6 +324,7 @@ static long lex_int(const char **pp, int *flags)
 	unsigned long v;
 	int base;
 	int d;
+	int nl;
 
 	p = *pp;
 	v = 0;
@@ -231,6 +332,10 @@ static long lex_int(const char **pp, int *flags)
 	*flags = 0;
 	if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) {
 		base = 16;
+		p += 2;
+		*flags |= NUM_NONDEC;
+	} else if (p[0] == '0' && (p[1] == 'b' || p[1] == 'B')) {
+		base = 2;
 		p += 2;
 		*flags |= NUM_NONDEC;
 	} else if (p[0] == '0') {
@@ -247,17 +352,151 @@ static long lex_int(const char **pp, int *flags)
 		v = v * (unsigned long)base + (unsigned long)d;
 		p++;
 	}
+	nl = 0;
 	for (;;) {
 		if (*p == 'u' || *p == 'U')
 			*flags |= NUM_UNSIGNED;
 		else if (*p == 'l' || *p == 'L')
-			*flags |= NUM_LONG;
+			nl++;
 		else
 			break;
 		p++;
 	}
+	if (nl >= 2)
+		*flags |= NUM_LLONG | NUM_LONG;
+	else if (nl == 1)
+		*flags |= NUM_LONG;
 	*pp = p;
 	return (long)v;
+}
+
+static void put16(char *buf, size_t *len, unsigned long v)
+{
+	buf[(*len)++] = (char)(v & 255);
+	buf[(*len)++] = (char)((v >> 8) & 255);
+}
+
+static void put_elem(char *buf, size_t *len, unsigned long v, int enc, int ucn)
+{
+	int i;
+
+	if (enc == ENC_PLAIN || enc == ENC_UTF8) {
+		if (ucn)
+			*len += (size_t)utf8_encode(v, buf + *len);
+		else
+			buf[(*len)++] = (char)v;
+		return;
+	}
+	if (enc == ENC_UTF16) {
+		if (v >= 0x10000UL) {
+			v -= 0x10000UL;
+			put16(buf, len, 0xD800UL | (v >> 10));
+			put16(buf, len, 0xDC00UL | (v & 0x3FFUL));
+		} else {
+			put16(buf, len, v);
+		}
+		return;
+	}
+	for (i = 0; i < 4; i++)
+		buf[(*len)++] = (char)((v >> (8 * i)) & 255);
+}
+
+static int quote_prefix(const char *p, int *enc)
+{
+	if (p[0] == 'u' && p[1] == '8' && (p[2] == '"' || p[2] == '\'')) {
+		*enc = ENC_UTF8;
+		return 2;
+	}
+	if ((p[0] == 'u' || p[0] == 'U' || p[0] == 'L')
+	    && (p[1] == '"' || p[1] == '\'')) {
+		*enc = p[0] == 'u' ? ENC_UTF16
+		    : p[0] == 'U' ? ENC_UTF32 : ENC_WCHAR;
+		return 1;
+	}
+	if (p[0] == '"' || p[0] == '\'') {
+		*enc = ENC_PLAIN;
+		return 0;
+	}
+	return -1;
+}
+
+static void lex_quoted(const char **pp, int line, int enc, struct token *t)
+{
+	const char *p;
+	const char *q;
+	char *buf;
+	size_t len;
+	size_t i;
+	unsigned long v;
+	unsigned long cv;
+	int ucn;
+	char quote;
+
+	p = *pp;
+	quote = *p++;
+	q = p;
+	while (*q && *q != '\n' && *q != quote) {
+		if (*q == '\\' && q[1] && q[1] != '\n')
+			q++;
+		q++;
+	}
+	buf = xalloc((size_t)(q - p) * 4 + 8);
+	len = 0;
+	while (*p != quote) {
+		if (*p == '\0' || *p == '\n')
+			die_at(line, quote == '"' ? "unterminated string"
+			    : "bad character literal");
+		ucn = 0;
+		if (*p == '\\') {
+			v = escape(&p, line, &ucn);
+		} else if (enc >= ENC_UTF16 && (unsigned char)*p >= 0x80) {
+			v = utf8_decode(&p);
+		} else {
+			v = (unsigned char)*p++;
+		}
+		put_elem(buf, &len, v, enc, ucn);
+	}
+	p++;
+	*pp = p;
+	t->enc = enc;
+	if (quote == '"') {
+		t->kind = T_STR;
+		t->text = buf;
+		t->len = (int)len;
+		return;
+	}
+	t->kind = T_NUM;
+	t->len = NUM_CHAR;
+	if (len == 0)
+		die_at(line, "empty character constant");
+	if (enc == ENC_PLAIN || enc == ENC_UTF8) {
+		if (len == 1) {
+			t->ival = enc == ENC_PLAIN ? (long)(signed char)buf[0]
+			    : (long)(unsigned char)buf[0];
+			return;
+		}
+		if (len > 4)
+			die_at(line, "character constant too long");
+		cv = 0;
+		for (i = 0; i < len; i++)
+			cv = ((cv << 8) | (unsigned char)buf[i]) & 0xFFFFFFFFUL;
+		t->ival = (long)(int)(unsigned int)cv;
+		return;
+	}
+	if (enc == ENC_UTF16) {
+		if (len != 2)
+			die_at(line, "character constant too long for its type");
+		t->ival = (long)((unsigned char)buf[0]
+		    | ((unsigned long)(unsigned char)buf[1] << 8));
+		return;
+	}
+	if (len != 4)
+		die_at(line, "character constant too long for its type");
+	cv = (unsigned long)(unsigned char)buf[0]
+	    | ((unsigned long)(unsigned char)buf[1] << 8)
+	    | ((unsigned long)(unsigned char)buf[2] << 16)
+	    | ((unsigned long)(unsigned char)buf[3] << 24);
+	t->ival = enc == ENC_WCHAR ? (long)(int)(unsigned int)cv : (long)cv;
 }
 
 struct token *lex_all(const char *src)
@@ -322,6 +561,8 @@ struct token *lex_all(const char *src)
 		toks[n].line = line;
 		toks[n].ival = 0;
 		toks[n].text = NULL;
+		toks[n].enc = 0;
+		toks[n].len = 0;
 		if (!*p) {
 			toks[n++].kind = T_EOF;
 			return toks;
@@ -330,10 +571,14 @@ struct token *lex_all(const char *src)
 		if (isdigit((unsigned char)*p)
 		    || (*p == '.' && isdigit((unsigned char)p[1]))) {
 			if (*p == '.' || is_float_literal(p)) {
+				int hexf;
+
 				start = p;
+				hexf = p[0] == '0' && (p[1] == 'x' || p[1] == 'X');
 				while (isalnum((unsigned char)*p) || *p == '.'
 				    || ((*p == '+' || *p == '-')
-				    && (p[-1] == 'e' || p[-1] == 'E')))
+				    && (hexf ? (p[-1] == 'p' || p[-1] == 'P')
+				    : (p[-1] == 'e' || p[-1] == 'E'))))
 					p++;
 				toks[n].kind = T_FNUM;
 				toks[n].text = xstrndup(start,
@@ -347,10 +592,18 @@ struct token *lex_all(const char *src)
 			n++;
 			continue;
 		}
-		if (*p == 'L' && p[1] == '"')
-			die_at(line, "wide string literals are not supported");
-		if (*p == 'L' && p[1] == '\'')
-			p++;
+		{
+			int qenc;
+			int plen;
+
+			plen = quote_prefix(p, &qenc);
+			if (plen >= 0) {
+				p += plen;
+				lex_quoted(&p, line, qenc, &toks[n]);
+				n++;
+				continue;
+			}
+		}
 		if (is_ident_start((unsigned char)*p)) {
 			start = p;
 			while (is_ident_char((unsigned char)*p))
@@ -361,35 +614,8 @@ struct token *lex_all(const char *src)
 			for (i = 0; kws[i].name; i++)
 				if (strcmp(kws[i].name, toks[n].text) == 0)
 					toks[n].kind = kws[i].kind;
-			n++;
-			continue;
-		}
-		if (*p == '\'') {
-			p++;
-			toks[n].ival = (signed char)escape(&p, line);
-			if (*p != '\'')
-				die_at(line, "bad character literal");
-			p++;
-			toks[n].kind = T_NUM;
-			n++;
-			continue;
-		}
-		if (*p == '"') {
-			char *text;
-			size_t slen;
-
-			p++;
-			text = xalloc(strlen(p) + 1);
-			slen = 0;
-			while (*p != '"') {
-				if (*p == '\0' || *p == '\n')
-					die_at(line, "unterminated string");
-				text[slen++] = (char)escape(&p, line);
-			}
-			p++;
-			toks[n].kind = T_STR;
-			toks[n].text = text;
-			toks[n].len = (int)slen;
+			if (toks[n].kind == T_KW_CONST && strstr(toks[n].text, "volatile"))
+				toks[n].ival = 1;
 			n++;
 			continue;
 		}

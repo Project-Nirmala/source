@@ -5,12 +5,12 @@ OUT=build/config.mk
 mkdir -p build
 
 if [ -n "${SELFTEST:-}${TRACE:-}" ]; then
-	echo "Makefile: SELFTEST and TRACE are configuration symbols now: run 'make menuconfig' or 'make setconfig SET=\"SELFTEST=y\"'" >&2
+	echo "Makefile: SELFTEST and TRACE are set in config.h" >&2
 	exit 1
 fi
 
 cfg() {
-	sed -n -e "s/^CONFIG_$1=\"\(.*\)\"\$/\1/p" -e "s/^CONFIG_$1=\([^\"].*\)\$/\1/p" .config 2>/dev/null | head -n 1
+	sed -n "s/^$1 *?*= *//p" config.mk 2>/dev/null | head -n 1
 }
 
 pick() {
@@ -23,7 +23,7 @@ pick() {
 	fi
 }
 
-cross_cfg=$(cfg CROSS_PREFIX)
+cross_cfg=$(cfg CROSS)
 if [ -n "${CROSS:-}" ]; then
 	cross=$CROSS
 elif [ -n "$cross_cfg" ]; then
@@ -34,16 +34,11 @@ else
 	cross=x86_64-elf-
 fi
 
-optlevel=$(cfg OPT_LEVEL)
-optlevel=${optlevel:-2}
-dbgflag=
-if [ "$(cfg DEBUG_INFO)" = y ]; then
-	dbgflag=-g
-fi
-werrflag=
-if [ "$(cfg WERROR)" = y ]; then
-	werrflag=-Werror
-fi
+optlevel=$(pick "${OPTLEVEL:-}" "$(cfg OPTLEVEL)" 2)
+dbgflag=$(pick "${DBGFLAG:-}" "$(cfg DBGFLAG)" "")
+werrflag=$(pick "${WERRFLAG:-}" "$(cfg WERRFLAG)" "")
+cmdline=$(pick "${CMDLINE:-}" "$(cfg CMDLINE)" root=ram)
+diskif=$(pick "${DISKIF:-}" "$(cfg DISKIF)" virtio)
 
 limine=${LIMINE:-limine}
 limine_branch=$(pick "${LIMINE_BRANCH:-}" "$(cfg LIMINE_BRANCH)" v11.x-binary)
@@ -51,29 +46,29 @@ qemu=${QEMU:-qemu-system-x86_64}
 qemu_mem=$(pick "${QEMU_MEM:-}" "$(cfg QEMU_MEM)" 256M)
 boot_timeout=$(pick "${BOOT_TIMEOUT:-}" "$(cfg BOOT_TIMEOUT)" 3)
 disk=${DISK:-disk.img}
-disksize=$(pick "${DISKSIZE:-}" "$(cfg DISK_SIZE)" 64M)
+disksize=$(pick "${DISKSIZE:-}" "$(cfg DISKSIZE)" 64M)
 qsata=
-if [ "$(cfg QEMU_SATA)" = y ]; then
-	qsata=1
-fi
 qnvme=
-if [ "$(cfg QEMU_NVME)" = y ]; then
+case $diskif in
+sata)
+	qsata=1
+	;;
+nvme)
 	qnvme=1
-fi
+	;;
+esac
 hostcc=${HOSTCC:-gcc}
 cols=$(tput cols 2>/dev/null || echo 80)
 rows=$(tput lines 2>/dev/null || echo 24)
 
-nodisk=
-if [ "$(cfg NODISK)" = y ] || [ -n "${NODISK:-}" ]; then
-	nodisk=1
-fi
+nodisk=$(pick "${NODISK:-}" "$(cfg NODISK)" "")
 
 {
 	printf 'CROSS = %s\n' "$cross"
 	printf 'OPTLEVEL = %s\n' "$optlevel"
 	printf 'DBGFLAG = %s\n' "$dbgflag"
 	printf 'WERRFLAG = %s\n' "$werrflag"
+	printf 'CMDLINE = %s\n' "$cmdline"
 	printf 'LIMINE = %s\n' "$limine"
 	printf 'LIMINE_BRANCH = %s\n' "$limine_branch"
 	printf 'QEMU = %s\n' "$qemu"
@@ -122,14 +117,13 @@ LD = $(CROSS)ld
 AR = $(CROSS)ar
 ARCH = amd64
 BUILD = build
-AUTOCONF = $(BUILD)/autoconf.h
-NIRCONFIG = $(BUILD)/host/nirconfig
+AUTOCONF = config.h
 KERNEL = $(BUILD)/nirmala
 INITRD = $(BUILD)/initrd.tar
 ISO = $(BUILD)/nirmala.iso
 LIBC_A = $(BUILD)/lib/libc/libc.a
 CRT0 = $(BUILD)/lib/libc/crt0.o
-CFLAGS = -std=gnu11 -O$(OPTLEVEL) $(DBGFLAG) -Wall -Wextra $(WERRFLAG) \
+CFLAGS = -std=c11 -pedantic -O$(OPTLEVEL) $(DBGFLAG) -Wall -Wextra $(WERRFLAG) \
          -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -fno-pie \
          -mno-red-zone -mcmodel=kernel -mno-sse -mno-sse2 -mno-mmx -mno-80387 \
          -fno-omit-frame-pointer -fno-asynchronous-unwind-tables -Wno-error=unused-but-set-variable \
@@ -140,12 +134,13 @@ LDFLAGS = -m elf_x86_64 -nostdlib -static -z max-page-size=0x1000 -z noexecstack
 UCFLAGS = -std=gnu11 -O$(OPTLEVEL) -Wall -Wextra $(WERRFLAG) -ffreestanding -fno-builtin \
           -fno-stack-protector -fno-pic -fno-pie \
           -fno-tree-loop-distribute-patterns -fno-asynchronous-unwind-tables \
-          -Iinclude -Ilib/libc/include -include $(AUTOCONF)
+          -Iinclude -Ilib/libc/include -idirafter sys/include -include $(AUTOCONF)
 ULDFLAGS = -m elf_x86_64 -nostdlib -static -z max-page-size=0x1000 -z noexecstack \
            -T lib/libc/user.ld
 QEMUCON = -chardev stdio,id=con0,mux=on,signal=off -serial chardev:con0 \
           -object monitor-hmp,id=mon0,chardev=con0
-QEMUFLAGS = -M q35 -m $(QEMU_MEM) -cdrom $(ISO) $(QEMUCON) $(QEMUDISK) \
+QEMUNET ?= -netdev user,id=net0 -device virtio-net-pci,netdev=net0,disable-modern=on,disable-legacy=off
+QEMUFLAGS = -M q35 -m $(QEMU_MEM) -cdrom $(ISO) $(QEMUCON) $(QEMUDISK) $(QEMUNET) \
             -display none -no-reboot -no-shutdown
 HOSTFLAGS = -O1 -g -fsanitize=address,undefined -Wall -Wextra -Wno-array-bounds -Wno-unused-parameter -Iinclude -Isys/include -Isys/arch/amd64/include
 EOF

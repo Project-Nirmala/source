@@ -458,17 +458,107 @@ static int gen(struct prog *pr, const struct node *n)
     return -1;
 }
 
+static char *bre_to_ere(const char *p)
+{
+    char *out = malloc(strlen(p) * 2 + 1), *o = out;
+    int at_start = 1;
+
+    if (!out)
+        return NULL;
+    while (*p) {
+        if (*p == '\\' && p[1]) {
+            char c = p[1];
+
+            p += 2;
+            if (c == '(' || c == ')' || c == '{' || c == '}' || c == '|' || c == '+' || c == '?') {
+                *o++ = c;
+                at_start = c == '(' || c == '|';
+                continue;
+            }
+            *o++ = '\\';
+            *o++ = c;
+            at_start = 0;
+            continue;
+        }
+        if (*p == '[') {
+            *o++ = *p++;
+            if (*p == '^')
+                *o++ = *p++;
+            if (*p == ']')
+                *o++ = *p++;
+            while (*p && *p != ']') {
+                if (*p == '[' && (p[1] == ':' || p[1] == '.' || p[1] == '=')) {
+                    char d = p[1];
+
+                    *o++ = *p++;
+                    *o++ = *p++;
+                    while (*p && !(*p == d && p[1] == ']'))
+                        *o++ = *p++;
+                    if (*p) {
+                        *o++ = *p++;
+                        *o++ = *p++;
+                    }
+                } else {
+                    *o++ = *p++;
+                }
+            }
+            if (*p)
+                *o++ = *p++;
+            at_start = 0;
+            continue;
+        }
+        switch (*p) {
+        case '(': case ')': case '{': case '}': case '|': case '+': case '?':
+            *o++ = '\\';
+            *o++ = *p++;
+            at_start = 0;
+            break;
+        case '*':
+            if (at_start)
+                *o++ = '\\';
+            *o++ = *p++;
+            at_start = 0;
+            break;
+        case '^':
+            if (!at_start)
+                *o++ = '\\';
+            *o++ = *p++;
+            break;
+        case '$':
+            if (p[1] != '\0' && !(p[1] == '\\' && (p[2] == ')' || p[2] == '|')))
+                *o++ = '\\';
+            *o++ = *p++;
+            at_start = 0;
+            break;
+        default:
+            *o++ = *p++;
+            at_start = 0;
+        }
+    }
+    *o = '\0';
+    return out;
+}
+
 int regcomp(regex_t *re, const char *pattern, int cflags)
 {
     struct parser ps;
     struct prog *pr = calloc(1, sizeof(*pr));
     struct node *root;
+    char *translated = NULL;
     int code;
 
     if (!pr)
         return REG_ESPACE;
     pr->icase = (cflags & REG_ICASE) != 0;
     pr->newline = (cflags & REG_NEWLINE) != 0;
+    if (!(cflags & REG_EXTENDED)) {
+        translated = bre_to_ere(pattern);
+        if (!translated) {
+            free(pr);
+            return REG_ESPACE;
+        }
+        pattern = translated;
+    }
     ps.p = pattern;
     ps.pr = pr;
     ps.err = 0;
@@ -480,6 +570,7 @@ int regcomp(regex_t *re, const char *pattern, int cflags)
     if (!code && (!root || gen(pr, root) < 0 || emit(pr, I_MATCH, 0, 0) < 0))
         code = REG_ESPACE;
     free_tree(root);
+    free(translated);
     if (code) {
         free(pr->code);
         free(pr->sets);

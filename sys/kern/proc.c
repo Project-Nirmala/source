@@ -232,6 +232,8 @@ long proc_fork(const struct trapframe *tf)
     c->sig_mask = par->sig_mask;
     c->pgid = par->pgid ? par->pgid : par->pid;
     c->gid = par->gid;
+    c->sid = par->sid;
+    c->ctty = par->ctty;
     c->brk_start = par->brk_start;
     c->brk = par->brk;
     c->mmap_next = par->mmap_next;
@@ -380,7 +382,7 @@ int proc_signal(int pid, int sig)
     return 0;
 }
 
-static __noreturn void exit_common(int wstatus)
+static _Noreturn void exit_common(int wstatus)
 {
     struct proc *p = curproc, *parent;
     bool wake_init = false;

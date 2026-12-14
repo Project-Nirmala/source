@@ -14,7 +14,11 @@ cd "$OUT"
     touch dash-$VER/.nirmala-patched
 }
 cd dash-$VER
-[ -f config.h ] || { ./configure >/dev/null; make -j4 >/dev/null 2>&1 || true; }
+[ -f src/init.c ] && [ -f src/signames.c ] || {
+    env -u MAKEFLAGS -u MAKELEVEL -u MFLAGS -u MAKEOVERRIDES CC=gcc ./configure >/dev/null
+    env -u MAKEFLAGS -u MAKELEVEL -u MFLAGS -u MAKEOVERRIDES CC=gcc make -j4 >/dev/null
+}
+[ -f src/init.c ] && [ -f src/signames.c ] || { echo "dash host generation failed" >&2; exit 1; }
 sed -e '/HAVE_SIGSETMASK/d' -e '/HAVE_FACCESSAT/d' config.h > "$OUT/config.h"
 (cd src && gcc -E -x c -include ../config.h -DJOBS=0 -DSMALL builtins.def.in | sed -e '/^#/d' -e '/^$/d' > builtins.def && sh mkbuiltins builtins.def)
 CF="-std=gnu11 -O1 -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -fno-pie -fno-asynchronous-unwind-tables -m64 -nostdinc -I $(gcc -print-file-name=include) -I$SRC/include -I$SRC/lib/libc/include -idirafter $SRC/sys/include"

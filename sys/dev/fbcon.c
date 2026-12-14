@@ -7,6 +7,8 @@
 
 static uint32_t *fb;
 static uint32_t *shadow;
+static uint64_t fb_pa, fb_len;
+static bool gfx;
 static uint32_t  stride;
 static uint32_t  width, height;
 static int       cw = FONT_WIDTH, ch = FONT_HEIGHT, scale = 1;
@@ -400,6 +402,8 @@ static void feed(char c)
 
 void fbcon_putc(char c)
 {
+    if (gfx)
+        return;
     if (!ready) {
         if (early_len < EARLY_SIZE)
             early[early_len++] = c;
@@ -418,7 +422,7 @@ void fbcon_putc(char c)
      * instead of hitting memory right away. sfence drains it so what we
      * just drew is actually visible before this call returns.
      */
-    __asm__ volatile("sfence" ::: "memory");
+    cpu_sfence();
 }
 
 void fbcon_init(struct limine_framebuffer_response *resp)
@@ -436,6 +440,8 @@ void fbcon_init(struct limine_framebuffer_response *resp)
     bytes = f->pitch * f->height;
     pa = (uint64_t)(uintptr_t)f->address - hhdm_offset;
     fb = vmm_map_mmio_wc(pa, bytes);
+    fb_pa = pa;
+    fb_len = bytes;
     shadow = kzalloc(bytes);
     if (!shadow)
         return;
@@ -517,6 +523,8 @@ size_t fbcon_text_copy(unsigned start, void *dst, size_t len)
 
 void fbcon_set_pointer(int col, int row, bool visible)
 {
+    if (gfx)
+        return;
     if (!fbcon_text_ready())
         return;
     overlays_remove();
@@ -524,11 +532,13 @@ void fbcon_set_pointer(int col, int row, bool visible)
     ptr_ov.row = clamp_int(row, 0, rows - 1);
     ptr_ov.visible = visible;
     overlays_apply();
-    __asm__ volatile("sfence" ::: "memory");
+    cpu_sfence();
 }
 
 void fbcon_set_selection(int start, int end)
 {
+    if (gfx)
+        return;
     int last = cols * rows - 1;
 
     if (!fbcon_text_ready())
@@ -542,5 +552,46 @@ void fbcon_set_selection(int start, int end)
         sel_ov.active = true;
     }
     overlays_apply();
-    __asm__ volatile("sfence" ::: "memory");
+    cpu_sfence();
+}
+
+bool fbcon_fbinfo(struct fbcon_fbinfo *o)
+{
+    if (!ready)
+        return false;
+    o->pa = fb_pa;
+    o->len = fb_len;
+    o->kva = fb;
+    o->width = width;
+    o->height = height;
+    o->pitch = stride * 4;
+    o->rsize = (uint8_t)rsize;
+    o->rshift = (uint8_t)rshift;
+    o->gsize = (uint8_t)gsize;
+    o->gshift = (uint8_t)gshift;
+    o->bsize = (uint8_t)bsize;
+    o->bshift = (uint8_t)bshift;
+    return true;
+}
+
+void fbcon_gfx(bool on)
+{
+    if (!ready || on == gfx)
+        return;
+    if (on) {
+        gfx = true;
+        return;
+    }
+    gfx = false;
+    cursor_drawn = false;
+    memcpy(fb, shadow, fb_len);
+    overlays_apply();
+    if (cursor_on)
+        toggle_cursor();
+    cpu_sfence();
+}
+
+bool fbcon_gfx_active(void)
+{
+    return gfx;
 }

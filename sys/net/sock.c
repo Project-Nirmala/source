@@ -21,6 +21,26 @@ struct sockaddr_in {
 #define SO_SNDTIMEO_OPT    21
 #define SO_LINGER_OPT      13
 
+long unix_socket(uint64_t type);
+int unix_is(struct vnode *vn);
+long unix_bind(struct vnode *vn, uint64_t uva, uint64_t len);
+long unix_listen(struct vnode *vn, uint64_t backlog);
+long unix_connect(struct vnode *vn, uint64_t uva, uint64_t len);
+long unix_accept(struct vnode *vn, uint64_t addr_uva, uint64_t len_uva, uint64_t flags);
+long unix_shutdown(struct vnode *vn, uint64_t how);
+long unix_name(struct vnode *vn, uint64_t addr_uva, uint64_t len_uva, int peer);
+long unix_getsockopt(struct vnode *vn, uint64_t level, uint64_t opt, uint64_t val_uva, uint64_t len_uva);
+long unix_socketpair(uint64_t type, uint64_t sv_uva);
+long unix_send(struct vnode *vn, uint64_t uva, uint64_t n);
+long unix_recv(struct vnode *vn, uint64_t uva, uint64_t n);
+
+static struct vnode *unix_vn(uint64_t fd)
+{
+    struct file *f = fd_get((int)fd);
+
+    return f && unix_is(f->vn) ? f->vn : NULL;
+}
+
 static long sk_read(struct vnode *vn, uint64_t off, void *buf, size_t n)
 {
     (void)off;
@@ -107,8 +127,8 @@ static long put_addr(uint64_t addr_uva, uint64_t len_uva, uint32_t a, uint16_t p
         return -EFAULT;
     memset(&sa, 0, sizeof(sa));
     sa.family = 2;
-    sa.port = __builtin_bswap16(p);
-    sa.addr = __builtin_bswap32(a);
+    sa.port = bswap16(p);
+    sa.addr = bswap32(a);
     if (copy_to_user(addr_uva, &sa, cap < l ? cap : l) < 0 ||
         copy_to_user(len_uva, &l, sizeof(l)) < 0)
         return -EFAULT;
@@ -125,8 +145,8 @@ static long get_addr(uint64_t uva, uint64_t len, uint32_t *addr, uint16_t *port)
         return -EFAULT;
     if (sa.family != 2)
         return -EAFNOSUPPORT;
-    *port = __builtin_bswap16(sa.port);
-    *addr = __builtin_bswap32(sa.addr);
+    *port = bswap16(sa.port);
+    *addr = bswap32(sa.addr);
     return 0;
 }
 
@@ -141,6 +161,8 @@ long sys_socket(uint64_t domain, uint64_t type, uint64_t proto)
     uint64_t tflags = type & (SOCK_NONBLOCK_FLAG | SOCK_CLOEXEC_FLAG);
 
     (void)proto;
+    if (domain == 1)
+        return unix_socket(type);
     if (domain != 2)
         return -EAFNOSUPPORT;
     if ((type & ~(uint64_t)(0xF | SOCK_NONBLOCK_FLAG | SOCK_CLOEXEC_FLAG)) != 0)
@@ -185,6 +207,10 @@ long sys_socket(uint64_t domain, uint64_t type, uint64_t proto)
 
 long sys_connect(uint64_t fd, uint64_t addr_uva, uint64_t len)
 {
+    struct vnode *uv = unix_vn(fd);
+
+    if (uv)
+        return unix_connect(uv, addr_uva, len);
     struct sock *s = get_sock(fd);
     uint32_t a;
     uint16_t p;
@@ -198,6 +224,10 @@ long sys_connect(uint64_t fd, uint64_t addr_uva, uint64_t len)
 
 long sys_bind(uint64_t fd, uint64_t addr_uva, uint64_t len)
 {
+    struct vnode *uv = unix_vn(fd);
+
+    if (uv)
+        return unix_bind(uv, addr_uva, len);
     struct sock *s = get_sock(fd);
     uint32_t a;
     uint16_t p;
@@ -215,6 +245,14 @@ long sys_bind(uint64_t fd, uint64_t addr_uva, uint64_t len)
 
 long sys_sendto(uint64_t fd, uint64_t buf, uint64_t n, uint64_t flags, uint64_t addr_uva, uint64_t alen)
 {
+    struct vnode *uv = unix_vn(fd);
+
+    if (uv) {
+        (void)flags;
+        (void)addr_uva;
+        (void)alen;
+        return unix_send(uv, buf, n);
+    }
     struct sock *s = get_sock(fd);
     uint8_t tmp[1500];
     uint32_t a = 0;
@@ -238,6 +276,14 @@ long sys_sendto(uint64_t fd, uint64_t buf, uint64_t n, uint64_t flags, uint64_t 
 
 long sys_recvfrom(uint64_t fd, uint64_t buf, uint64_t n, uint64_t flags, uint64_t addr_uva, uint64_t alen_uva)
 {
+    struct vnode *uv = unix_vn(fd);
+
+    if (uv) {
+        (void)flags;
+        (void)addr_uva;
+        (void)alen_uva;
+        return unix_recv(uv, buf, n);
+    }
     struct sock *s = get_sock(fd);
     uint8_t tmp[1500];
     uint32_t a = 0;
@@ -259,8 +305,8 @@ long sys_recvfrom(uint64_t fd, uint64_t buf, uint64_t n, uint64_t flags, uint64_
 
         memset(&sa, 0, sizeof(sa));
         sa.family = 2;
-        sa.port = __builtin_bswap16(p);
-        sa.addr = __builtin_bswap32(a);
+        sa.port = bswap16(p);
+        sa.addr = bswap32(a);
         if (copy_to_user(addr_uva, &sa, sizeof(sa)) < 0 ||
             (alen_uva && copy_to_user(alen_uva, &l, 4) < 0))
             return -EFAULT;
@@ -281,6 +327,10 @@ long sys_netinfo(uint64_t uva)
 
 long sys_shutdown(uint64_t fd, uint64_t how)
 {
+    struct vnode *uv = unix_vn(fd);
+
+    if (uv)
+        return unix_shutdown(uv, how);
     long e = 0;
     struct sock *s = get_sock_err(fd, &e);
 
@@ -289,6 +339,10 @@ long sys_shutdown(uint64_t fd, uint64_t how)
 
 long sys_getsockname(uint64_t fd, uint64_t addr_uva, uint64_t len_uva)
 {
+    struct vnode *uv = unix_vn(fd);
+
+    if (uv)
+        return unix_name(uv, addr_uva, len_uva, 0);
     long e = 0;
     struct sock *s = get_sock_err(fd, &e);
     uint32_t a;
@@ -302,6 +356,10 @@ long sys_getsockname(uint64_t fd, uint64_t addr_uva, uint64_t len_uva)
 
 long sys_getpeername(uint64_t fd, uint64_t addr_uva, uint64_t len_uva)
 {
+    struct vnode *uv = unix_vn(fd);
+
+    if (uv)
+        return unix_name(uv, addr_uva, len_uva, 1);
     long e = 0;
     struct sock *s = get_sock_err(fd, &e);
     uint32_t a;
@@ -315,6 +373,10 @@ long sys_getpeername(uint64_t fd, uint64_t addr_uva, uint64_t len_uva)
 
 long sys_setsockopt(uint64_t fd, uint64_t level, uint64_t opt, uint64_t val_uva, uint64_t len)
 {
+    struct vnode *uv = unix_vn(fd);
+
+    if (uv)
+        return 0;
     long e = 0;
     struct sock *s = get_sock_err(fd, &e);
     int v = 0;
@@ -349,6 +411,10 @@ long sys_setsockopt(uint64_t fd, uint64_t level, uint64_t opt, uint64_t val_uva,
 
 long sys_getsockopt(uint64_t fd, uint64_t level, uint64_t opt, uint64_t val_uva, uint64_t len_uva)
 {
+    struct vnode *uv = unix_vn(fd);
+
+    if (uv)
+        return unix_getsockopt(uv, level, opt, val_uva, len_uva);
     long e = 0;
     struct sock *s = get_sock_err(fd, &e);
     uint8_t out[16];
@@ -379,4 +445,30 @@ long sys_getsockopt(uint64_t fd, uint64_t level, uint64_t opt, uint64_t val_uva,
         copy_to_user(len_uva, &n, sizeof(n)) < 0)
         return -EFAULT;
     return 0;
+}
+
+long sys_listen(uint64_t fd, uint64_t backlog)
+{
+    struct vnode *uv = unix_vn(fd);
+
+    if (uv)
+        return unix_listen(uv, backlog);
+    return fd_get((int)fd) ? -EOPNOTSUPP : -EBADF;
+}
+
+long sys_accept4(uint64_t fd, uint64_t addr_uva, uint64_t len_uva, uint64_t flags)
+{
+    struct vnode *uv = unix_vn(fd);
+
+    if (uv)
+        return unix_accept(uv, addr_uva, len_uva, flags);
+    return fd_get((int)fd) ? -EOPNOTSUPP : -EBADF;
+}
+
+long sys_socketpair(uint64_t domain, uint64_t type, uint64_t proto, uint64_t sv_uva)
+{
+    (void)proto;
+    if (domain != 1)
+        return -EAFNOSUPPORT;
+    return unix_socketpair(type, sv_uva);
 }

@@ -75,4 +75,6 @@ float   strtof(const char *s, char **end);
 long double strtold(const char *s, char **end);
 size_t  mbstowcs(wchar_t *dst, const char *src, size_t n);
 size_t  wcstombs(char *dst, const wchar_t *src, size_t n);
+void arc4random_buf(void *buf, size_t n);
+
 #endif

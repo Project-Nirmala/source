@@ -29,6 +29,7 @@ static int fcap;
 static int buffering;
 static int opt_level = 1;
 static int opt_pic = 0;
+static int opt_nosse = 0;
 
 void gen_set_opt(int level)
 {
@@ -43,6 +44,11 @@ int gen_opt(void)
 void gen_set_pic(int v)
 {
 	opt_pic = v;
+}
+
+void gen_set_nosse(int v)
+{
+	opt_nosse = v;
 }
 
 int gen_pic(void)
@@ -377,6 +383,22 @@ static void copy_struct(int size)
 	}
 }
 
+static void gen_tls_addr(struct node *n)
+{
+	if (tg->bits == 64) {
+		if (opt_pic && n->is_extern) {
+			emit("\tmovq %s@GOTTPOFF(%%rip), %%rax", n->name);
+			emit("\taddq %%fs:0, %%rax");
+		} else {
+			emit("\tmovq %%fs:0, %%rax");
+			emit("\tleaq %s@TPOFF(%%rax), %%rax", n->name);
+		}
+	} else {
+		emit("\tmovl %%gs:0, %%eax");
+		emit("\tleal %s@NTPOFF(%%eax), %%eax", n->name);
+	}
+}
+
 static void gen_addr(struct node *n)
 {
 	switch (n->kind) {
@@ -385,6 +407,10 @@ static void gen_addr(struct node *n)
 		return;
 	case N_GVAR:
 	case N_STR:
+		if (n->kind == N_GVAR && n->ival) {
+			gen_tls_addr(n);
+			return;
+		}
 		if (tg->bits == 64) {
 			if (opt_pic && n->is_extern)
 				emit("\tmovq %s@GOTPCREL(%%rip), %%rax", n->name);
@@ -421,7 +447,8 @@ static void gen_load_value(struct node *n)
 		load_ax(n->ty, buf);
 		return;
 	}
-	if (n->kind == N_GVAR && !(opt_pic && n->is_extern && tg->bits == 64)) {
+	if (n->kind == N_GVAR && !n->ival
+	    && !(opt_pic && n->is_extern && tg->bits == 64)) {
 		sprintf(buf, tg->bits == 64 ? "%s(%%rip)" : "%s", n->name);
 		load_ax(n->ty, buf);
 		return;
@@ -466,6 +493,15 @@ static void gen_call(struct node *n)
     int pad;
     int i;
 
+    if (n->name && (strcmp(n->name, "__builtin_alloca") == 0 || strcmp(n->name, "alloca") == 0)
+        && n->body && !n->body->next) {
+        gen_expr(n->body);
+        emit("\tadd%c $15, %s", tg->sfx, tg->ax);
+        emit("\tand%c $-16, %s", tg->sfx, tg->ax);
+        emit("\tsub%c %s, %s", tg->sfx, tg->ax, tg->sp);
+        emit("\tmov%c %s, %s", tg->sfx, tg->sp, tg->ax);
+        return;
+    }
     nargs = 0;
     for (a = n->body; a; a = a->next) {
         if (nargs == MAX_ARGS)
@@ -580,8 +616,10 @@ static void gen_expr(struct node *n)
 		gen_expr(n->lhs);
 		if (is_fp(n->ty))
 			emit("\tbtcq $63, %%rax");
-		else
+		else {
 			emit("\tneg%c %s", tg->sfx, tg->ax);
+			normalize(n->ty);
+		}
 		return;
 	case N_NOT:
 		gen_expr(n->lhs);
@@ -592,6 +630,7 @@ static void gen_expr(struct node *n)
 	case N_BNOT:
 		gen_expr(n->lhs);
 		emit("\tnot%c %s", tg->sfx, tg->ax);
+		normalize(n->ty);
 		return;
 	case N_COMMA:
 		gen_expr(n->lhs);
@@ -624,6 +663,7 @@ static void gen_expr(struct node *n)
 		}
 		emit("\t%s%c $%ld, %s", n->op == T_PLUS ? "sub" : "add",
 		     tg->sfx, n->rhs->ival, tg->ax);
+		normalize(n->ty);
 		return;
 	case N_AND:
 	case N_OR:
@@ -817,6 +857,20 @@ static void gen_stmt(struct node *n)
 	case N_EXPR_STMT:
 		gen_expr(n->lhs);
 		return;
+	case N_VLA:
+		gen_expr(n->lhs);
+		emit("\tadd%c $15, %s", tg->sfx, tg->ax);
+		emit("\tand%c $-16, %s", tg->sfx, tg->ax);
+		a = new_label();
+		emit("\tmov%c %d(%s), %s", tg->sfx, n->label, tg->bp, tg->di);
+		emit("\tcmp%c %s, %s", tg->sfx, tg->sp, tg->di);
+		emit("\tjbe .L%d", a);
+		emit("\tmov%c %s, %s", tg->sfx, tg->di, tg->sp);
+		emit(".L%d:", a);
+		emit("\tmov%c %s, %d(%s)", tg->sfx, tg->sp, n->label, tg->bp);
+		emit("\tsub%c %s, %s", tg->sfx, tg->ax, tg->sp);
+		emit("\tmov%c %s, %d(%s)", tg->sfx, tg->sp, n->offset, tg->bp);
+		return;
 	case N_BLOCK:
 		for (s = n->body; s; s = s->next)
 			gen_stmt(s);
@@ -874,7 +928,14 @@ static void gen_stmt(struct node *n)
 		gen_expr(n->lhs);
 		for (s = n->cases; s; s = s->cnext) {
 			s->label = new_label();
-			emit("\tcmp%c $%ld, %s", tg->sfx, s->ival, tg->ax);
+			if (n->lhs->ty->size <= 4) {
+				emit("\tcmpl $%d, %%eax", (int)s->ival);
+			} else if (s->ival >= -2147483647L - 1 && s->ival <= 2147483647L) {
+				emit("\tcmp%c $%ld, %s", tg->sfx, s->ival, tg->ax);
+			} else {
+				emit("\tmovabsq $%ld, %s", s->ival, tg->cx);
+				emit("\tcmp%c %s, %s", tg->sfx, tg->cx, tg->ax);
+			}
 			emit("\tje .L%d", s->label);
 		}
 		if (n->init) {
@@ -923,6 +984,8 @@ static void gen_func(struct node *fn)
 	cont_top = 0;
 	if (!fn->op)
 		emit("\t.globl %s", fn->name);
+	if (fn->is_extern && !fn->op)
+		emit("\t.weak %s", fn->name);
 	emit("\t.type %s, @function", fn->name);
 	emit("%s:", fn->name);
 	emit("\tpush%c %s", tg->sfx, tg->bp);
@@ -933,9 +996,10 @@ static void gen_func(struct node *fn)
 		for (i = 0; i < 6; i++)
 			emit("\tmovq %s, %d(%%rbp)", argreg[i],
 			     fn->label + 8 * i);
-		for (i = 0; i < 8; i++)
-			emit("\tmovsd %%xmm%d, %d(%%rbp)", i,
-			     fn->label + 48 + 16 * i);
+		if (!opt_nosse)
+			for (i = 0; i < 8; i++)
+				emit("\tmovsd %%xmm%d, %d(%%rbp)", i,
+				     fn->label + 48 + 16 * i);
 	}
 	if (tg->bits == 64) {
 		int gp;
@@ -970,7 +1034,7 @@ static void emit_item(struct node *it){
 		emit("\t.%s %s", tg->bits == 64 ? "quad" : "long", it->name);
 		return;
 	}
-	d = it->ty->size == 1 ? "byte" : it->ty->size == 4 ? "long" : "quad";
+	d = it->ty->size == 1 ? "byte" : it->ty->size == 2 ? "short" : it->ty->size == 4 ? "long" : "quad";
 	emit("\t.%s %ld", d, it->ival);
 }
 
@@ -982,19 +1046,40 @@ static void gen_global(struct node *g)
 {
     struct node *it;
     int written;
+    int al;
+    int tls;
 
+    al = g->ty->align;
+    if (g->offset > al)
+        al = g->offset;
+    tls = g->ival != 0;
     if (!g->op) {
+        if (tls) {
+            emit("\t.section .tbss,\"awT\",@nobits");
+            emit("\t.align %d", al);
+            if (!g->label)
+                emit("\t.globl %s", g->name);
+            emit("\t.type %s, @tls_object", g->name);
+            emit("\t.size %s, %d", g->name, g->ty->size ? g->ty->size : 1);
+            emit("%s:", g->name);
+            emit("\t.zero %d", g->ty->size ? g->ty->size : 1);
+            emit("\t.text");
+            return;
+        }
         if (g->label)
             emit("\t.local %s", g->name);
         emit("\t.comm %s,%d,%d", g->name, g->ty->size ? g->ty->size : 1,
-             g->ty->align);
+             al);
         return;
     }
-    emit("\t.data");
-    emit("\t.align %d", g->ty->align);
+    if (tls)
+        emit("\t.section .tdata,\"awT\",@progbits");
+    else
+        emit("\t.data");
+    emit("\t.align %d", al);
     if (!g->label)
         emit("\t.globl %s", g->name);
-    emit("\t.type %s, @object", g->name);
+    emit("\t.type %s, %s", g->name, tls ? "@tls_object" : "@object");
     emit("\t.size %s, %d", g->name, g->ty->size ? g->ty->size : 1);
     emit("%s:", g->name);
     written = 0;
@@ -1013,8 +1098,24 @@ static void gen_global(struct node *g)
 
 static void gen_string(struct node *s){
 	long i;
+	unsigned long v;
 	unsigned char c;
+	int esz;
+	int k;
+
+	esz = s->ty->base->size;
 	emit("%s:", s->name);
+	if (esz > 1) {
+		emit("\t.balign %d", esz);
+		for (i = 0; i <= s->ival; i++) {
+			v = 0;
+			if (i < s->ival)
+				for (k = esz - 1; k >= 0; k--)
+					v = (v << 8) | (unsigned char)s->text[i * esz + k];
+			emit("\t.%s %lu", esz == 2 ? "short" : "long", v);
+		}
+		return;
+	}
 	fprintf(out, "\t.string \"");
 	for (i = 0; i < s->ival; i++) {
 		c = (unsigned char)s->text[i];
@@ -1035,7 +1136,8 @@ void gen_unit(struct node *unit, FILE *f)
 	out = f;
 	emit("\t.text");
 	for (fn = unit; fn; fn = fn->next)
-		gen_func(fn);
+		if (!func_is_dead(fn->name))
+			gen_func(fn);
 	for (g = g_globals; g; g = g->next)
 		gen_global(g);
 	if (g_strings) {

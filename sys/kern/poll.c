@@ -71,7 +71,7 @@ long sys_poll(uint64_t fds_uva, uint64_t nfds, int timeout)
             ready = poll_scan(p, nfds);
             if (ready)
                 break;
-            __asm__ volatile("pause" : : : "memory");
+            cpu_pause();
         }
         if (ready || timeout == 0)
             break;

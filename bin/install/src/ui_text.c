@@ -115,6 +115,20 @@ static unsigned ask_mib(const char *prompt, unsigned def)
     return def;
 }
 
+static int valid_pkgs(const char *s)
+{
+    for (; *s; s++)
+        if (!((*s >= 'a' && *s <= 'z') || (*s >= '0' && *s <= '9') || strchr(" -_.@", *s)))
+            return 0;
+    return 1;
+}
+
+static const char *pkgs_join(const char *extra, char *out, size_t size)
+{
+    snprintf(out, size, "base %s", extra);
+    return out;
+}
+
 static void progress(int step, void *ctx)
 {
     (void)ctx;
@@ -128,7 +142,7 @@ int ui_text_run(const char *target)
     struct account acc[MKROOT_MAX_ACCOUNTS];
     struct inst_layout lay;
     struct sysconfig cfg;
-    char answer[64], choice[16], err[128];
+    char answer[64], choice[16], err[128], jbuf[260];
     unsigned esp_mib = 0, swap_mib = 0, root_mib = 0;
     int count, nacc, i, r;
 
@@ -152,11 +166,21 @@ int ui_text_run(const char *target)
         target = choice;
     }
     if (!inst_get_packages()) {
-        printf("\nInstall from\n  1) The live image\n  2) Network packages (downloaded with nirpkg)\nChoice [1]: ");
+        printf("\nInstall from\n  1) Network packages (pkg)\n  2) The live image\nChoice [1]: ");
         if (readline(answer, sizeof(answer)) < 0)
             return 1;
-        if (answer[0] == '2')
-            inst_set_packages("base", NULL);
+        if (answer[0] != '2') {
+            char pk[240];
+
+            printf("Extra packages to install (space separated, empty = none): ");
+            if (readline(pk, sizeof(pk)) < 0)
+                return 1;
+            if (!valid_pkgs(pk)) {
+                dprintf(2, "install: invalid package list\n");
+                return 1;
+            }
+            inst_set_packages(pk[0] ? pkgs_join(pk, jbuf, sizeof(jbuf)) : "base", NULL);
+        }
     }
     printf("\nPartitioning\n  1) Automatic (%u MiB boot, the rest root, no swap)\n  2) Manual (choose sizes, optional swap)\n"
            "Choice [1]: ", INST_ESP_MIB);

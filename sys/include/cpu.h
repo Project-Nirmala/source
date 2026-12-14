@@ -17,6 +17,14 @@ struct trapframe {
     uint64_t rip, cs, rflags, rsp, ss;
 };
 
+struct dtr {
+    uint16_t pad[3];
+    uint16_t limit;
+    uint64_t base;
+};
+
+_Static_assert(offsetof(struct dtr, base) == offsetof(struct dtr, limit) + 2, "dtr layout");
+
 void gdt_init(void);
 void tss_set_rsp0(uint64_t rsp0);
 

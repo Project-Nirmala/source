@@ -11,38 +11,6 @@
 #include <sys/ioctl.h>
 #include <termios.h>
 
-__asm__(
-    ".text\n"
-    ".globl setjmp\n"
-    "setjmp:\n"
-    "movq %rbx, 0(%rdi)\n"
-    "movq %rbp, 8(%rdi)\n"
-    "movq %r12, 16(%rdi)\n"
-    "movq %r13, 24(%rdi)\n"
-    "movq %r14, 32(%rdi)\n"
-    "movq %r15, 40(%rdi)\n"
-    "leaq 8(%rsp), %rdx\n"
-    "movq %rdx, 48(%rdi)\n"
-    "movq (%rsp), %rdx\n"
-    "movq %rdx, 56(%rdi)\n"
-    "xorl %eax, %eax\n"
-    "ret\n"
-    ".globl longjmp\n"
-    "longjmp:\n"
-    "movl %esi, %eax\n"
-    "testl %eax, %eax\n"
-    "jnz 1f\n"
-    "movl $1, %eax\n"
-    "1:\n"
-    "movq 0(%rdi), %rbx\n"
-    "movq 8(%rdi), %rbp\n"
-    "movq 16(%rdi), %r12\n"
-    "movq 24(%rdi), %r13\n"
-    "movq 32(%rdi), %r14\n"
-    "movq 40(%rdi), %r15\n"
-    "movq 48(%rdi), %rsp\n"
-    "jmp *56(%rdi)\n");
-
 int sigemptyset(sigset_t *s) { *s = 0; return 0; }
 int sigfillset(sigset_t *s) { *s = ~0UL; return 0; }
 int sigaddset(sigset_t *s, int sig) { *s |= 1UL << sig; return 0; }
@@ -56,24 +24,15 @@ struct ksigaction {
     unsigned long mask;
 };
 
-__asm__(
-    ".text\n"
-    ".globl __sigreturn_tramp\n"
-    "__sigreturn_tramp:\n"
-    "movl $15, %eax\n"
-    "syscall\n");
-
 extern void __sigreturn_tramp(void);
+
+long __syscall6(long n, long a, long b, long c, long d, long e, long f);
 
 static long sys4(long n, long a, long b, long c, long d)
 {
     long r;
-    register long r10 __asm__("r10") = d;
 
-    __asm__ volatile("syscall"
-                     : "=a"(r)
-                     : "0"(n), "D"(a), "S"(b), "d"(c), "r"(r10)
-                     : "rcx", "r11", "memory");
+    r = __syscall6(n, a, b, c, (long)d, 0, 0);
     if (r < 0 && r > -4096) {
         errno = (int)-r;
         return -1;
@@ -389,7 +348,15 @@ clock_t times(struct tms *buf)
 
 long sysconf(int name)
 {
-    return name == _SC_CLK_TCK ? 100 : -1;
+    switch (name) {
+    case _SC_CLK_TCK:
+        return 100;
+    case _SC_OPEN_MAX:
+        return 256;
+    case _SC_PAGESIZE:
+        return 4096;
+    }
+    return -1;
 }
 
 int getgroups(int n, gid_t *list)
@@ -505,14 +472,8 @@ ssize_t pwrite(int fd, const void *buf, size_t n, off_t off)
 void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off)
 {
     long r;
-    register long r10 __asm__("r10") = flags;
-    register long r8 __asm__("r8") = fd;
-    register long r9 __asm__("r9") = off;
 
-    __asm__ volatile("syscall"
-                     : "=a"(r)
-                     : "0"(9L), "D"(addr), "S"(len), "d"((long)prot), "r"(r10), "r"(r8), "r"(r9)
-                     : "rcx", "r11", "memory");
+    r = __syscall6(9L, (long)addr, (long)len, (long)prot, (long)flags, (long)fd, (long)off);
     if (r < 0 && r > -4096) {
         errno = (int)-r;
         return MAP_FAILED;
@@ -524,10 +485,7 @@ int munmap(void *addr, size_t len)
 {
     long r;
 
-    __asm__ volatile("syscall"
-                     : "=a"(r)
-                     : "0"(11L), "D"(addr), "S"(len)
-                     : "rcx", "r11", "memory");
+    r = __syscall6(11L, (long)addr, (long)len, 0, 0, 0, 0);
     if (r < 0) {
         errno = (int)-r;
         return -1;
@@ -539,10 +497,7 @@ int mprotect(void *addr, size_t len, int prot)
 {
     long r;
 
-    __asm__ volatile("syscall"
-                     : "=a"(r)
-                     : "0"(10L), "D"(addr), "S"(len), "d"((long)prot)
-                     : "rcx", "r11", "memory");
+    r = __syscall6(10L, (long)addr, (long)len, (long)prot, 0, 0, 0);
     if (r < 0) {
         errno = (int)-r;
         return -1;
@@ -864,7 +819,30 @@ int vsscanf(const char *s, const char *fmt, va_list ap)
                 s++;
         if (!*s)
             return count ? count : -1;
-        if (*fmt == 'd' || *fmt == 'i' || *fmt == 'u' || *fmt == 'x' || *fmt == 'X' || *fmt == 'o') {
+        if (*fmt == 'e' || *fmt == 'E' || *fmt == 'f' || *fmt == 'F' || *fmt == 'g' || *fmt == 'G' ||
+            *fmt == 'a' || *fmt == 'A') {
+            char tmp[64], *end;
+            size_t n = 0, w = width ? (size_t)width : sizeof(tmp) - 1;
+            double d;
+
+            if (w > sizeof(tmp) - 1)
+                w = sizeof(tmp) - 1;
+            while (n < w && s[n] && !isspace((unsigned char)s[n]))
+                n++;
+            memcpy(tmp, s, n);
+            tmp[n] = 0;
+            d = strtod(tmp, &end);
+            if (end == tmp)
+                return count;
+            s += end - tmp;
+            if (!suppress) {
+                if (lng)
+                    *va_arg(ap, double *) = d;
+                else
+                    *va_arg(ap, float *) = (float)d;
+                count++;
+            }
+        } else if (*fmt == 'd' || *fmt == 'i' || *fmt == 'u' || *fmt == 'x' || *fmt == 'X' || *fmt == 'o') {
             int base = *fmt == 'x' || *fmt == 'X' ? 16 : (*fmt == 'o' ? 8 : 10);
             int neg = 0, got = 0, w = width ? width : 1 << 30;
             unsigned long v = 0;
@@ -873,6 +851,15 @@ int vsscanf(const char *s, const char *fmt, va_list ap)
                 neg = *s == '-';
                 s++;
                 w--;
+            }
+            if (*fmt == 'i') {
+                if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X') && scan_digit(s[2], 16) >= 0) {
+                    base = 16;
+                    s += 2;
+                    w -= 2;
+                } else if (s[0] == '0') {
+                    base = 8;
+                }
             }
             if (base == 16 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X') && scan_digit(s[2], 16) >= 0) {
                 s += 2;

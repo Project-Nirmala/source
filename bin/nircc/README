@@ -14,7 +14,32 @@ Nirmala C Compiler
 -- optimizer
 -- 'cc' driver
 -- bootstrap
+-- C11: _Static_assert, _Alignas/_Alignof, _Generic, _Noreturn, _Thread_local,
+   anonymous members, u8/u/U/L literals, \u escapes, hex floats, long long,
+   variable length arrays, #line, _Pragma, __DATE__/__TIME__, intmax #if
 
 -Build:
 run `make` to compile the compiler and driver
 run `make clean` to clean the build artifacts
+
+C11 status (nircc -std=c11 is the only mode; no -std switch is needed):
+- Core language: complete, except the optional features listed below.
+- Freestanding headers: float.h, iso646.h, limits.h, stdalign.h, stdarg.h,
+  stdbool.h, stddef.h, stdint.h, stdnoreturn.h, plus inttypes.h and uchar.h.
+- __STDC_NO_COMPLEX__, __STDC_NO_THREADS__ and __STDC_NO_ATOMICS__ are
+  defined: _Complex and <threads.h> are not provided. _Atomic parses, but
+  read-modify-write on an _Atomic object is rejected.
+- long double is an alias of double (8 bytes, distinct type for _Generic).
+- long long needs -m64; floating point needs -m64.
+- Variable length arrays: one dimension, automatic storage only.
+- Alignment above 16 is supported for static and thread storage only.
+- Qualifiers const and _Atomic are tracked on scalar and pointer types only.
+
+GCC compatibility (off by default):
+- make GCC_COMPAT=1 builds nircc and cc with -DNIRCC_GCC_COMPAT.
+- cc then accepts common gcc flags: -std=, -W*, -w, -pedantic, -g, -f*, -m*
+  tuning flags, -pipe, -M* dependency flags, -isystem/-idirafter/-iquote,
+  -x lang, -Wl,a,b, -Xlinker, -pthread, -shared, -static, -nostdlib, -s,
+  -dumpmachine, --version. Compile-only flags are dropped, link flags forwarded.
+- nircc additionally predefines __GNUC__ (4.2.1) and understands -isystem,
+  -idirafter, -iquote, -x, -MF/-MT/-MQ.

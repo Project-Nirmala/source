@@ -21,4 +21,5 @@ wchar_t *wcschr(const wchar_t *s, wchar_t c);
 wchar_t *wmemcpy(wchar_t *d, const wchar_t *s, size_t n);
 wchar_t *wmemset(wchar_t *d, wchar_t c, size_t n);
 int     wmemcmp(const wchar_t *a, const wchar_t *b, size_t n);
+int     wcwidth(wchar_t c);
 #endif

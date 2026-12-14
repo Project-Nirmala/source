@@ -2,7 +2,7 @@
 #include "cc.h"
 
 #define MAX_COND 64
-#define MAX_INCLUDE 16
+#define MAX_INCLUDE 64
 #define MAX_EXPAND 128
 
 struct sb {
@@ -12,7 +12,7 @@ struct sb {
 };
 
 #define MAX_PARAMS 32
-#define MAX_INC_DIRS 16
+#define MAX_INC_DIRS 64
 
 struct macro {
 	char *name;
@@ -200,6 +200,51 @@ static int param_index(struct macro *m, const char *s, size_t n)
 	return -1;
 }
 
+extern long time(long *t);
+
+static void build_stamp(char *buf, int date)
+{
+	static const char *mon[12] = { "Jan", "Feb", "Mar", "Apr", "May",
+	    "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+	long t;
+	long days;
+	long secs;
+	long z;
+	long era;
+	long doe;
+	long yoe;
+	long y;
+	long doy;
+	long mp;
+	long d;
+	long m;
+
+	t = time(NULL);
+	days = t / 86400;
+	secs = t % 86400;
+	if (secs < 0) {
+		secs += 86400;
+		days--;
+	}
+	if (!date) {
+		sprintf(buf, "%02ld:%02ld:%02ld", secs / 3600, secs / 60 % 60,
+			secs % 60);
+		return;
+	}
+	z = days + 719468;
+	era = (z >= 0 ? z : z - 146096) / 146097;
+	doe = z - era * 146097;
+	yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+	y = yoe + era * 400;
+	doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+	mp = (5 * doy + 2) / 153;
+	d = doy - (153 * mp + 2) / 5 + 1;
+	m = mp < 10 ? mp + 3 : mp - 9;
+	if (m <= 2)
+		y++;
+	sprintf(buf, "%s %2ld %ld", mon[m - 1], d, y);
+}
+
 static void expand(const char *s, struct sb *out, int depth, int line);
 
 static void stringize(struct sb *out, const char *a)
@@ -321,6 +366,29 @@ static void expand(const char *s, struct sb *out, int depth, int line)
 				stringize(out, pp_file);
 				continue;
 			}
+			if (s - start == 7 && strncmp(start, "_Pragma", 7) == 0
+			    && *ws(s) == '(') {
+				p = ws(s) + 1;
+				while (*p && *p != ')') {
+					if (*p == '"')
+						p = skip_str(p);
+					else
+						p++;
+				}
+				if (*p == ')')
+					p++;
+				s = p;
+				continue;
+			}
+			if (s - start == 8
+			    && (strncmp(start, "__DATE__", 8) == 0
+			    || strncmp(start, "__TIME__", 8) == 0)) {
+				char tbuf[32];
+
+				build_stamp(tbuf, start[2] == 'D');
+				stringize(out, tbuf);
+				continue;
+			}
 			m = find_macro(start, (size_t)(s - start));
 			if (!m || m->busy || depth >= MAX_EXPAND) {
 				sb_add(out, start, (size_t)(s - start));
@@ -366,6 +434,7 @@ static char *strip(const char *src)
 	struct sb b;
 	const char *p;
 	char quote;
+	int owed = 0;
 
 	b.data = NULL;
 	b.len = 0;
@@ -375,11 +444,12 @@ static char *strip(const char *src)
 	while (*p) {
 		if (p[0] == '\\' && p[1] == '\n') {
 			p += 2;
+			owed++;
 		} else if (p[0] == '/' && p[1] == '*') {
 			p += 2;
 			while (*p && !(p[0] == '*' && p[1] == '/')) {
 				if (*p == '\n')
-					sb_add(&b, "\n", 1);
+					owed++;
 				p++;
 			}
 			if (*p)
@@ -388,7 +458,7 @@ static char *strip(const char *src)
 		} else if (p[0] == '/' && p[1] == '/') {
 			while (*p && *p != '\n') {
 				if (p[0] == '\\' && p[1] == '\n') {
-					sb_add(&b, "\n", 1);
+					owed++;
 					p++;
 				}
 				p++;
@@ -404,6 +474,10 @@ static char *strip(const char *src)
 			}
 			if (*p == quote)
 				sb_add(&b, p++, 1);
+		} else if (*p == '\n') {
+			sb_add(&b, p++, 1);
+			for (; owed > 0; owed--)
+				sb_add(&b, "\n", 1);
 		} else {
 			sb_add(&b, p++, 1);
 		}
@@ -434,7 +508,12 @@ struct ev {
 	int noeval;
 };
 
-static long ev_cond(struct ev *e);
+struct evv {
+	unsigned long v;
+	int u;
+};
+
+static struct evv ev_cond(struct ev *e);
 
 static void ev_ws(struct ev *e)
 {
@@ -442,67 +521,126 @@ static void ev_ws(struct ev *e)
 		e->p++;
 }
 
-static long ev_char(struct ev *e)
+static struct evv evv_make(unsigned long v, int u)
 {
-	long v;
+	struct evv r;
+
+	r.v = v;
+	r.u = u;
+	return r;
+}
+
+static unsigned long ev_escape(struct ev *e)
+{
+	unsigned long v;
 	int n;
+	int digits;
 
 	e->p++;
-	if (*e->p != '\\') {
-		v = (signed char)*e->p;
+	switch (*e->p) {
+	case 'n': e->p++; return 10;
+	case 't': e->p++; return 9;
+	case 'r': e->p++; return 13;
+	case 'a': e->p++; return 7;
+	case 'b': e->p++; return 8;
+	case 'f': e->p++; return 12;
+	case 'v': e->p++; return 11;
+	case 'e': e->p++; return 27;
+	case 'x':
 		e->p++;
-	} else {
-		e->p++;
-		switch (*e->p) {
-		case 'n': v = 10; e->p++; break;
-		case 't': v = 9; e->p++; break;
-		case 'r': v = 13; e->p++; break;
-		case 'a': v = 7; e->p++; break;
-		case 'b': v = 8; e->p++; break;
-		case 'f': v = 12; e->p++; break;
-		case 'v': v = 11; e->p++; break;
-		case 'x':
+		v = 0;
+		while (isxdigit((unsigned char)*e->p)) {
+			v = v * 16 + (unsigned long)(isdigit((unsigned char)*e->p)
+			    ? *e->p - '0'
+			    : tolower((unsigned char)*e->p) - 'a' + 10);
 			e->p++;
-			v = 0;
-			while (isxdigit((unsigned char)*e->p)) {
-				v = v * 16 + (isdigit((unsigned char)*e->p)
-				    ? *e->p - '0'
-				    : tolower((unsigned char)*e->p) - 'a' + 10);
-				e->p++;
-			}
-			break;
-		default:
-			if (*e->p >= '0' && *e->p <= '7') {
-				v = 0;
-				for (n = 0; n < 3 && *e->p >= '0'
-				    && *e->p <= '7'; n++)
-					v = v * 8 + (*e->p++ - '0');
-			} else {
-				v = (signed char)*e->p;
-				e->p++;
-			}
-			break;
 		}
+		return v;
+	case 'u':
+	case 'U':
+		digits = *e->p == 'u' ? 4 : 8;
+		e->p++;
+		v = 0;
+		for (n = 0; n < digits && isxdigit((unsigned char)*e->p); n++) {
+			v = v * 16 + (unsigned long)(isdigit((unsigned char)*e->p)
+			    ? *e->p - '0'
+			    : tolower((unsigned char)*e->p) - 'a' + 10);
+			e->p++;
+		}
+		return v;
+	default:
+		break;
 	}
-	if (*e->p != '\'')
-		die_at(e->line, "bad character constant in #if");
+	if (*e->p >= '0' && *e->p <= '7') {
+		v = 0;
+		for (n = 0; n < 3 && *e->p >= '0' && *e->p <= '7'; n++)
+			v = v * 8 + (unsigned long)(*e->p++ - '0');
+		return v;
+	}
+	v = (unsigned char)*e->p;
 	e->p++;
 	return v;
 }
 
-static long ev_number(struct ev *e)
+static struct evv ev_char(struct ev *e, int wide)
+{
+	unsigned long v;
+	unsigned long acc;
+	int count;
+
+	e->p++;
+	acc = 0;
+	count = 0;
+	while (*e->p != '\'') {
+		if (*e->p == '\0')
+			die_at(e->line, "bad character constant in #if");
+		if (*e->p == '\\')
+			v = ev_escape(e);
+		else if (wide && (unsigned char)*e->p >= 0x80)
+			v = utf8_decode(&e->p);
+		else
+			v = (unsigned char)*e->p++;
+		if (wide)
+			acc = v;
+		else
+			acc = ((acc << 8) | (v & 255)) & 0xFFFFFFFFUL;
+		count++;
+	}
+	e->p++;
+	if (count == 0)
+		die_at(e->line, "empty character constant in #if");
+	if (!wide) {
+		if (count == 1)
+			return evv_make((unsigned long)(long)(signed char)acc, 0);
+		return evv_make((unsigned long)(long)(int)(unsigned int)acc, 0);
+	}
+	if (wide == 1)
+		return evv_make((unsigned long)(long)(int)(unsigned int)acc, 0);
+	return evv_make(acc, 0);
+}
+
+static struct evv ev_number(struct ev *e)
 {
 	unsigned long v;
 	int base;
 	int d;
+	int u;
+	int nondec;
 
 	v = 0;
 	base = 10;
+	nondec = 0;
 	if (e->p[0] == '0' && (e->p[1] == 'x' || e->p[1] == 'X')) {
 		base = 16;
 		e->p += 2;
+		nondec = 1;
+	} else if (e->p[0] == '0' && (e->p[1] == 'b' || e->p[1] == 'B')) {
+		base = 2;
+		e->p += 2;
+		nondec = 1;
 	} else if (e->p[0] == '0') {
 		base = 8;
+		nondec = 1;
 	}
 	for (;;) {
 		if (isdigit((unsigned char)*e->p))
@@ -516,27 +654,37 @@ static long ev_number(struct ev *e)
 		v = v * (unsigned long)base + (unsigned long)d;
 		e->p++;
 	}
-	while (*e->p == 'u' || *e->p == 'U' || *e->p == 'l' || *e->p == 'L')
+	u = 0;
+	while (*e->p == 'u' || *e->p == 'U' || *e->p == 'l' || *e->p == 'L') {
+		if (*e->p == 'u' || *e->p == 'U')
+			u = 1;
 		e->p++;
-	return (long)v;
+	}
+	if (v > 0x7FFFFFFFFFFFFFFFUL && (nondec || !u))
+		u = 1;
+	return evv_make(v, u);
 }
 
-static long ev_unary(struct ev *e)
+static struct evv ev_unary(struct ev *e)
 {
-	long v;
+	struct evv v;
 	int depth;
+	int wide;
 
 	ev_ws(e);
 	switch (*e->p) {
 	case '!':
 		e->p++;
-		return !ev_unary(e);
+		v = ev_unary(e);
+		return evv_make(v.v == 0, 0);
 	case '~':
 		e->p++;
-		return ~ev_unary(e);
+		v = ev_unary(e);
+		return evv_make(~v.v, v.u);
 	case '-':
 		e->p++;
-		return -ev_unary(e);
+		v = ev_unary(e);
+		return evv_make(0UL - v.v, v.u);
 	case '+':
 		e->p++;
 		return ev_unary(e);
@@ -549,14 +697,24 @@ static long ev_unary(struct ev *e)
 		e->p++;
 		return v;
 	case '\'':
-		return ev_char(e);
+		return ev_char(e, 0);
 	default:
 		break;
 	}
-	if (*e->p == 'L' && e->p[1] == '\'') {
+	wide = 0;
+	if (e->p[0] == 'L' && e->p[1] == '\'') {
+		wide = 1;
 		e->p++;
-		return ev_char(e);
+	} else if ((e->p[0] == 'u' || e->p[0] == 'U') && e->p[1] == '\'') {
+		wide = 2;
+		e->p++;
+	} else if (e->p[0] == 'u' && e->p[1] == '8' && e->p[2] == '\'') {
+		wide = 0;
+		e->p += 2;
+		return ev_char(e, 0);
 	}
+	if (wide)
+		return ev_char(e, wide);
 	if (isdigit((unsigned char)*e->p))
 		return ev_number(e);
 	if (is_id_start(*e->p)) {
@@ -573,10 +731,10 @@ static long ev_unary(struct ev *e)
 				e->p++;
 			} while (*e->p && depth > 0);
 		}
-		return 0;
+		return evv_make(0, 0);
 	}
 	die_at(e->line, "bad expression in #if");
-	return 0;
+	return evv_make(0, 0);
 }
 
 enum { EV_MUL = 1, EV_DIV, EV_MOD, EV_ADD, EV_SUB, EV_SHL, EV_SHR, EV_LT,
@@ -611,13 +769,16 @@ static int ev_op(const char *p, int *len, int *op)
 	return 0;
 }
 
-static long ev_binary(struct ev *e, int min_prec)
+static struct evv ev_binary(struct ev *e, int min_prec)
 {
-	long l;
-	long r;
+	struct evv l;
+	struct evv r;
 	int prec;
 	int len;
 	int op;
+	int u;
+	long sl;
+	long sr;
 
 	l = ev_unary(e);
 	for (;;) {
@@ -629,72 +790,85 @@ static long ev_binary(struct ev *e, int min_prec)
 		if (op == EV_LAND || op == EV_LOR) {
 			int skip;
 
-			skip = op == EV_LAND ? l == 0 : l != 0;
+			skip = op == EV_LAND ? l.v == 0 : l.v != 0;
 			if (skip)
 				e->noeval++;
 			r = ev_binary(e, prec + 1);
 			if (skip)
 				e->noeval--;
-			l = op == EV_LAND ? (l && r) : (l || r);
+			l = evv_make(op == EV_LAND ? (l.v && r.v) : (l.v || r.v), 0);
 			continue;
 		}
 		r = ev_binary(e, prec + 1);
+		u = l.u || r.u;
+		sl = (long)l.v;
+		sr = (long)r.v;
 		switch (op) {
-		case EV_MUL: l = l * r; break;
+		case EV_MUL: l = evv_make(l.v * r.v, u); break;
 		case EV_DIV:
 		case EV_MOD:
-			if (r == 0) {
+			if (r.v == 0) {
 				if (!e->noeval)
 					die_at(e->line,
 					       "division by zero in #if");
-				l = 0;
+				l = evv_make(0, u);
+			} else if (u) {
+				l = evv_make(op == EV_DIV ? l.v / r.v : l.v % r.v, 1);
 			} else {
-				l = op == EV_DIV ? l / r : l % r;
+				l = evv_make((unsigned long)(op == EV_DIV
+				    ? sl / sr : sl % sr), 0);
 			}
 			break;
-		case EV_ADD: l = l + r; break;
-		case EV_SUB: l = l - r; break;
-		case EV_SHL: l = l << r; break;
-		case EV_SHR: l = l >> r; break;
-		case EV_LT: l = l < r; break;
-		case EV_GT: l = l > r; break;
-		case EV_LE: l = l <= r; break;
-		case EV_GE: l = l >= r; break;
-		case EV_EQ: l = l == r; break;
-		case EV_NE: l = l != r; break;
-		case EV_AND: l = l & r; break;
-		case EV_XOR: l = l ^ r; break;
-		default: l = l | r; break;
+		case EV_ADD: l = evv_make(l.v + r.v, u); break;
+		case EV_SUB: l = evv_make(l.v - r.v, u); break;
+		case EV_SHL: l = evv_make(l.v << (r.v & 63), l.u); break;
+		case EV_SHR:
+			if (l.u)
+				l = evv_make(l.v >> (r.v & 63), 1);
+			else
+				l = evv_make((unsigned long)(sl >> (r.v & 63)), 0);
+			break;
+		case EV_LT: l = evv_make(u ? l.v < r.v : sl < sr, 0); break;
+		case EV_GT: l = evv_make(u ? l.v > r.v : sl > sr, 0); break;
+		case EV_LE: l = evv_make(u ? l.v <= r.v : sl <= sr, 0); break;
+		case EV_GE: l = evv_make(u ? l.v >= r.v : sl >= sr, 0); break;
+		case EV_EQ: l = evv_make(l.v == r.v, 0); break;
+		case EV_NE: l = evv_make(l.v != r.v, 0); break;
+		case EV_AND: l = evv_make(l.v & r.v, u); break;
+		case EV_XOR: l = evv_make(l.v ^ r.v, u); break;
+		default: l = evv_make(l.v | r.v, u); break;
 		}
 	}
 }
 
-static long ev_cond(struct ev *e)
+static struct evv ev_cond(struct ev *e)
 {
-	long c;
-	long a;
-	long b;
+	struct evv c;
+	struct evv a;
+	struct evv b;
+	int u;
 
 	c = ev_binary(e, 1);
 	ev_ws(e);
 	if (*e->p != '?')
 		return c;
 	e->p++;
-	if (c == 0)
+	if (c.v == 0)
 		e->noeval++;
 	a = ev_cond(e);
-	if (c == 0)
+	if (c.v == 0)
 		e->noeval--;
 	ev_ws(e);
 	if (*e->p != ':')
 		die_at(e->line, "missing ':' in #if");
 	e->p++;
-	if (c != 0)
+	if (c.v != 0)
 		e->noeval++;
 	b = ev_cond(e);
-	if (c != 0)
+	if (c.v != 0)
 		e->noeval--;
-	return c ? a : b;
+	u = a.u || b.u;
+	return c.v ? evv_make(a.v, u) : evv_make(b.v, u);
 }
 
 static int eval_if(const char *s, int line)
@@ -705,7 +879,7 @@ static int eval_if(const char *s, int line)
 	const char *p;
 	size_t n;
 	int paren;
-	long v;
+	struct evv v;
 
 	sb_init(&b);
 	p = skip_ws(s);
@@ -740,7 +914,7 @@ static int eval_if(const char *s, int line)
 		die_at(line, "extra tokens in #if expression");
 	free(b.data);
 	free(x.data);
-	return v != 0;
+	return v.v != 0;
 }
 
 static void define_func(char *name, const char *a, int line)
@@ -787,6 +961,14 @@ static char *find_include(const char *dir, const char *name, int angle,
 	FILE *f;
 	int i;
 
+	if (name[0] == '/') {
+		f = fopen(name, "rb");
+		if (f) {
+			fclose(f);
+			*found = xstrdup(name);
+			return read_file(name);
+		}
+	}
 	for (i = angle ? 0 : -1; i < ninc; i++) {
 		if (i < 0)
 			path = xalloc(strlen(dir) + strlen(name) + 2);
@@ -917,9 +1099,20 @@ char *preprocess(const char *src, const char *path)
 	sb_add(&out, "", 0);
 	if (inc_depth == 0) {
 		pp_define("__STDC__", "1");
-		pp_define("__STDC_VERSION__", "199901L");
+		pp_define("__STDC_VERSION__", "201112L");
+		pp_define("__STDC_UTF_16__", "1");
+		pp_define("__STDC_UTF_32__", "1");
+		pp_define("__STDC_NO_COMPLEX__", "1");
+		pp_define("__STDC_NO_THREADS__", "1");
 		pp_define("__STDC_HOSTED__", "1");
 		pp_define("__NIRCC__", "1");
+#ifdef NIRCC_GCC_COMPAT
+		pp_define("__GNUC__", "4");
+		pp_define("__GNUC_MINOR__", "2");
+		pp_define("__GNUC_PATCHLEVEL__", "1");
+		pp_define("__GNUC_STDC_INLINE__", "1");
+		pp_define("__VERSION__", "\"4.2.1 nircc\"");
+#endif
 		pp_define("__linux__", "1");
 		pp_define("__linux", "1");
 		pp_define("__unix__", "1");
@@ -1071,6 +1264,30 @@ char *preprocess(const char *src, const char *path)
 				free(incsrc);
 				sb_add(&out, incout, strlen(incout));
 				line_marker(&out, lineno, path);
+			} else if (!skipping && n == 4
+				   && strncmp(q, "line", 4) == 0) {
+				int newline;
+				const char *nm;
+				size_t nl;
+
+				sb_init(&tmp);
+				expand(skip_ws(q + 4), &tmp, 0, lineno);
+				q = skip_ws(tmp.data);
+				if (!isdigit((unsigned char)*q))
+					die_at(lineno, "bad #line");
+				newline = 0;
+				while (isdigit((unsigned char)*q))
+					newline = newline * 10 + (*q++ - '0');
+				q = skip_ws(q);
+				if (*q == '"') {
+					nm = ++q;
+					while (*q && *q != '"')
+						q++;
+					nl = (size_t)(q - nm);
+					pp_file = xstrndup(nm, nl);
+				}
+				line_marker(&out, newline - 1, pp_file);
+				lineno = newline - 1;
 			} else if (!skipping && n == 5
 				   && strncmp(q, "error", 5) == 0) {
 				die_at(lineno, "#error %s", skip_ws(q + 5));

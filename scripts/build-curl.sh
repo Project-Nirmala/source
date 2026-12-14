@@ -14,7 +14,7 @@ if [ ! -f "$OUT/curl/.pin-$VER" ]; then
     touch "$OUT/curl/.pin-$VER"
 fi
 cp "$SRC/scripts/curl/curl_config.h" "$OUT/curl/lib/curl_config.h"
-CF="-std=gnu11 -O2 -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -fno-pie -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections -m64 -nostdinc -I$(gcc -print-file-name=include) -I$OUT/curl/include -I$OUT/curl/lib -I$OUT/curl/src -I$BSSL/inc -I$SRC/lib/libc/include -I$SRC/include -idirafter $SRC/sys/include -D_DEFAULT_SOURCE -include sys/types.h -include sys/select.h -include sys/socket.h -include fcntl.h -include unistd.h -DHAVE_CONFIG_H -DCURL_STATICLIB -w -Wno-error=implicit-function-declaration -Daccept(...)=-1"
+CF="-std=gnu11 -O2 -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -fno-pie -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections -m64 -nostdinc -I$(gcc -print-file-name=include) -I$OUT/curl/include -I$OUT/curl/lib -I$OUT/curl/src -I$BSSL/inc -I$SRC/lib/libc/include -I$SRC/include -idirafter $SRC/sys/include -D_DEFAULT_SOURCE -include sys/types.h -include sys/select.h -include sys/socket.h -include fcntl.h -include unistd.h -DHAVE_CONFIG_H -DCURL_STATICLIB -w -Wno-error=implicit-function-declaration"
 LDF="-m elf_x86_64 -nostdlib -static -z max-page-size=0x1000 -z noexecstack --gc-sections -s -T $SRC/lib/libc/user.ld"
 cat > "$OUT/lst.mk" <<MK
 top_srcdir=.

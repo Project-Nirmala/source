@@ -1,0 +1,4 @@
+#!/bin/sh
+N=/home/claude/nir; L=/home/claude/xc/stage/lib
+o=$1; shift
+ld -m elf_x86_64 -nostdlib -static -z max-page-size=0x1000 --gc-sections -T $N/lib/libc/user.ld -o $o $N/build/lib/libc/crt0.o "$@" $L/libXinerama.a $L/libXext.a $L/libX11.a $L/libxcb.a $L/libXau.a $L/libXdmcp.a $N/build/lib/libc/libc.a

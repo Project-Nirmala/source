@@ -27,7 +27,7 @@ const char *const inst_step_names[INST_STEPS] = {
 #define IMG_BOOT "/tmp/nirmala-image.boot"
 #define IMG_LOG "/tmp/nirmala-install.log"
 
-static char pkg_meta[64], pkg_repo[256];
+static char pkg_meta[256], pkg_repo[256];
 
 void inst_set_packages(const char *meta, const char *repo_url)
 {
@@ -44,10 +44,27 @@ const char *inst_get_packages(void)
 
 static int fetch_image(char *err, size_t errsz)
 {
-    char *argv[] = { "nirpkg", "image", IMG_TAR, pkg_meta, NULL };
-    int st = 0;
-    pid_t pid = fork();
+    char list[sizeof(pkg_meta)], *argv[40], *q;
+    int st = 0, n = 0;
+    pid_t pid;
 
+    snprintf(list, sizeof(list), "%s", pkg_meta);
+    argv[n++] = "pkg";
+    argv[n++] = "image";
+    argv[n++] = IMG_TAR;
+    for (q = list; *q && n < 39;) {
+        while (*q == ' ')
+            q++;
+        if (!*q)
+            break;
+        argv[n++] = q;
+        while (*q && *q != ' ')
+            q++;
+        if (*q)
+            *q++ = 0;
+    }
+    argv[n] = NULL;
+    pid = fork();
     if (pid < 0) {
         snprintf(err, errsz, "Cannot start the package manager.");
         return -1;
@@ -65,7 +82,7 @@ static int fetch_image(char *err, size_t errsz)
         setenv("NIRPKG_NOCACHE", "1", 1);
         if (pkg_repo[0])
             setenv("APPINDEX_URL", pkg_repo, 1);
-        execv("/usr/bin/nirpkg", argv);
+        execv("/usr/bin/pkg", argv);
         _exit(127);
     }
     if (waitpid(pid, &st, 0) < 0 || !WIFEXITED(st) || WEXITSTATUS(st) != 0) {

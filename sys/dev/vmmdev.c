@@ -59,7 +59,7 @@ static int submit(void)
 
     h->rc = -1;
     outl(vm.port, (uint32_t)vm.page);
-    __asm__ volatile("" ::: "memory");
+    cpu_barrier();
     return ((volatile struct req_header *)h)->rc;
 }
 

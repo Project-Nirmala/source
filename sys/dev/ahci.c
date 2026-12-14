@@ -106,7 +106,7 @@ static bool wait_clear(volatile uint8_t *port, uint32_t off, uint32_t mask)
     for (spins = 0; rd(port, off) & mask; spins++) {
         if (spins > POLL_LIMIT)
             return false;
-        __asm__ volatile("pause" : : : "memory");
+        cpu_pause();
     }
     return true;
 }
@@ -179,7 +179,7 @@ static int ahci_cmd(struct ahci *a, uint8_t cmd, uint64_t lba, unsigned count, b
         }
     }
     wr(port, P_IS, 0xFFFFFFFFu);
-    __sync_synchronize();
+    cpu_mfence();
     wr(port, P_CI, 1);
     for (spins = 0; rd(port, P_CI) & 1; spins++) {
         if (rd(port, P_IS) & IS_TFES)
@@ -189,9 +189,9 @@ static int ahci_cmd(struct ahci *a, uint8_t cmd, uint64_t lba, unsigned count, b
             kprintf("%s: request timed out, disk disabled\n", a->name);
             return -EIO;
         }
-        __asm__ volatile("pause" : : : "memory");
+        cpu_pause();
     }
-    __sync_synchronize();
+    cpu_mfence();
     tfd = rd(port, P_TFD);
     if ((rd(port, P_IS) & IS_TFES) || (tfd & (TFD_ERR | TFD_BSY | TFD_DRQ))) {
         kprintf("%s: command %x failed at sector %lu\n", a->name, cmd, lba);

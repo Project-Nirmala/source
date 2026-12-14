@@ -3,6 +3,8 @@
 
 #include <sys/types.h>
 #include <sys/time.h>
+#include <signal.h>
+#include <time.h>
 
 #define FD_SETSIZE 1024
 
@@ -16,5 +18,7 @@ typedef struct {
 #define FD_ISSET(n, s) (((s)->fds_bits[(n) / (8 * sizeof(unsigned long))] >> ((n) % (8 * sizeof(unsigned long)))) & 1ul)
 
 int select(int nfds, fd_set *rd, fd_set *wr, fd_set *ex, struct timeval *tv);
+int pselect(int nfds, fd_set *rd, fd_set *wr, fd_set *ex,
+            const struct timespec *ts, const sigset_t *mask);
 
 #endif

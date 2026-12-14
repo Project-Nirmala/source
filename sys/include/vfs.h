@@ -26,6 +26,8 @@ struct vnops {
     void (*release)(struct vnode *vn);
     int  (*poll)(struct vnode *vn, int events);
     void (*setfl)(struct vnode *vn, int flags);
+    long (*mmap)(struct vnode *vn, uint64_t off, uint64_t len);
+    int  (*open)(struct vnode **vn);
 };
 
 struct vstatfs {

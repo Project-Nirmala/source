@@ -135,7 +135,7 @@ static int scan_proc(struct proc *p, unsigned pass)
         uint64_t va = cursor;
 
         cursor += PAGE_SIZE;
-        if (!(*pte & PTE_US))
+        if (!(*pte & PTE_US) || (*pte & PTE_DEV))
             continue;
         if (pass == 0 && (*pte & PTE_A)) {
             *pte &= ~PTE_A;

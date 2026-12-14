@@ -25,12 +25,32 @@
 enum { T_CLOSED, T_SYN, T_EST, T_RST };
 enum { S_STREAM = 1, S_DGRAM = 2, S_ICMP = 3 };
 
-struct eth { uint8_t dst[6], src[6]; uint16_t type; } __packed;
-struct arp { uint16_t htype, ptype; uint8_t hlen, plen; uint16_t op; uint8_t sha[6]; uint32_t spa; uint8_t tha[6]; uint32_t tpa; } __packed;
-struct ip4 { uint8_t vihl, tos; uint16_t len, id, frag; uint8_t ttl, proto; uint16_t csum; uint32_t src, dst; } __packed;
-struct udph { uint16_t sport, dport, len, csum; } __packed;
-struct tcph { uint16_t sport, dport; uint32_t seq, ack; uint8_t off, flags; uint16_t win, csum, urg; } __packed;
-struct icmph { uint8_t type, code; uint16_t csum, id, seq; } __packed;
+struct eth { uint8_t dst[6], src[6]; uint16_t type; };
+struct arp { uint16_t htype, ptype; uint8_t hlen, plen; uint16_t op; uint8_t sha[6]; uint8_t spa[4]; uint8_t tha[6]; uint8_t tpa[4]; };
+struct ip4 { uint8_t vihl, tos; uint16_t len, id, frag; uint8_t ttl, proto; uint16_t csum; uint32_t src, dst; };
+struct udph { uint16_t sport, dport, len, csum; };
+struct tcph { uint16_t sport, dport; uint32_t seq, ack; uint8_t off, flags; uint16_t win, csum, urg; };
+struct icmph { uint8_t type, code; uint16_t csum, id, seq; };
+
+_Static_assert(sizeof(struct eth) == 14, "eth size");
+_Static_assert(sizeof(struct arp) == 28, "arp size");
+_Static_assert(sizeof(struct ip4) == 20, "ip4 size");
+_Static_assert(sizeof(struct udph) == 8, "udph size");
+_Static_assert(sizeof(struct tcph) == 20, "tcph size");
+_Static_assert(sizeof(struct icmph) == 8, "icmph size");
+
+static uint32_t ld32(const uint8_t *p)
+{
+    uint32_t v;
+
+    memcpy(&v, p, 4);
+    return v;
+}
+
+static void st32(uint8_t *p, uint32_t v)
+{
+    memcpy(p, &v, 4);
+}
 
 struct dgram { uint32_t addr; uint16_t port, len; uint8_t data[]; };
 
@@ -59,8 +79,8 @@ static int arp_next;
 
 static struct { int active; uint32_t xid, ip, server, mask, gw, dns; int got_offer, got_ack; } dh;
 
-static inline uint16_t htons(uint16_t x) { return __builtin_bswap16(x); }
-static inline uint32_t htonl(uint32_t x) { return __builtin_bswap32(x); }
+static inline uint16_t htons(uint16_t x) { return bswap16(x); }
+static inline uint32_t htonl(uint32_t x) { return bswap32(x); }
 
 static uint32_t csum_add(uint32_t s, const void *d, size_t n)
 {
@@ -95,7 +115,7 @@ static uint32_t pseudo(uint32_t src, uint32_t dst, uint8_t proto, uint16_t len)
                 net_poll();                                             \
                 if (cond)                                               \
                     break;                                              \
-                __asm__ volatile("pause" : : : "memory");               \
+                cpu_pause();               \
             }                                                           \
             if (cond)                                                   \
                 break;                                                  \
@@ -165,9 +185,9 @@ static void arp_send(uint16_t op, const uint8_t *tha, uint32_t tpa)
     a.plen = 4;
     a.op = htons(op);
     memcpy(a.sha, mymac, 6);
-    a.spa = htonl(my_ip);
+    st32(a.spa, htonl(my_ip));
     memcpy(a.tha, op == 1 ? (const uint8_t *)"\0\0\0\0\0" : tha, 6);
-    a.tpa = htonl(tpa);
+    st32(a.tpa, htonl(tpa));
     eth_send(op == 1 ? bcast : tha, ETH_ARP, &a, sizeof(a));
 }
 
@@ -394,7 +414,7 @@ static void tcp_rst(uint32_t src, const struct tcph *in, size_t plen)
 {
     uint8_t seg[20];
     struct tcph *t = (struct tcph *)seg;
-    uint32_t ack = __builtin_bswap32(in->seq) + (uint32_t)plen + ((in->flags & (TF_SYN | TF_FIN)) ? 1 : 0);
+    uint32_t ack = bswap32(in->seq) + (uint32_t)plen + ((in->flags & (TF_SYN | TF_FIN)) ? 1 : 0);
 
     memset(t, 0, sizeof(*t));
     t->sport = in->dport;
@@ -585,10 +605,10 @@ static void arp_input(const uint8_t *p, size_t len)
 
     if (len < sizeof(*a) || htons(a->ptype) != ETH_IP || a->plen != 4)
         return;
-    if (my_ip && htonl(a->spa) != 0)
-        arp_put(htonl(a->spa), a->sha);
-    if (htons(a->op) == 1 && my_ip && htonl(a->tpa) == my_ip)
-        arp_send(2, a->sha, htonl(a->spa));
+    if (my_ip && htonl(ld32(a->spa)) != 0)
+        arp_put(htonl(ld32(a->spa)), a->sha);
+    if (htons(a->op) == 1 && my_ip && htonl(ld32(a->tpa)) == my_ip)
+        arp_send(2, a->sha, htonl(ld32(a->spa)));
 }
 
 static void rx_frame(const uint8_t *f, size_t len)

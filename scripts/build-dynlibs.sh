@@ -8,7 +8,7 @@ PF="-std=gnu11 -O2 -ffreestanding -fno-builtin -fno-stack-protector -fPIC -fno-a
 LF="-m elf_x86_64 -z max-page-size=0x1000 -z noexecstack -z norelro --hash-style=sysv"
 rm -rf "$OUT/obj"
 mkdir -p "$OUT/obj"
-for f in "$SRC"/lib/libc/*.c "$SRC"/lib/libdisk/*.c; do
+for f in "$SRC"/lib/libc/*.c "$SRC"/lib/libc/[!c]*.S "$SRC"/lib/libdisk/*.c; do
     echo "$f"
 done | xargs -P "$(nproc)" -I{} bash -c 'gcc '"$PF"' -c {} -o '"$OUT"'/obj/$(basename $(dirname {}))_$(basename {} .c).o'
 ld $LF -shared -soname libc.so -o "$OUT/libc.so" "$OUT"/obj/*.o

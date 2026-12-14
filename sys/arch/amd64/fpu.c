@@ -2,8 +2,8 @@
 #include <kern.h>
 
 struct fpu_state {
-    uint8_t b[FPU_AREA_SIZE];
-} __attribute__((aligned(16)));
+    _Alignas(16) uint8_t b[FPU_AREA_SIZE];
+};
 
 static struct fpu_state template_state;
 
@@ -12,16 +12,16 @@ void fpu_init(void)
     uint64_t cr0, cr4;
     uint32_t mxcsr = 0x1F80;
 
-    __asm__ volatile("mov %%cr0, %0" : "=r"(cr0));
+    cr0 = read_cr0();
     cr0 &= ~(1UL << 2);
     cr0 |= 1UL << 1;
-    __asm__ volatile("mov %0, %%cr0" : : "r"(cr0));
-    __asm__ volatile("mov %%cr4, %0" : "=r"(cr4));
+    write_cr0(cr0);
+    cr4 = read_cr4();
     cr4 |= (1UL << 9) | (1UL << 10);
-    __asm__ volatile("mov %0, %%cr4" : : "r"(cr4));
-    __asm__ volatile("fninit");
-    __asm__ volatile("ldmxcsr %0" : : "m"(mxcsr));
-    __asm__ volatile("fxsave %0" : "=m"(template_state) : : "memory");
+    write_cr4(cr4);
+    fninit();
+    ldmxcsr(&mxcsr);
+    fxsave(&template_state);
 }
 
 void *fpu_align(void *raw)
@@ -31,12 +31,12 @@ void *fpu_align(void *raw)
 
 void fpu_save(void *area)
 {
-    __asm__ volatile("fxsave %0" : "=m"(*(struct fpu_state *)area) : : "memory");
+    fxsave(area);
 }
 
 void fpu_restore(const void *area)
 {
-    __asm__ volatile("fxrstor %0" : : "m"(*(const struct fpu_state *)area) : "memory");
+    fxrstor(area);
 }
 
 void fpu_reset(void *area)

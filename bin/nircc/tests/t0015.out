@@ -1,0 +1,17 @@
+bool int char schar
+uchar short ushort int
+uint long ulong llong
+ullong float double ldouble
+char* int* void*
+int* ulong
+int long
+7
+1 2 8
+1 2 4 8
+4 16
+0 0
+8
+0 1
+10
+2147483647 -128
+4 1 0

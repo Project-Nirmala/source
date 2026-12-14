@@ -12,29 +12,29 @@ REL=$(git -C "$SRC" rev-list --count HEAD 2>/dev/null || echo 1)
 OUT=$(mkdir -p "$OUT" && cd "$OUT" && pwd)
 STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
-rm -rf "$OUT/base" "$OUT/dist" "$OUT/APPINDEX"
-mkdir -p "$OUT/base" "$OUT/dist"
+rm -rf "$OUT/base" "$OUT/dist" "$OUT/main" "$OUT/extra" "$OUT/APPINDEX"
+mkdir -p "$OUT/base" "$OUT/dist" "$OUT/main" "$OUT/extra"
 
 bsdtool() { [ -e "$BUILD/bsdtools/$1" ] && [ "$1" != obj ]; }
 
 pkg_of() {
     case $1 in
-    etc/nirpkg.conf|usr/bin/nirpkg) echo nirpkg ;;
+    etc/nirpkg.conf|usr/bin/pkg) echo nirpkg ;;
     etc/ssl/*) echo ca-certificates ;;
     usr/share/limine/*) echo limine ;;
     lib/ld-nirmala.so.1|lib/libc.so|usr/include/*|usr/lib/crt0.o|usr/lib/libc.a|usr/lib/user.ld) echo nirmala-libc ;;
-    lib/libdyn.so|bin/dyntest|bin/selftest|bin/utest|bin/ttydemo|usr/share/examples/*) echo nirmala-tests ;;
+    lib/libdyn.so|bin/dyntest|bin/selftest|bin/utest|bin/ttydemo|bin/ptytest|usr/share/examples/*) echo nirmala-tests ;;
     usr/lib/nircc/*|bin/cc|bin/nircc|bin/niras|bin/nirld|bin/ld|bin/nirmake|bin/make) echo nircc-toolchain ;;
-    bin/dash) echo dash ;;
-    bin/gzip|bin/gunzip|bin/zcat) echo gzip ;;
-    bin/awk) echo awk ;;
+    bin/dash|bin/sh) echo dash-bin ;;
+    bin/gzip|bin/gunzip|bin/zcat) echo gzip-bin ;;
+    bin/awk) echo awk-bin ;;
     bin/wget) echo wget ;;
-    bin/curl) echo curl ;;
+    bin/curl) echo curl-bin ;;
     bin/*)
         n=${1#bin/}
         if [ -d "$SRC/bin/$n" ]; then echo nirmala-core
-        elif [ -e "$BUILD/sbase/bin/$n" ]; then echo sbase
-        elif bsdtool "$n"; then echo bsdtools
+        elif [ -e "$BUILD/sbase/bin/$n" ]; then echo sbase-bin
+        elif bsdtool "$n"; then echo bsdtools-bin
         else echo nirmala-core; fi ;;
     sbin/*) echo nirmala-core ;;
     *) echo nirmala-base ;;
@@ -45,37 +45,39 @@ declare -A DESC DEPS
 DESC[nirmala-base]="Base directories, configuration and documentation"
 DESC[nirmala-libc]="C library, dynamic linker, headers and startup files"
 DESC[nirmala-core]="Nirmala system programs, init and login"
-DESC[sbase]="Portable Unix tools (sbase)"
-DESC[bsdtools]="diff, patch and other BSD tools"
-DESC[dash]="The dash shell"
-DESC[gzip]="gzip, gunzip and zcat"
-DESC[awk]="The awk language"
+DESC[sbase-bin]="Portable Unix tools (sbase)"
+DESC[bsdtools-bin]="diff, patch and other BSD tools"
+DESC[dash-bin]="The dash shell"
+DESC[gzip-bin]="gzip, gunzip and zcat"
+DESC[awk-bin]="The awk language"
 DESC[wget]="HTTP/HTTPS downloader"
-DESC[curl]="curl with BearSSL"
+DESC[curl-bin]="curl with BearSSL"
 DESC[ca-certificates]="Trusted root certificates"
 DESC[nirpkg]="The Nirmala package manager"
 DESC[nircc-toolchain]="C compiler, linker and make"
 DESC[limine]="Limine UEFI boot loader"
 DESC[nirmala-kernel]="NirmalaSYS kernel image"
+DESC[devel]="Everything needed to build ports"
 DESC[nirmala-tests]="Self tests and examples"
 DESC[base]="Everything needed for a bootable NirmalaSYS system"
 DEPS[nirmala-base]=""
 DEPS[nirmala-libc]="nirmala-base"
 DEPS[nirmala-core]="nirmala-libc"
-DEPS[sbase]="nirmala-libc"
-DEPS[bsdtools]="nirmala-libc"
-DEPS[dash]="nirmala-libc"
-DEPS[gzip]="nirmala-libc"
-DEPS[awk]="nirmala-libc"
+DEPS[sbase-bin]="nirmala-libc"
+DEPS[bsdtools-bin]="nirmala-libc"
+DEPS[dash-bin]="nirmala-libc"
+DEPS[gzip-bin]="nirmala-libc"
+DEPS[awk-bin]="nirmala-libc"
 DEPS[ca-certificates]=""
 DEPS[wget]="nirmala-libc ca-certificates"
-DEPS[curl]="nirmala-libc ca-certificates"
-DEPS[nirpkg]="dash curl ca-certificates gzip sbase"
+DEPS[curl-bin]="nirmala-libc ca-certificates"
+DEPS[nirpkg]="dash-bin curl-bin ca-certificates gzip-bin sbase-bin"
 DEPS[nircc-toolchain]="nirmala-libc"
 DEPS[limine]=""
 DEPS[nirmala-kernel]=""
+DEPS[devel]="nircc-toolchain sbase-bin bsdtools-bin awk-bin"
 DEPS[nirmala-tests]="nirmala-libc"
-DEPS[base]="nirmala-base nirmala-libc nirmala-core sbase bsdtools dash gzip awk wget curl ca-certificates nirpkg nircc-toolchain limine nirmala-kernel"
+DEPS[base]="nirmala-base nirmala-libc nirmala-core sbase-bin bsdtools-bin dash-bin gzip-bin awk-bin wget curl-bin ca-certificates nirpkg nircc-toolchain limine nirmala-kernel"
 
 cd "$ROOTFS"
 while IFS= read -r f; do
@@ -125,9 +127,29 @@ RECIPE
     fi
     echo "$p base/$p.sh $(sha256sum "$file" | cut -d' ' -f1)" >> "$OUT/APPINDEX.new"
 }
-for p in nirmala-base nirmala-libc nirmala-core sbase bsdtools dash gzip awk wget curl ca-certificates nirpkg nircc-toolchain limine nirmala-kernel nirmala-tests base; do
+for p in nirmala-base nirmala-libc nirmala-core sbase-bin bsdtools-bin dash-bin gzip-bin awk-bin wget curl-bin ca-certificates nirpkg nircc-toolchain limine nirmala-kernel nirmala-tests devel base; do
     emit "$p"
+done
+: > "$OUT/base/MANIFESTS"
+for p in nirmala-base nirmala-libc nirmala-core sbase-bin bsdtools-bin dash-bin gzip-bin awk-bin wget curl-bin ca-certificates nirpkg nircc-toolchain limine nirmala-kernel; do
+    [ -d "$STAGE/$p/payload" ] || continue
+    echo "@$p" >> "$OUT/base/MANIFESTS"
+    ( cd "$STAGE/$p/payload" && { find . ! -type d | sed 's|^\./||'; find . -type d | sed 's|^\./||; s|^\.$||; /^$/d; s|$|/|'; } | sort ) >> "$OUT/base/MANIFESTS"
 done
 { echo "# pkgname pkgaddress sha256-of-build-script"; cat "$OUT/APPINDEX.new"; } > "$OUT/APPINDEX"
 rm -f "$OUT/APPINDEX.new"
-echo "repository: $OUT ($VER-r$REL, $(ls "$OUT/dist" | wc -l) binary packages)"
+NBIN=$(ls "$OUT/dist" | wc -l)
+NPORTS=0
+PORTS=$SRC/ports
+if [ -f "$PORTS/APPINDEX" ]; then
+    awk '!/^#/ && NF >= 2 { print $1 }' "$PORTS/APPINDEX" | sort > "$STAGE/ports.names"
+    awk '!/^#/ && NF >= 2 { print $1 }' "$OUT/APPINDEX" | sort > "$STAGE/base.names"
+    DUP=$(comm -12 "$STAGE/ports.names" "$STAGE/base.names")
+    [ -z "$DUP" ] || { echo "mkrepo: ports clash with base packages: $DUP" >&2; exit 1; }
+    for d in main extra dist; do
+        [ -d "$PORTS/$d" ] && cp -R "$PORTS/$d/." "$OUT/$d/"
+    done
+    awk '!/^#/ && NF >= 2' "$PORTS/APPINDEX" >> "$OUT/APPINDEX"
+    NPORTS=$(wc -l < "$STAGE/ports.names" | tr -d ' ')
+fi
+echo "repository: $OUT ($VER-r$REL, $NBIN binary packages, $NPORTS ports)"

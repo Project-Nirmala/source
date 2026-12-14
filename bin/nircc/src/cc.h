@@ -25,12 +25,21 @@ enum tok_kind {
 	T_KW_UNSIGNED, T_KW_SIGNED, T_KW_SHORT,
 	T_KW_FLOAT, T_KW_DOUBLE, T_KW_REGISTER, T_KW_AUTO, T_KW_INLINE,
 	T_KW_RESTRICT, T_KW_ATTRIBUTE, T_KW_EXTENSION, T_KW_ASM, T_FNUM,
-	T_KW_BOOL
+	T_KW_BOOL, T_KW_STATIC_ASSERT, T_KW_ALIGNAS, T_KW_ALIGNOF, T_KW_GENERIC,
+	T_KW_ATOMIC, T_KW_THREAD_LOCAL, T_KW_NORETURN
 };
 
 #define NUM_UNSIGNED 1
 #define NUM_LONG 2
 #define NUM_NONDEC 4
+#define NUM_LLONG 8
+#define NUM_CHAR 16
+
+#define ENC_PLAIN 0
+#define ENC_UTF8 1
+#define ENC_UTF16 2
+#define ENC_UTF32 3
+#define ENC_WCHAR 4
 
 struct token {
 	enum tok_kind kind;
@@ -38,6 +47,7 @@ struct token {
 	char *text;
 	int len;
 	int line;
+	int enc;
 };
 
 enum type_kind {
@@ -63,6 +73,13 @@ struct type {
 	int is_union;
 	int is_unsigned;
 	int is_bool;
+	int is_llong;
+	int is_ldouble;
+	int is_plain;
+	int is_atomic;
+	int is_const;
+	int is_vla;
+	struct node *vla_len;
 	long len;
 	struct type *base;
 	struct member *members;
@@ -83,7 +100,7 @@ enum node_kind {
 	N_DEREF, N_MEMBER, N_CAST, N_CALL,
 	N_RETURN, N_EXPR_STMT, N_DECL, N_BLOCK, N_IF, N_WHILE, N_DO, N_FOR,
 	N_BREAK, N_CONTINUE, N_SWITCH, N_CASE, N_GOTO, N_LABEL, N_FUNC, N_FUNCADDR,
-	N_VASTART, N_VAARG
+	N_VASTART, N_VAARG, N_VLA
 };
 
 struct node {
@@ -142,6 +159,12 @@ extern struct type *ty_ulong;
 extern struct type *ty_float;
 extern struct type *ty_double;
 extern struct type *ty_ldouble;
+extern struct type *ty_llong;
+extern struct type *ty_ullong;
+extern struct type *ty_schar;
+int type_compat(struct type *a, struct type *b);
+struct type *type_unqual(struct type *t);
+struct type *type_const(struct type *t);
 struct type *promote(struct type *t);
 struct type *common_type(struct type *a, struct type *b);
 
@@ -160,13 +183,16 @@ char *preprocess(const char *src, const char *path);
 void pp_define(const char *name, const char *value);
 void pp_undef_name(const char *name);
 void pp_add_include(const char *dir);
+int func_is_dead(const char *name);
 void gen_set_opt(int level);
 int gen_opt(void);
 void gen_set_pic(int v);
+void gen_set_nosse(int v);
 int gen_pic(void);
 void peep_run(char **lines, int count, FILE *out, int opt);
 
 struct token *lex_all(const char *src);
+unsigned long utf8_decode(const char **pp);
 struct node *parse_unit(struct token *toks);
 void gen_unit(struct node *unit, FILE *out);
 

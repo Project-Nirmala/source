@@ -8,7 +8,7 @@ struct gdt_entry {
     uint8_t  access;
     uint8_t  gran;
     uint8_t  base_hi;
-} __packed;
+};
 
 struct gdt_tss_entry {
     uint16_t limit_lo;
@@ -19,34 +19,37 @@ struct gdt_tss_entry {
     uint8_t  base_hi;
     uint32_t base_upper;
     uint32_t reserved;
-} __packed;
+};
 
 struct tss {
-    uint32_t reserved0;
-    uint64_t rsp[3];
-    uint64_t reserved1;
-    uint64_t ist[7];
-    uint64_t reserved2;
-    uint16_t reserved3;
-    uint16_t iomap_base;
-} __packed;
+    uint32_t w[26];
+};
 
-struct gdtr {
-    uint16_t limit;
-    uint64_t base;
-} __packed;
+_Static_assert(sizeof(struct gdt_entry) == 8, "gdt_entry size");
+_Static_assert(sizeof(struct gdt_tss_entry) == 16, "gdt_tss_entry size");
+_Static_assert(sizeof(struct tss) == 104, "tss size");
+
+#define TSS_RSP0  1
+#define TSS_IST1  9
+#define TSS_IOMAP 25
 
 #define IST_STACK_SIZE 16384
 
-static struct {
+static _Alignas(16) struct {
     struct gdt_entry     e[5];
     struct gdt_tss_entry tss;
-} gdt __attribute__((aligned(16)));
+} gdt;
 
-static struct tss tss;
-static uint8_t ist1_stack[IST_STACK_SIZE] __attribute__((aligned(16)));
+static _Alignas(8) struct tss tss;
+static _Alignas(16) uint8_t ist1_stack[IST_STACK_SIZE];
 
-extern void gdt_flush(struct gdtr *g);
+extern void gdt_flush(const void *g);
+
+static void tss_put64(int idx, uint64_t v)
+{
+    tss.w[idx] = (uint32_t)v;
+    tss.w[idx + 1] = (uint32_t)(v >> 32);
+}
 
 static void set_seg(int i, uint8_t access, uint8_t gran)
 {
@@ -60,12 +63,12 @@ static void set_seg(int i, uint8_t access, uint8_t gran)
 
 void tss_set_rsp0(uint64_t rsp0)
 {
-    tss.rsp[0] = rsp0;
+    tss_put64(TSS_RSP0, rsp0);
 }
 
 void gdt_init(void)
 {
-    struct gdtr g;
+    struct dtr g;
     uint64_t tb = (uint64_t)&tss;
     uint32_t tl = sizeof(tss) - 1;
 
@@ -85,11 +88,11 @@ void gdt_init(void)
     gdt.tss.base_hi    = (tb >> 24) & 0xFF;
     gdt.tss.base_upper = (uint32_t)(tb >> 32);
 
-    tss.ist[0]     = (uint64_t)ist1_stack + IST_STACK_SIZE;
-    tss.iomap_base = sizeof(tss);
+    tss_put64(TSS_IST1, (uint64_t)ist1_stack + IST_STACK_SIZE);
+    tss.w[TSS_IOMAP] = (uint32_t)sizeof(tss) << 16;
 
     g.limit = sizeof(gdt) - 1;
     g.base  = (uint64_t)&gdt;
-    gdt_flush(&g);
-    __asm__ volatile("ltr %0" : : "r"((uint16_t)SEL_TSS));
+    gdt_flush(&g.limit);
+    ltr(SEL_TSS);
 }

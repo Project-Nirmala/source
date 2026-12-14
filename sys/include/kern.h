@@ -7,8 +7,8 @@ void kputs(const char *s);
 void kprintf(const char *fmt, ...);
 void kvprintf(const char *fmt, va_list ap);
 
-__noreturn void panic(const char *fmt, ...);
-#ifdef CONFIG_TRACE
+_Noreturn void panic(const char *fmt, ...);
+#if CONFIG_TRACE || CONFIG_SELFTEST
 #define ktrace(...) kprintf(__VA_ARGS__)
 #else
 #define ktrace(...) ((void)0)

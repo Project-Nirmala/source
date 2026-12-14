@@ -1,7 +1,7 @@
 #include <kern.h>
 #include <io.h>
 
-__noreturn void panic(const char *fmt, ...)
+_Noreturn void panic(const char *fmt, ...)
 {
     va_list ap;
 

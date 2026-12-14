@@ -13,3 +13,5 @@ _start:
     movl %eax, %edi
     call exit
     ud2
+
+.section .note.GNU-stack,"",@progbits

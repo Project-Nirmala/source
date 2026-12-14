@@ -70,6 +70,10 @@ struct netinfo {
 int     socket(int domain, int type, int proto);
 int     connect(int fd, const void *addr, unsigned len);
 int     bind(int fd, const void *addr, unsigned len);
+int     listen(int fd, int backlog);
+int     accept(int fd, void *addr, socklen_t *len);
+int     accept4(int fd, void *addr, socklen_t *len, int flags);
+int     socketpair(int domain, int type, int proto, int sv[2]);
 ssize_t sendto(int fd, const void *buf, size_t n, int flags, const void *addr, unsigned len);
 ssize_t recvfrom(int fd, void *buf, size_t n, int flags, void *addr, unsigned *len);
 ssize_t send(int fd, const void *buf, size_t n, int flags);

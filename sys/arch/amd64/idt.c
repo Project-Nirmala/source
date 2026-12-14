@@ -9,17 +9,14 @@ struct idt_entry {
     uint16_t off_mid;
     uint32_t off_hi;
     uint32_t zero;
-} __packed;
+};
 
-struct idtr {
-    uint16_t limit;
-    uint64_t base;
-} __packed;
+_Static_assert(sizeof(struct idt_entry) == 16, "idt_entry size");
 
 #define IDT_VECTORS 48
 #define GATE_INT    0x8E
 
-static struct idt_entry idt[256] __attribute__((aligned(16)));
+static _Alignas(16) struct idt_entry idt[256];
 extern uint64_t isr_stub_table[];
 
 static void set_gate(int v, uint64_t handler, uint8_t ist)
@@ -35,7 +32,7 @@ static void set_gate(int v, uint64_t handler, uint8_t ist)
 
 void idt_init(void)
 {
-    struct idtr r;
+    struct dtr r;
     int i;
 
     memset(idt, 0, sizeof(idt));
@@ -44,5 +41,5 @@ void idt_init(void)
 
     r.limit = sizeof(idt) - 1;
     r.base  = (uint64_t)idt;
-    __asm__ volatile("lidt %0" : : "m"(r));
+    lidt(&r.limit);
 }

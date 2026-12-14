@@ -27,7 +27,7 @@ int main(int argc, char **argv)
     if (text_mode || target || !isatty(0))
         r = ui_text_run(target);
     else {
-        r = ui_curses_run();
+        r = ui_tui_run();
         if (r < 0)
             r = ui_text_run(NULL);
     }

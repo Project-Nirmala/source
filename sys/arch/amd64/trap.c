@@ -50,8 +50,8 @@ static void dump_frame(struct trapframe *tf)
 {
     uint64_t cr2, cr3;
 
-    __asm__ volatile("movq %%cr2, %0" : "=r"(cr2));
-    __asm__ volatile("movq %%cr3, %0" : "=r"(cr3));
+    cr2 = read_cr2();
+    cr3 = read_cr3();
 
     kprintf("  RIP=%016lx  CS=%04lx  RFLAGS=%016lx\n", tf->rip, tf->cs, tf->rflags);
     kprintf("  RSP=%016lx  SS=%04lx  ERR=%016lx\n", tf->rsp, tf->ss, tf->err);
@@ -71,13 +71,13 @@ void trap_dispatch(struct trapframe *tf)
         if (v == 14 && !(tf->err & 1) && curproc && curproc->pml4 != kernel_pml4) {
             uint64_t fault_va;
 
-            __asm__ volatile("movq %%cr2, %0" : "=r"(fault_va));
+            fault_va = read_cr2();
             if (fault_va < USER_TOP && swap_fault(fault_va) == 0)
                 return;
         }
         if (tf->cs & 3) {
             uint64_t cr2;
-            __asm__ volatile("movq %%cr2, %0" : "=r"(cr2));
+            cr2 = read_cr2();
             kprintf("[trap] pid %d (%s) killed: %s, rip=%lx cr2=%lx err=%lx\n",
                     curproc->pid, curproc->name, exc_name[v], tf->rip, cr2, tf->err);
             proc_kill_self(exception_signal(v));

@@ -1,0 +1,32 @@
+#include <stddef.h>
+#include <stdint.h>
+#include <wchar.h>
+
+int wcwidth(wchar_t c)
+{
+    static const struct { uint32_t first, last; } zero[] = {
+        {0x0300, 0x036F}, {0x0483, 0x0489}, {0x0591, 0x05BD}, {0x0610, 0x061A},
+        {0x064B, 0x065F}, {0x0E31, 0x0E31}, {0x0E34, 0x0E3A}, {0x0E47, 0x0E4E},
+        {0x1AB0, 0x1AFF}, {0x1B00, 0x1B03}, {0x1DC0, 0x1DFF}, {0x200B, 0x200F},
+        {0x20D0, 0x20FF}, {0xFE00, 0xFE0F}, {0xFE20, 0xFE2F}
+    }, wide[] = {
+        {0x1100, 0x115F}, {0x2E80, 0x303E}, {0x3041, 0x33FF}, {0x3400, 0x4DBF},
+        {0x4E00, 0x9FFF}, {0xA000, 0xA4CF}, {0xAC00, 0xD7A3}, {0xF900, 0xFAFF},
+        {0xFE30, 0xFE6F}, {0xFF00, 0xFF60}, {0xFFE0, 0xFFE6}, {0x1F300, 0x1F64F},
+        {0x1F900, 0x1F9FF}, {0x20000, 0x3FFFD}
+    };
+    uint32_t u = (uint32_t)c;
+    size_t i;
+
+    if (u == 0)
+        return 0;
+    if (u < 0x20 || (u >= 0x7F && u < 0xA0))
+        return -1;
+    for (i = 0; i < sizeof(zero) / sizeof(zero[0]); i++)
+        if (u >= zero[i].first && u <= zero[i].last)
+            return 0;
+    for (i = 0; i < sizeof(wide) / sizeof(wide[0]); i++)
+        if (u >= wide[i].first && u <= wide[i].last)
+            return 2;
+    return 1;
+}

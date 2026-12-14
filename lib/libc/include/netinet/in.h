@@ -42,4 +42,10 @@ struct sockaddr_in6 {
 #define INET_ADDRSTRLEN  16
 #define INET6_ADDRSTRLEN 46
 
+#define IN6_IS_ADDR_UNSPECIFIED(a) (!((a)->s6_addr[0]|(a)->s6_addr[1]|(a)->s6_addr[2]|(a)->s6_addr[3]|(a)->s6_addr[4]|(a)->s6_addr[5]|(a)->s6_addr[6]|(a)->s6_addr[7]|(a)->s6_addr[8]|(a)->s6_addr[9]|(a)->s6_addr[10]|(a)->s6_addr[11]|(a)->s6_addr[12]|(a)->s6_addr[13]|(a)->s6_addr[14]|(a)->s6_addr[15]))
+#define IN6_IS_ADDR_LOOPBACK(a) (!((a)->s6_addr[0]|(a)->s6_addr[1]|(a)->s6_addr[2]|(a)->s6_addr[3]|(a)->s6_addr[4]|(a)->s6_addr[5]|(a)->s6_addr[6]|(a)->s6_addr[7]|(a)->s6_addr[8]|(a)->s6_addr[9]|(a)->s6_addr[10]|(a)->s6_addr[11]|(a)->s6_addr[12]|(a)->s6_addr[13]|(a)->s6_addr[14]) && (a)->s6_addr[15] == 1)
+#define IN6_IS_ADDR_V4MAPPED(a) (!((a)->s6_addr[0]|(a)->s6_addr[1]|(a)->s6_addr[2]|(a)->s6_addr[3]|(a)->s6_addr[4]|(a)->s6_addr[5]|(a)->s6_addr[6]|(a)->s6_addr[7]|(a)->s6_addr[8]|(a)->s6_addr[9]) && (a)->s6_addr[10] == 0xff && (a)->s6_addr[11] == 0xff)
+#define IN6_IS_ADDR_LINKLOCAL(a) ((a)->s6_addr[0] == 0xfe && ((a)->s6_addr[1] & 0xc0) == 0x80)
+#define IN6_IS_ADDR_MULTICAST(a) ((a)->s6_addr[0] == 0xff)
+
 #endif

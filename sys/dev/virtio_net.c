@@ -78,10 +78,10 @@ static bool vq_setup(struct vq *q, uint16_t idx)
 static void rx_post(unsigned i)
 {
     rxq.avail[2 + rxq.avail_idx % rxq.qsz] = (uint16_t)i;
-    __sync_synchronize();
+    cpu_mfence();
     rxq.avail_idx++;
     rxq.avail[1] = rxq.avail_idx;
-    __sync_synchronize();
+    cpu_mfence();
     outw((uint16_t)(io + REG_QUEUE_NOTIFY), 0);
 }
 
@@ -141,17 +141,17 @@ int vnet_send(const void *frame, size_t len)
     txq.desc[0].len = (uint32_t)(len + HDR_LEN);
     txq.desc[0].flags = 0;
     txq.avail[2 + txq.avail_idx % txq.qsz] = 0;
-    __sync_synchronize();
+    cpu_mfence();
     txq.avail_idx++;
     txq.avail[1] = txq.avail_idx;
-    __sync_synchronize();
+    cpu_mfence();
     outw((uint16_t)(io + REG_QUEUE_NOTIFY), 1);
     for (spins = 0; txq.used[1] == txq.last_used; spins++) {
         if (spins > POLL_LIMIT)
             return -1;
-        __asm__ volatile("pause" : : : "memory");
+        cpu_pause();
     }
-    __sync_synchronize();
+    cpu_mfence();
     txq.last_used++;
     return 0;
 }
@@ -165,7 +165,7 @@ void vnet_poll(void (*rx)(const uint8_t *, size_t))
         uint8_t *e = (uint8_t *)rxq.used + 4 + 8u * (rxq.last_used % rxq.qsz);
         uint32_t id = *(volatile uint32_t *)e, len = *(volatile uint32_t *)(e + 4);
 
-        __sync_synchronize();
+        cpu_mfence();
         rxq.last_used++;
         if (id < RXN) {
             if (len > HDR_LEN && len <= BUFSZ)

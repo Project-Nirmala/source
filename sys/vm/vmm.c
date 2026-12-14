@@ -63,7 +63,7 @@ int vmm_map(uint64_t pml4, uint64_t va, uint64_t pa, uint64_t flags)
     if (!pte || (*pte & PTE_P))
         return -1;
     *pte = (pa & PTE_ADDR) | flags | PTE_P;
-    __asm__ volatile("invlpg (%0)" : : "r"(va) : "memory");
+    invlpg(va);
     return 0;
 }
 
@@ -82,8 +82,10 @@ uint64_t vmm_unmap(uint64_t pml4, uint64_t va)
     if (!(*pte & PTE_P))
         return 0;
     pa = *pte & PTE_ADDR;
+    if (*pte & PTE_DEV)
+        pa = 0;
     *pte = 0;
-    __asm__ volatile("invlpg (%0)" : : "r"(va) : "memory");
+    invlpg(va);
     return pa;
 }
 
@@ -107,9 +109,9 @@ void vmm_flush_va(uint64_t pml4, uint64_t va)
 {
     uint64_t cr3;
 
-    __asm__ volatile("movq %%cr3, %0" : "=r"(cr3));
+    cr3 = read_cr3();
     if ((cr3 & PTE_ADDR) == pml4)
-        __asm__ volatile("invlpg (%0)" : : "r"(va) : "memory");
+        invlpg(va);
 }
 
 uint64_t *vmm_next_user_pte(uint64_t pml4, uint64_t *cursor, unsigned want)
@@ -256,7 +258,7 @@ void vmm_init(struct limine_memmap_response *mm, uint64_t kvirt, uint64_t kphys)
 
 void vmm_switch(uint64_t pml4)
 {
-    __asm__ volatile("movq %0, %%cr3" : : "r"(pml4) : "memory");
+    write_cr3(pml4);
 }
 
 uint64_t vmm_new_user(void)
@@ -310,6 +312,11 @@ uint64_t vmm_copy_user(uint64_t src)
                         *dpte = e;
                         continue;
                     }
+                    if (e & PTE_DEV) {
+                        if (vmm_map(dst, va, e & PTE_ADDR, e & (PTE_RW | PTE_US | PTE_NX | PTE_PAT | PTE_PCD | PTE_DEV)) < 0)
+                            goto fail;
+                        continue;
+                    }
                     npa = pmm_alloc();
                     if (!npa)
                         goto fail;
@@ -347,7 +354,7 @@ void vmm_destroy_user(uint64_t pml4)
                 if (!(p2[i2] & PTE_P)) continue;
                 p1 = table_of(p2[i2]);
                 for (i1 = 0; i1 < 512; i1++) {
-                    if (p1[i1] & PTE_P)
+                    if ((p1[i1] & PTE_P) && !(p1[i1] & PTE_DEV))
                         pmm_free(p1[i1] & PTE_ADDR);
                     else if (PTE_IS_SWAPPED(p1[i1]))
                         swap_free(PTE_SWAP_SLOT(p1[i1]));

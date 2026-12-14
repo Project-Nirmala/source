@@ -71,14 +71,6 @@ static void apply_settings(void)
     }
 }
 
-static void start_pointer_daemon(char *const envp[])
-{
-    static char *const gpmd_argv[] = { "gpmd", 0 };
-
-    if (access("/dev/mouse", F_OK) == 0 && access("/dev/fbcon", F_OK) == 0)
-        spawn("/bin/gpmd", gpmd_argv, envp);
-}
-
 int main(int argc, char **argv, char **envp)
 {
     static char *const login_argv[] = { "login", 0 };
@@ -88,7 +80,7 @@ int main(int argc, char **argv, char **envp)
     (void)argc;
     (void)argv;
 
-#ifdef CONFIG_SELFTEST
+#if CONFIG_SELFTEST
     {
         static char *const test_argv[] = { "selftest", 0 };
 
@@ -101,7 +93,6 @@ int main(int argc, char **argv, char **envp)
     mkdir("/tmp", 01777);
     mkdir("/root", 0700);
     apply_settings();
-    start_pointer_daemon(envp);
 
     login = spawn("/bin/login", login_argv, envp);
     for (;;) {

@@ -94,7 +94,7 @@ bool e1000_probe(uint8_t mac[6])
     wr(REG_IMC, 0xFFFFFFFFu);
     wr(REG_CTRL, rd(REG_CTRL) | CTRL_RST);
     for (i = 0; i < POLL_LIMIT && (rd(REG_CTRL) & CTRL_RST); i++)
-        __asm__ volatile("pause" : : : "memory");
+        cpu_pause();
     wr(REG_IMC, 0xFFFFFFFFu);
     (void)rd(REG_ICR);
     wr(REG_CTRL, (rd(REG_CTRL) | CTRL_SLU | CTRL_ASDE) & ~((1u << 3) | (1u << 30) | (1u << 31)));
@@ -161,13 +161,13 @@ int e1000_send(const void *frame, size_t len)
     t->len = (uint16_t)len;
     t->cmd = 0x0B;
     t->status = 0;
-    __sync_synchronize();
+    cpu_mfence();
     tx_cur = (tx_cur + 1) % TXN;
     wr(REG_TDT, tx_cur);
     for (spins = 0; !(t->status & 1); spins++) {
         if (spins > POLL_LIMIT)
             return -1;
-        __asm__ volatile("pause" : : : "memory");
+        cpu_pause();
     }
     return 0;
 }
@@ -180,11 +180,11 @@ void e1000_poll(void (*rx)(const uint8_t *, size_t))
     while (rxr[rx_cur].status & 1) {
         unsigned len = rxr[rx_cur].len;
 
-        __sync_synchronize();
+        cpu_mfence();
         if (len && len <= BUFSZ)
             rx(rx_buf[rx_cur], len);
         rxr[rx_cur].status = 0;
-        __sync_synchronize();
+        cpu_mfence();
         wr(REG_RDT, rx_cur);
         rx_cur = (rx_cur + 1) % RXN;
     }

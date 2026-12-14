@@ -113,10 +113,10 @@ static int vblk_io(void *priv, int write, uint32_t blk, void *buf)
     v->desc[2].next = 0;
 
     v->avail->ring[v->avail_idx % v->qsz] = 0;
-    __sync_synchronize();
+    cpu_mfence();
     v->avail_idx++;
     v->avail->idx = v->avail_idx;
-    __sync_synchronize();
+    cpu_mfence();
     outw((uint16_t)(v->io + REG_QUEUE_NOTIFY), 0);
 
     for (spins = 0; v->used->idx == v->last_used; spins++) {
@@ -125,9 +125,9 @@ static int vblk_io(void *priv, int write, uint32_t blk, void *buf)
             kprintf("virtio-blk: request timed out, disk disabled\n");
             return -EIO;
         }
-        __asm__ volatile("pause" : : : "memory");
+        cpu_pause();
     }
-    __sync_synchronize();
+    cpu_mfence();
     v->last_used++;
     (void)inb((uint16_t)(v->io + REG_ISR));
     if (*status != 0)

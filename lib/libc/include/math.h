@@ -1,6 +1,10 @@
 #ifndef _LIBC_MATH_H
 #define _LIBC_MATH_H
 
+double __builtin_nan(const char *s);
+float __builtin_nanf(const char *s);
+float __builtin_inff(void);
+
 #define HUGE_VAL   (__builtin_huge_val())
 #define INFINITY   (__builtin_inff())
 #define NAN        (__builtin_nanf(""))
@@ -21,10 +25,14 @@
 double fabs(double x);
 double floor(double x);
 double ceil(double x);
+float  ceilf(float x);
+float  floorf(float x);
 double trunc(double x);
 double round(double x);
 double fmod(double x, double y);
 double sqrt(double x);
+float  sqrtf(float x);
+double cbrt(double x);
 double exp(double x);
 double log(double x);
 double log2(double x);

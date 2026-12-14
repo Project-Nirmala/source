@@ -1,0 +1,12 @@
+CROSS ?=
+OPTLEVEL ?= 2
+DBGFLAG ?= -g
+WERRFLAG ?= 
+CMDLINE ?= root=ram
+LIMINE_BRANCH ?= v11.x-binary
+QEMU_MEM ?= 256M
+BOOT_TIMEOUT ?= 3
+DISKIF ?= virtio
+DISKSIZE ?= 1024M
+NODISK ?=
+SBASE ?= 1

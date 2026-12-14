@@ -48,6 +48,21 @@ void   rewind(FILE *f);
 int    feof(FILE *f);
 int    ferror(FILE *f);
 void   clearerr(FILE *f);
+
+int    getc_unlocked(FILE *f);
+int    getchar_unlocked(void);
+int    putc_unlocked(int c, FILE *f);
+int    putchar_unlocked(int c);
+int    feof_unlocked(FILE *f);
+int    ferror_unlocked(FILE *f);
+int    fflush_unlocked(FILE *f);
+size_t fread_unlocked(void *buf, size_t size, size_t n, FILE *f);
+size_t fwrite_unlocked(const void *buf, size_t size, size_t n, FILE *f);
+char  *fgets_unlocked(char *s, int n, FILE *f);
+int    fputs_unlocked(const char *s, FILE *f);
+void   flockfile(FILE *f);
+int    ftrylockfile(FILE *f);
+void   funlockfile(FILE *f);
 int    fileno(FILE *f);
 int    setvbuf(FILE *f, char *buf, int mode, size_t size);
 void   setbuf(FILE *f, char *buf);
@@ -66,6 +81,9 @@ int vsprintf(char *buf, const char *fmt, va_list ap);
 int vsnprintf(char *buf, size_t size, const char *fmt, va_list ap);
 
 int sscanf(const char *s, const char *fmt, ...);
+int fscanf(FILE *f, const char *fmt, ...);
+int vfscanf(FILE *f, const char *fmt, va_list ap);
+void setlinebuf(FILE *f);
 int vsscanf(const char *s, const char *fmt, va_list ap);
 
 int     fseeko(FILE *f, off_t off, int whence);

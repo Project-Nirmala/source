@@ -3,7 +3,7 @@
 #include "proc.h"
 #include "cpu.h"
 #include "uaccess.h"
-#include "errno.h"
+#include <sys/errno.h>
 
 #define SIGKILL_N 9
 #define SIGSTOP_N 19
@@ -35,6 +35,8 @@ int sig_deliver(struct trapframe *tf)
     if (sig != SIGKILL_N && sig != SIGSTOP_N && (p->sig_mask >> sig) & 1)
         return 0;
     h = p->sig_handler[sig];
+    if (h == 0 && (sig == 17 || sig == 18 || sig == 23 || sig == 28))
+        h = 1;
     if (sig == SIGKILL_N || h == 0)
         proc_kill_self(sig);
     p->pending_sig = 0;

@@ -1,0 +1,1002 @@
+#!/bin/dash
+set -u
+
+ROOT=${NIRPKG_ROOT:-}
+CONF=${NIRPKG_CONF:-$ROOT/etc/nirpkg.conf}
+[ -f "$CONF" ] && . "$CONF"
+APPINDEX_URL=${APPINDEX_URL:-http://10.0.2.2:8080/APPINDEX}
+DB=$ROOT/var/db/nirpkg
+CACHE=$ROOT/var/cache/nirpkg
+TMPBASE=${NIRPKG_TMP:-$ROOT/var/tmp/nirpkg}
+INDEX=$DB/APPINDEX
+REPOS=${NIRPKG_REPOS:-$ROOT/etc/nirpkg.repos}
+SCRIPT_BASE=
+SCRIPT_REPO=
+FORCE=${NIRPKG_FORCE:-0}
+VISITED=
+FETCHED=
+FQ=0
+FPROG=0
+NOCONFIRM=${NIRPKG_NOCONFIRM:-0}
+ORDER=
+WORK=
+KEEP=0
+
+die() { echo "pkg: $*" >&2; exit 1; }
+VERBOSE=${NIRPKG_VERBOSE:-1}
+msg() { echo "==> $*" >&2; }
+vmsg() { [ "$VERBOSE" = 1 ] && echo "  -> $*" >&2; return 0; }
+
+indent() {
+    while IFS= read -r l; do
+        case $l in
+        "@@ "*) echo "  -> ${l#@@ }" >&2 ;;
+        *) printf '%s\n' "$l" >&2 ;;
+        esac
+    done
+}
+
+hsize() {
+    n=$(wc -c < "$1" | tr -d ' ')
+    if [ "$n" -ge 1048576 ]; then echo "$((n / 1048576)).$((n % 1048576 * 10 / 1048576)) MiB"
+    elif [ "$n" -ge 1024 ]; then echo "$((n / 1024)) KiB"
+    else echo "$n B"; fi
+}
+
+IMG=
+CHOICE_ENV=
+CHOICE_TAG=
+
+cleanup() { [ -n "$WORK" ] && [ "$KEEP" != 1 ] && rm -rf "$WORK"; [ -n "$IMG" ] && rm -rf "$IMG"; rmdir "$DB/lock" 2>/dev/null; }
+
+need_root() {
+    [ "$(id -u)" = 0 ] || [ -n "$ROOT" ] || die "must be root"
+}
+
+lock() {
+    mkdir -p "$DB"
+    mkdir "$DB/lock" 2>/dev/null || die "another pkg is running ($DB/lock)"
+    trap 'cleanup' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+}
+
+sortf() { sort "$1" > "$1.tmp" && mv "$1.tmp" "$1"; }
+
+extract_tar() {
+    err=$WORK/tar.err
+    tar -x -C "$WORK/src" -f - 2>"$err"
+    rc=$?
+    if [ $rc != 0 ]; then
+        if [ "$(grep -vc 'File name too long' "$err")" = 0 ]; then
+            skipped=$(sort -u "$err" | wc -l | tr -d ' ')
+            vmsg "skipped $skipped entries with names longer than the filesystem limit"
+        else
+            cat "$err" >&2
+            return 1
+        fi
+    fi
+    rm -f "$err"
+    return 0
+}
+
+confirm() {
+    [ "$NOCONFIRM" = 1 ] && return 0
+    [ -t 0 ] || return 0
+    printf '%s' "Proceed? [Y/n] " >&2
+    read -r ans
+    case $ans in
+    ""|y|Y|yes|YES) return 0 ;;
+    *) die "aborted" ;;
+    esac
+}
+
+quiet_tar() {
+    awk '!/Directory not empty/ && !/remove \.: Invalid/ { print > "/dev/stderr" }'
+}
+
+sha_of() { sha256sum "$1" | cut -d' ' -f1; }
+
+fetch() {
+    mkdir -p "$(dirname "$2")"
+    case $1 in
+    http://*|https://*)
+        if command -v curl >/dev/null 2>&1; then
+            [ "$FQ" = 1 ] || vmsg "fetching ${1##*/}"
+            if [ "$FPROG" = 1 ] && [ "$VERBOSE" = 1 ]; then
+                curl -fL --retry 4 --retry-delay 1 --retry-all-errors -o "$2.part" "$1" || { rm -f "$2.part"; return 1; }
+            else
+                curl -fsSL --retry 4 --retry-delay 1 --retry-all-errors -o "$2.part" "$1" || { rm -f "$2.part"; return 1; }
+            fi
+        else
+            wget -q -O "$2.part" "$1" || { rm -f "$2.part"; return 1; }
+        fi ;;
+    file://*) cp "${1#file://}" "$2.part" || return 1 ;;
+    /*) cp "$1" "$2.part" || return 1 ;;
+    *) return 1 ;;
+    esac
+    [ -s "$2.part" ] || { rm -f "$2.part"; return 1; }
+    case $1 in http://*|https://*) [ "$FQ" = 1 ] || vmsg "downloaded ${1##*/} ($(hsize "$2.part"))" ;; esac
+    mv "$2.part" "$2"
+}
+
+repo_list() {
+    echo "main $APPINDEX_URL"
+    [ -f "$REPOS" ] && awk '!/^#/ && NF >= 2 { print $1, $2 }' "$REPOS"
+}
+
+index_lookup() {
+    [ -f "$INDEX" ] || die "no package index, run: pkg update"
+    case $1 in
+    *@*) awk -v n="${1%@*}" -v r="${1#*@}" '$1 == n && $5 == r { print $2, $3, $4, $5; exit }' "$INDEX" ;;
+    *) awk -v n="$1" '$1 == n { print $2, $3, $4, $5; exit }' "$INDEX" ;;
+    esac
+}
+
+is_installed() { [ -d "$DB/installed/$1" ]; }
+
+installed_ver() { cat "$DB/installed/$1/version" 2>/dev/null; }
+
+fetch_script() {
+    entry=$(index_lookup "$1")
+    [ -n "$entry" ] || die "package not found: $1"
+    set -- "${1%@*}" $entry
+    SCRIPT_BASE=$4
+    SCRIPT_REPO=$5
+    want=$3
+    [ "$want" = "-" ] && want=
+    if [ -z "$want" ] && [ "${NIRPKG_REQUIRE_SUMS:-0}" = 1 ]; then
+        die "$1: repository $SCRIPT_REPO gives no checksum for the build script"
+    fi
+    SCRIPT=$CACHE/scripts/$SCRIPT_REPO-$1.sh
+    case " $FETCHED " in
+    *" $SCRIPT "*) ;;
+    *) fetch "$2" "$SCRIPT" || die "cannot fetch build script for $1"
+       FETCHED="$FETCHED $SCRIPT" ;;
+    esac
+    if [ -n "$want" ]; then
+        [ "$(sha_of "$SCRIPT")" = "$want" ] || { rm -f "$SCRIPT"; die "checksum mismatch for $1 build script"; }
+    fi
+    grep -q '^pkgname=' "$SCRIPT" || { rm -f "$SCRIPT"; die "invalid build script for $1"; }
+}
+
+meta() {
+    ( . "$SCRIPT" >/dev/null 2>&1; eval "printf '%s' \"\${$1:-}\"" )
+}
+
+resolve() {
+    case " $VISITED " in *" ${1%@*} "*) return ;; esac
+    VISITED="$VISITED ${1%@*}"
+    FQ=${2:-1}
+    fetch_script "$1"
+    FQ=0
+    for d in $(meta depends); do
+        resolve "$d"
+    done
+    ORDER="$ORDER $1"
+}
+
+manifest_of() {
+    ( cd "$1" || exit 1
+      { find . ! -type d | sed 's|^\./||'
+        find . -type d | sed 's|^\./||; s|^\.$||; /^$/d; s|$|/|'
+      } | sort )
+}
+
+get_sources() {
+    pkg=$1
+    n=0
+    sums=$(meta sha256)
+    for s in $(meta source); do
+        n=$((n + 1))
+        case $s in
+        git+*)
+            u=${s#git+}
+            ref=
+            case $u in *"#"*) ref=${u#*#}; u=${u%%#*} ;; esac
+            d=$WORK/src/$(basename "${u%.git}")
+            vmsg "cloning $u"
+            if [ -n "$ref" ]; then
+                git clone -q --depth 1 --branch "$ref" "$u" "$d" || die "git clone failed: $u"
+            else
+                git clone -q --depth 1 "$u" "$d" || die "git clone failed: $u"
+            fi ;;
+        *)
+            case $s in
+            http://*|https://*|file://*|/*) url=$s ;;
+            *) url=$SCRIPT_BASE/$s ;;
+            esac
+            f=$CACHE/sources/${s##*/}
+            if [ -f "$f" ]; then vmsg "cached ${s##*/}"; else
+                vmsg "downloading ${s##*/}"
+                FPROG=1
+                fetch "$url" "$f" || die "cannot download $s"
+                FPROG=0
+            fi
+            want=$(printf '%s\n' $sums | sed -n "${n}p")
+            [ -n "$want" ] || die "missing sha256 for $s"
+            [ "$(sha_of "$f")" = "$want" ] || { rm -f "$f"; die "checksum mismatch: ${s##*/}"; }
+            vmsg "verified ${s##*/}"
+            vmsg "extracting ${s##*/}"
+            case $f in
+            *.tar.gz|*.tgz) gzip -dc "$f" 2>/dev/null | extract_tar || die "extract failed: $f" ;;
+            *.tar.bz2|*.tbz2) bzip2 -dc "$f" 2>/dev/null | extract_tar || die "extract failed: $f" ;;
+            *.tar.zst) zstd -dc "$f" 2>/dev/null | extract_tar || die "extract failed: $f" ;;
+            *.tar) extract_tar < "$f" || die "extract failed: $f" ;;
+            *.gz) gzip -dc "$f" > "$WORK/src/$(basename "${f%.gz}")" || die "extract failed: $f" ;;
+            *) cp "$f" "$WORK/src/" ;;
+            esac
+            [ "${NIRPKG_NOCACHE:-0}" = 1 ] && rm -f "$f" ;;
+        esac
+    done
+}
+
+
+choice_valid_name() {
+    case $1 in
+    ""|*[!A-Z0-9_]*|[0-9]*) return 1 ;;
+    esac
+    return 0
+}
+
+choice_count() { printf '%s' "$1" | awk -F, '{ print NF }'; }
+
+choice_label() { printf '%s' "$1" | cut -d, -f"$2"; }
+
+choice_saved() {
+    [ -f "$DB/choices/$1" ] || return 0
+    sed -n "s/^$2=//p" "$DB/choices/$1" | head -n 1
+}
+
+choice_norm_yn() {
+    case $1 in
+    y|Y|yes|YES|Yes|1) echo 1 ;;
+    n|N|no|NO|No|0) echo 0 ;;
+    *) return 1 ;;
+    esac
+}
+
+choice_norm_menu() {
+    case $1 in
+    ""|*[!0-9]*) return 1 ;;
+    esac
+    [ "$1" -ge 1 ] && [ "$1" -le "$2" ] || return 1
+    echo "$1"
+}
+
+choice_norm_multi() {
+    v=$(printf '%s' "$1" | tr ',' ' ')
+    n=$2
+    case $v in
+    a|A|all|ALL) i=1; out=; while [ "$i" -le "$n" ]; do out="$out $i"; i=$((i + 1)); done; echo $out; return 0 ;;
+    n|N|none|NONE|0|"") echo; return 0 ;;
+    esac
+    out=
+    for t in $v; do
+        case $t in
+        ""|*[!0-9]*) return 1 ;;
+        esac
+        [ "$t" -ge 1 ] && [ "$t" -le "$n" ] || return 1
+        case " $out " in *" $t "*) ;; *) out="$out $t" ;; esac
+    done
+    echo $out
+}
+
+choice_labels_of() {
+    out=
+    for t in $2; do
+        l=$(choice_label "$1" "$t")
+        out="${out:+$out,}$l"
+    done
+    printf '%s' "$out"
+}
+
+ask_choices() {
+    ac_pkg=$1
+    ac_force=${2:-0}
+    CHOICE_ENV=
+    CHOICE_TAG=
+    ac_spec=$(meta choices)
+    [ -n "$ac_spec" ] || return 0
+    ac_tty=0
+    [ -t 0 ] && ac_tty=1
+    ac_ask=0
+    [ "$ac_tty" = 1 ] && [ "$NOCONFIRM" != 1 ] && ac_ask=1
+    [ "$ac_force" = 1 ] && ac_ask=1
+    ac_answers=
+    ac_shown=0
+    ac_nl='
+'
+    ac_ifs=$IFS
+    IFS=$ac_nl
+    for ac_line in $ac_spec; do
+        IFS=$ac_ifs
+        [ -n "$ac_line" ] || { IFS=$ac_nl; continue; }
+        ac_name=$(printf '%s' "$ac_line" | cut -d'|' -f1)
+        ac_type=$(printf '%s' "$ac_line" | cut -d'|' -f2)
+        ac_def=$(printf '%s' "$ac_line" | cut -d'|' -f3)
+        ac_prompt=$(printf '%s' "$ac_line" | cut -d'|' -f4)
+        ac_opts=$(printf '%s' "$ac_line" | cut -d'|' -f5)
+        choice_valid_name "$ac_name" || die "$ac_pkg: bad option name '$ac_name'"
+        ac_n=0
+        [ -n "$ac_opts" ] && ac_n=$(choice_count "$ac_opts")
+        case $ac_type in
+        yn) ;;
+        menu|multi) [ "$ac_n" -ge 1 ] || die "$ac_pkg: option $ac_name has no choices" ;;
+        *) die "$ac_pkg: option $ac_name has unknown type '$ac_type'" ;;
+        esac
+        ac_have=0
+        ac_val=
+        ac_envset=$(eval "printf '%s' \"\${NIRPKG_$ac_name+x}\"")
+        ac_saved=
+        ac_hassaved=0
+        if [ -f "$DB/choices/$ac_pkg" ] && grep -q "^$ac_name=" "$DB/choices/$ac_pkg"; then
+            ac_hassaved=1
+            ac_saved=$(choice_saved "$ac_pkg" "$ac_name")
+        fi
+        if [ -n "$ac_envset" ]; then
+            ac_env=$(eval "printf '%s' \"\$NIRPKG_$ac_name\"")
+            ac_val=$(choice_norm_$ac_type "$ac_env" "$ac_n") || die "$ac_pkg: bad value '$ac_env' for NIRPKG_$ac_name"
+            ac_have=1
+        elif [ "$ac_hassaved" = 1 ] && [ "$ac_force" != 1 ]; then
+            if ac_val=$(choice_norm_$ac_type "$ac_saved" "$ac_n"); then
+                ac_have=1
+            fi
+        fi
+        if [ "$ac_have" = 0 ]; then
+            ac_dsrc=$ac_def
+            [ -n "$ac_saved" ] && ac_dsrc=$ac_saved
+            ac_dval=$(choice_norm_$ac_type "$ac_dsrc" "$ac_n") || ac_dval=$(choice_norm_$ac_type "$ac_def" "$ac_n") || die "$ac_pkg: option $ac_name has a bad default"
+            if [ "$ac_ask" = 1 ]; then
+                if [ "$ac_shown" = 0 ]; then
+                    msg "$ac_pkg: build options"
+                    ac_shown=1
+                fi
+                while :; do
+                    case $ac_type in
+                    yn)
+                        if [ "$ac_dval" = 1 ]; then ac_hint="Y/n"; else ac_hint="y/N"; fi
+                        printf '  %s [%s] ' "$ac_prompt" "$ac_hint" >&2
+                        ;;
+                    menu)
+                        printf '  %s\n' "$ac_prompt" >&2
+                        ac_i=1
+                        while [ "$ac_i" -le "$ac_n" ]; do
+                            printf '    %s) %s\n' "$ac_i" "$(choice_label "$ac_opts" "$ac_i")" >&2
+                            ac_i=$((ac_i + 1))
+                        done
+                        printf '  choice [%s] ' "$ac_dval" >&2
+                        ;;
+                    multi)
+                        printf '  %s\n' "$ac_prompt" >&2
+                        ac_i=1
+                        while [ "$ac_i" -le "$ac_n" ]; do
+                            printf '    %s) %s\n' "$ac_i" "$(choice_label "$ac_opts" "$ac_i")" >&2
+                            ac_i=$((ac_i + 1))
+                        done
+                        printf '  numbers, A=all, N=none [%s] ' "$(echo $ac_dval | tr ' ' ',')" >&2
+                        ;;
+                    esac
+                    ac_ans=
+                    read -r ac_ans || die "no input for option $ac_name"
+                    if [ -z "$ac_ans" ]; then
+                        ac_val=$ac_dval
+                        break
+                    fi
+                    if ac_val=$(choice_norm_$ac_type "$ac_ans" "$ac_n"); then
+                        break
+                    fi
+                    echo "  invalid answer, try again" >&2
+                done
+            else
+                ac_val=$ac_dval
+            fi
+        fi
+        ac_answers="$ac_answers$ac_name=$ac_val$ac_nl"
+        CHOICE_ENV="${CHOICE_ENV}export $ac_name='$ac_val'$ac_nl"
+        case $ac_type in
+        menu|multi)
+            ac_lab=$(choice_labels_of "$ac_opts" "$ac_val")
+            CHOICE_ENV="${CHOICE_ENV}export ${ac_name}_LABEL='$ac_lab'$ac_nl"
+            ;;
+        esac
+        IFS=$ac_nl
+    done
+    IFS=$ac_ifs
+    mkdir -p "$DB/choices"
+    printf '%s' "$ac_answers" > "$DB/choices/$ac_pkg"
+    CHOICE_TAG=.$(printf '%s' "$ac_answers" | sha256sum | cut -c1-8)
+    return 0
+}
+
+build_pkg() {
+    spec=$1
+    pkg=${1%@*}
+    fetch_script "$spec"
+    ver=$(meta pkgver)
+    rel=$(meta pkgrel)
+    [ -n "$ver" ] || die "$pkg: pkgver not set"
+    [ -n "$rel" ] && ver=$ver-$rel
+    ask_choices "$pkg" 0
+    BIN=$CACHE/bin/$pkg-$ver$CHOICE_TAG.tar.gz
+    KEEP=0
+    WORK=$TMPBASE/$pkg.$$
+    if [ "$(meta resume)" = 1 ]; then
+        KEEP=1
+        WORK=$TMPBASE/$pkg-$ver$CHOICE_TAG.resume
+    fi
+    stamp=$(sha_of "$SCRIPT")
+    resumed=0
+    if [ "$KEEP" = 1 ] && [ "$(cat "$WORK/sources.ok" 2>/dev/null)" = "$stamp" ]; then
+        resumed=1
+        rm -rf "$WORK/pkg"
+    else
+        rm -rf "$WORK"
+    fi
+    mkdir -p "$WORK/src" "$WORK/pkg"
+    rebuild=${NIRPKG_REBUILD:-0}
+    case $CHOICE_ENV in
+    *"export CONFIGURE='1'"*) rebuild=1 ;;
+    esac
+    if [ -f "$BIN" ] && [ "$rebuild" != 1 ]; then
+        msg "using cached binary $pkg $ver"
+        gzip -dc "$BIN" 2>/dev/null | tar -x -C "$WORK/pkg" -f - 2>&1 | quiet_tar; [ -n "$(ls -A "$WORK/pkg")" ] || die "cannot unpack $BIN"
+    else
+        msg "building $pkg $ver"
+        XTRACE=
+        [ "${NIRPKG_TRACE:-0}" = 1 ] && XTRACE="set -x"
+        if [ "$resumed" = 1 ]; then
+            msg "resuming previous build of $pkg"
+        else
+            get_sources "$pkg"
+            echo "$stamp" > "$WORK/sources.ok"
+        fi
+        {
+            echo "set -e"
+            echo "srcdir='$WORK/src'"
+            echo "pkgdir='$WORK/pkg'"
+            echo "DESTDIR='$WORK/pkg'"
+            echo "export srcdir pkgdir DESTDIR"
+            printf '%s' "$CHOICE_ENV"
+            echo ". '$SCRIPT'"
+            echo "cd \"\$srcdir\""
+            echo "if command -v build >/dev/null 2>&1; then echo '@@ build'; ${XTRACE:-:}; build; set +x; fi"
+            echo "cd \"\$srcdir\""
+            echo "command -v package >/dev/null 2>&1 || { echo 'pkg: $pkg has no package()' >&2; exit 1; }"
+            echo "echo '@@ package'"
+            echo "${XTRACE:-:}"
+            echo "package"
+        } > "$WORK/run.sh"
+        mkdir -p "$CACHE"
+        LOG=$CACHE/build-$pkg.log
+        st=$WORK/status
+        if [ "$VERBOSE" = 1 ]; then
+            { dash "$WORK/run.sh" 2>&1; echo $? > "$st"; } | tee "$LOG" | indent
+        else
+            { dash "$WORK/run.sh" 2>&1; echo $? > "$st"; } > "$LOG"
+        fi
+        if [ "$(cat "$st" 2>/dev/null)" != 0 ]; then
+            [ "$VERBOSE" = 1 ] || tail -n 25 "$LOG" | sed -e '/^@@ /d' >&2
+            die "build failed: $pkg (full log: $LOG)"
+        fi
+        rm -f "$LOG"
+        [ -n "$(ls -A "$WORK/pkg")" ] || die "$pkg: package is empty"
+        rm -f "$WORK/pkg/usr/share/info/dir"
+        if [ "${NIRPKG_NOCACHE:-0}" != 1 ]; then
+            mkdir -p "$CACHE/bin"
+            tar -c -C "$WORK/pkg" -f - . | gzip -c > "$BIN.part" && mv "$BIN.part" "$BIN"
+        fi
+    fi
+    PKGVER=$ver
+}
+
+same_file() {
+    if [ -L "$1" ] && [ -L "$2" ]; then
+        [ "$(readlink "$1")" = "$(readlink "$2")" ]
+    elif [ -f "$1" ] && [ -f "$2" ] && [ ! -L "$1" ] && [ ! -L "$2" ]; then
+        [ "$(sha_of "$1")" = "$(sha_of "$2")" ]
+    else
+        return 1
+    fi
+}
+
+adopt_one() {
+    p=$1
+    awk -v p="$p" '$0 == "@" p { on = 1; next } /^@/ { on = 0 } on' "$CACHE/MANIFESTS" > "$CACHE/adopt.mf"
+    [ -s "$CACHE/adopt.mf" ] || return 0
+    while IFS= read -r f; do
+        case $f in */) continue ;; esac
+        [ -e "$ROOT/$f" ] || [ -L "$ROOT/$f" ] || return 0
+    done < "$CACHE/adopt.mf"
+    fetch_script "$p"
+    d=$DB/installed/$p
+    mkdir -p "$d"
+    cp "$CACHE/adopt.mf" "$d/manifest"
+    printf '%s-%s\n' "$(meta pkgver)" "$(meta pkgrel)" > "$d/version"
+    meta depends > "$d/depends"
+    cp "$SCRIPT" "$d/build"
+    printf '%s\n' "$SCRIPT_REPO" > "$d/repo"
+}
+
+adopt_live() {
+    [ -f "$DB/adopted" ] && return 0
+    mkdir -p "$DB/installed"
+    for d in "$DB"/installed/*; do
+        [ -d "$d" ] && { : > "$DB/adopted"; return 0; }
+    done
+    mkdir -p "$CACHE"
+    bu=$(awk '$5 == "main" && $2 ~ /\/base\/[^\/]+\.sh$/ { sub(/\/[^\/]+$/, "", $2); print $2; exit }' "$INDEX")
+    [ -n "$bu" ] || return 0
+    fetch "$bu/MANIFESTS" "$CACHE/MANIFESTS" 2>/dev/null || return 0
+    for p in $(sed -n 's/^@//p' "$CACHE/MANIFESTS"); do
+        ( adopt_one "$p" ) 2>/dev/null
+    done
+    rm -f "$CACHE/adopt.mf"
+    : > "$DB/adopted"
+}
+
+install_built() {
+    pkg=$1
+    ver=$PKGVER
+    new=$WORK/manifest
+    manifest_of "$WORK/pkg" > "$new"
+    others=$WORK/others
+    : > "$others"
+    for d in "$DB"/installed/*; do
+        [ -d "$d" ] || continue
+        [ "$(basename "$d")" = "$pkg" ] && continue
+        cat "$d/manifest" >> "$others"
+    done
+    sortf "$others"
+    mine=$WORK/mine
+    if is_installed "$pkg"; then cp "$DB/installed/$pkg/manifest" "$mine"; else : > "$mine"; fi
+    sortf "$mine"
+    bad=0
+    while IFS= read -r f; do
+        case $f in */) continue ;; esac
+        if grep -qFx -- "$f" "$others"; then
+            echo "pkg: conflict: /$f is owned by another package" >&2
+            bad=1
+        elif { [ -e "$ROOT/$f" ] || [ -L "$ROOT/$f" ]; } && ! grep -qFx -- "$f" "$mine" && ! same_file "$ROOT/$f" "$WORK/pkg/$f"; then
+            echo "pkg: conflict: /$f exists and is not owned by a package" >&2
+            bad=1
+        fi
+    done < "$new"
+    if [ $bad = 1 ] && [ "$FORCE" != 1 ]; then
+        die "refusing to install $pkg (set NIRPKG_FORCE=1 to override)"
+    fi
+    mkdir -p "${ROOT:-/}"
+    tar -c -C "$WORK/pkg" -f - . | tar -x -C "${ROOT:-/}" -f - 2>&1 | quiet_tar
+    while IFS= read -r f; do
+        case $f in */) continue ;; esac
+        [ -e "$ROOT/$f" ] || [ -L "$ROOT/$f" ] || die "install failed: /$f is missing"
+    done < "$new"
+    sortf "$new"
+    comm -23 "$mine" "$new" | sort -r | while IFS= read -r f; do
+        case $f in
+        */) rmdir "$ROOT/$f" 2>/dev/null ;;
+        *) rm -f "$ROOT/$f" ;;
+        esac
+    done
+    mkdir -p "$DB/installed/$pkg"
+    cp "$new" "$DB/installed/$pkg/manifest"
+    printf '%s\n' "$ver" > "$DB/installed/$pkg/version"
+    meta depends > "$DB/installed/$pkg/depends"
+    cp "$SCRIPT" "$DB/installed/$pkg/build"
+    printf '%s\n' "$SCRIPT_REPO" > "$DB/installed/$pkg/repo"
+    vmsg "installed $(wc -l < "$new" | tr -d ' ') entries"
+    msg "installed $pkg $ver"
+    rm -rf "$WORK"
+    WORK=
+}
+
+update_index() {
+    mkdir -p "$DB/index"
+    : > "$INDEX.new"
+    repo_list | while read -r name url; do
+        if ! fetch "$url" "$DB/index/$name.new"; then
+            echo "pkg: warning: cannot fetch repository $name ($url)" >&2
+            [ -f "$DB/index/$name" ] || continue
+        else
+            mv "$DB/index/$name.new" "$DB/index/$name"
+        fi
+        awk -v b="${url%/*}" -v r="$name" '!/^#/ && NF >= 2 {
+            a = $2
+            if (a !~ /^(https?:\/\/|file:\/\/|\/)/) a = b "/" a
+            print $1, a, (NF >= 3 ? $3 : "-"), b, r
+        }' "$DB/index/$name" >> "$INDEX.new"
+    done
+    [ -s "$INDEX.new" ] || { rm -f "$INDEX.new"; die "no repository could be read"; }
+    mv "$INDEX.new" "$INDEX"
+    vmsg "index updated: $(awk '!seen[$1]++' "$INDEX" | wc -l | tr -d ' ') packages from $(repo_list | wc -l | tr -d ' ') repositories"
+}
+
+cmd_update() {
+    need_root
+    lock
+    update_index
+    adopt_live
+    msg "index up to date"
+}
+
+valid_repo_name() {
+    case $1 in
+    ""|main|*[!a-z0-9_-]*) return 1 ;;
+    esac
+}
+
+cmd_repo() {
+    sub=${1:-list}
+    [ $# -ge 1 ] && shift
+    case $sub in
+    list)
+        repo_list | while read -r name url; do echo "$name $url"; done ;;
+    add)
+        [ $# -eq 2 ] || die "usage: pkg repo add <name> <APPINDEX url>"
+        need_root
+        valid_repo_name "$1" || die "invalid repository name: $1"
+        repo_list | awk -v n="$1" '$1 == n { f = 1 } END { exit !f }' && die "repository exists: $1"
+        case $2 in
+        http://*) echo "pkg: warning: $2 is not HTTPS; the index can be altered in transit" >&2 ;;
+        https://*|file://*|/*) ;;
+        *) die "repository address must be an http(s):// URL or an absolute path" ;;
+        esac
+        lock
+        mkdir -p "$DB/index"
+        fetch "$2" "$DB/index/$1.test" || die "cannot fetch $2"
+        awk '!/^#/ && NF >= 2 { ok = 1 } END { exit !ok }' "$DB/index/$1.test" || { rm -f "$DB/index/$1.test"; die "not a valid APPINDEX: $2"; }
+        rm -f "$DB/index/$1.test"
+        mkdir -p "$(dirname "$REPOS")"
+        printf '%s %s\n' "$1" "$2" >> "$REPOS"
+        msg "added repository $1 (its build scripts run as root)"
+        update_index ;;
+    remove|del)
+        [ $# -eq 1 ] || die "usage: pkg repo remove <name>"
+        need_root
+        [ -f "$REPOS" ] && awk -v n="$1" '$1 == n { f = 1 } END { exit !f }' "$REPOS" || die "no such repository: $1"
+        lock
+        awk -v n="$1" '$1 != n' "$REPOS" > "$REPOS.tmp" && mv "$REPOS.tmp" "$REPOS"
+        rm -f "$DB/index/$1"
+        msg "removed repository $1"
+        update_index ;;
+    *) die "usage: pkg repo [list | add <name> <url> | remove <name>]" ;;
+    esac
+}
+
+cmd_search() {
+    [ -f "$INDEX" ] || die "no package index, run: pkg update"
+    awk -v p="${1:-}" 'index($1, p) { print $1 " (" $5 ")" }' "$INDEX"
+}
+
+cmd_info() {
+    [ $# -ge 1 ] || die "usage: pkg info <pkg>"
+    fetch_script "$1"
+    echo "repo:    $SCRIPT_REPO"
+    echo "name:    $(meta pkgname)"
+    echo "version: $(meta pkgver)"
+    echo "desc:    $(meta pkgdesc)"
+    echo "depends: $(meta depends)"
+    echo "source:  $(meta source)"
+    ch=$(meta choices)
+    if [ -n "$ch" ]; then
+        echo "options:"
+        printf '%s\n' "$ch" | awk -F'|' -v f="$DB/choices/${1%@*}" 'BEGIN { while ((getline l < f) > 0) { split(l, a, "="); s[a[1]] = a[2] } } NF >= 4 { printf "  %s (%s): %s%s\n", $1, $2, $4, ($1 in s) ? " [saved: " s[$1] "]" : "" }'
+    fi
+    if is_installed "$1"; then echo "status:  installed $(installed_ver "$1")"; else echo "status:  not installed"; fi
+}
+
+cmd_install() {
+    [ $# -ge 1 ] || die "usage: pkg -i <pkg>..."
+    need_root
+    lock
+    [ -f "$INDEX" ] || update_index
+    adopt_live
+    for p in "$@"; do resolve "$p" 0; done
+    todo=
+    asked=
+    for p in "$@"; do asked="$asked ${p%@*}"; done
+    for p in $ORDER; do
+        case " $asked " in
+        *" ${p%@*} "*) todo="$todo $p" ;;
+        *) is_installed "${p%@*}" || todo="$todo $p" ;;
+        esac
+    done
+    set -- $todo
+    msg "installing $# package(s):$todo"
+    confirm
+    for p in $todo; do
+        build_pkg "$p"
+        install_built "${p%@*}"
+    done
+}
+
+cmd_configure() {
+    [ $# -ge 1 ] || die "usage: pkg configure <pkg>..."
+    [ -t 0 ] || die "configure needs a terminal"
+    need_root
+    lock
+    [ -f "$INDEX" ] || update_index
+    for p in "$@"; do
+        fetch_script "$p"
+        if [ -z "$(meta choices)" ]; then
+            msg "$p has no build options"
+            continue
+        fi
+        ask_choices "${p%@*}" 1
+        msg "saved options for $p, apply them with: pkg install $p"
+    done
+}
+
+cmd_build() {
+    [ $# -ge 1 ] || die "usage: pkg build <pkg>..."
+    need_root
+    lock
+    [ -f "$INDEX" ] || update_index
+    for p in "$@"; do
+        build_pkg "$p"
+        msg "binary: $BIN"
+        rm -rf "$WORK"
+        WORK=
+    done
+}
+
+cmd_download() {
+    [ $# -ge 1 ] || die "usage: pkg download <pkg>..."
+    need_root
+    lock
+    [ -f "$INDEX" ] || update_index
+    for p in "$@"; do resolve "$p" 0; done
+    for p in $ORDER; do
+        build_pkg "$p"
+        echo "${p%@*} $PKGVER $BIN"
+        rm -rf "$WORK"
+        WORK=
+    done
+}
+
+cmd_image() {
+    [ $# -ge 2 ] || die "usage: pkg image <out.tar> <pkg>..."
+    out=$1
+    shift
+    need_root
+    lock
+    update_index
+    for p in "$@"; do resolve "$p" 0; done
+    IMG=$TMPBASE/image.$$
+    rm -rf "$IMG"
+    mkdir -p "$IMG/root"
+    for p in $ORDER; do
+        name=${p%@*}
+        build_pkg "$p"
+        tar -c -C "$WORK/pkg" -f - . | tar -x -C "$IMG/root" -f - 2>&1 | quiet_tar
+        db=$IMG/root/var/db/nirpkg/installed/$name
+        mkdir -p "$db"
+        manifest_of "$WORK/pkg" > "$db/manifest"
+        printf '%s\n' "$PKGVER" > "$db/version"
+        meta depends > "$db/depends"
+        cp "$SCRIPT" "$db/build"
+        printf '%s\n' "$SCRIPT_REPO" > "$db/repo"
+        rm -rf "$WORK"
+        WORK=
+    done
+    bootdir=${out%.tar}.boot
+    rm -rf "$bootdir"
+    mkdir -p "$bootdir"
+    if [ -f "$IMG/root/usr/share/nirmala/boot/nirmala" ]; then
+        mv "$IMG/root/usr/share/nirmala/boot/nirmala" "$bootdir/nirmala"
+        rm -rf "$IMG/root/usr/share/nirmala/boot"
+    fi
+    if [ -f "$IMG/root/usr/share/limine/BOOTX64.EFI" ]; then
+        mv "$IMG/root/usr/share/limine/BOOTX64.EFI" "$bootdir/BOOTX64.EFI"
+    fi
+    [ -f "$bootdir/nirmala" ] && [ -f "$bootdir/BOOTX64.EFI" ] || die "the package set has no kernel or boot loader"
+    tops=$(ls -A "$IMG/root")
+    tar -c -C "$IMG/root" -f "$out" $tops || die "cannot write $out"
+    msg "system image: $out"
+}
+
+cmd_remove() {
+    [ $# -ge 1 ] || die "usage: pkg remove <pkg>..."
+    need_root
+    lock
+    for p in "$@"; do
+        is_installed "$p" || die "not installed: $p"
+        for d in "$DB"/installed/*; do
+            [ -d "$d" ] || continue
+            o=$(basename "$d")
+            [ "$o" = "$p" ] && continue
+            case " $(cat "$d/depends") " in
+            *" $p "*) [ "$FORCE" = 1 ] || die "$o depends on $p" ;;
+            esac
+        done
+        sort -r "$DB/installed/$p/manifest" | while IFS= read -r f; do
+            case $f in
+            */) rmdir "$ROOT/$f" 2>/dev/null ;;
+            *) rm -f "$ROOT/$f" ;;
+            esac
+        done
+        rm -rf "$DB/installed/$p"
+        msg "removed $p"
+    done
+}
+
+cmd_list() {
+    for d in "$DB"/installed/*; do
+        [ -d "$d" ] || continue
+        echo "$(basename "$d") $(cat "$d/version")"
+    done
+}
+
+cmd_files() {
+    [ $# -eq 1 ] && is_installed "$1" || die "usage: pkg files <installed pkg>"
+    sed 's|^|/|' "$DB/installed/$1/manifest"
+}
+
+cmd_owner() {
+    [ $# -eq 1 ] || die "usage: pkg owner <path>"
+    f=${1#/}
+    for d in "$DB"/installed/*; do
+        [ -d "$d" ] || continue
+        grep -qFx -- "$f" "$d/manifest" && { basename "$d"; return 0; }
+    done
+    return 1
+}
+
+cmd_upgrade() {
+    need_root
+    lock
+    [ -f "$INDEX" ] || update_index
+    todo=
+    for d in "$DB"/installed/*; do
+        [ -d "$d" ] || continue
+        p=$(basename "$d")
+        spec=$p
+        [ -f "$d/repo" ] && spec=$p@$(cat "$d/repo")
+        [ -n "$(index_lookup "$spec")" ] || { echo "pkg: $p is no longer in its repository, skipping" >&2; continue; }
+        fetch_script "$spec"
+        v=$(meta pkgver)
+        r=$(meta pkgrel)
+        [ -n "$r" ] && v=$v-$r
+        [ "$v" != "$(installed_ver "$p")" ] && todo="$todo $spec"
+    done
+    [ -n "$todo" ] || { msg "everything is up to date"; return 0; }
+    msg "upgrading:$todo"
+    confirm
+    for p in $todo; do
+        build_pkg "$p"
+        install_built "${p%@*}"
+    done
+}
+
+cmd_sums() {
+    for f in "$@"; do echo "$(sha_of "$f")  $f"; done
+}
+
+usage() {
+    cat <<USAGE
+usage: pkg <flags> [args]      flags combine like tar: pkg -iy dwm st, pkg -uU
+operations (one at a time):
+  -i, -I <pkg>...  install packages with dependencies      (install)
+  -r <pkg>...      remove packages                         (remove)
+  -s [text]        search package names                    (search)
+  -n <pkg>         show package info                       (info)
+  -b <pkg>...      build binary packages                   (build)
+  -c <pkg>...      ask build options again and save them   (configure)
+  -d <pkg>...      build/fetch packages, print their paths (download)
+  -U               rebuild installed packages whose version changed (upgrade)
+  -l               list installed packages                 (list)
+  -f <pkg>         list files of an installed package      (files)
+  -o <path>        show which package owns a file          (owner)
+  -m <out.tar> <pkg>...  assemble a boot image             (image)
+  -R [list|add <name> <url>|remove <name>]  manage repositories (repo)
+  -S <file>...     print sha256 sums for build scripts     (sums)
+modifiers:
+  -u  refresh the package indexes first (alone: just refresh)   (update)
+  -y  do not ask for confirmation     -v  verbose     -q  quiet
+The long command names in parentheses still work: pkg install dwm
+build options: NIRPKG_<NAME>=value answers an option without a prompt
+USAGE
+}
+
+OP=
+DOUPDATE=0
+
+setop() {
+    [ -z "$OP" ] || die "only one operation can be given at a time"
+    OP=$1
+}
+
+apply_flag() {
+    case $1 in
+    i|I) setop i ;;
+    n) setop I ;;
+    r|s|b|c|d|U|l|f|o|m|R|S) setop "$1" ;;
+    u) DOUPDATE=1 ;;
+    y) NOCONFIRM=1 ;;
+    v) VERBOSE=1 ;;
+    q) VERBOSE=0 ;;
+    h) usage; exit 0 ;;
+    *) die "unknown flag -$1 (see pkg -h)" ;;
+    esac
+}
+
+apply_bundle() {
+    fl=$1
+    while [ -n "$fl" ]; do
+        rest=${fl#?}
+        apply_flag "${fl%"$rest"}"
+        fl=$rest
+    done
+}
+
+long_op() {
+    case $1 in
+    install|add) echo i ;;
+    remove|del) echo r ;;
+    search) echo s ;;
+    info) echo n ;;
+    build) echo b ;;
+    configure) echo c ;;
+    download) echo d ;;
+    upgrade) echo U ;;
+    list) echo l ;;
+    files) echo f ;;
+    owner) echo o ;;
+    image) echo m ;;
+    repo) echo R ;;
+    sums) echo S ;;
+    update) echo u ;;
+    help) echo h ;;
+    esac
+}
+
+[ $# -ge 1 ] || { usage; exit 1; }
+case $1 in
+-*) ;;
+*)
+    lo=$(long_op "$1")
+    if [ -n "$lo" ]; then
+        apply_flag "$lo"
+        shift
+    else
+        case $1 in
+        *[!iIrsbcdUlfomRSuyvqh]*) ;;
+        *) apply_bundle "$1"; shift ;;
+        esac
+    fi
+    ;;
+esac
+while [ $# -ge 1 ]; do
+    case $1 in
+    --yes|--no-confirm) NOCONFIRM=1 ;;
+    --verbose) VERBOSE=1 ;;
+    --quiet) VERBOSE=0 ;;
+    --help) usage; exit 0 ;;
+    --) shift; break ;;
+    -?*) apply_bundle "${1#-}" ;;
+    *) break ;;
+    esac
+    shift
+done
+[ -n "$OP" ] || [ "$DOUPDATE" = 1 ] || { usage; exit 1; }
+if [ "$DOUPDATE" = 1 ]; then
+    cmd_update
+    [ -n "$OP" ] && rmdir "$DB/lock" 2>/dev/null
+fi
+case $OP in
+i) cmd_install "$@" ;;
+r) cmd_remove "$@" ;;
+s) cmd_search "$@" ;;
+I) cmd_info "$@" ;;
+b) cmd_build "$@" ;;
+c) cmd_configure "$@" ;;
+d) cmd_download "$@" ;;
+U) cmd_upgrade "$@" ;;
+l) cmd_list "$@" ;;
+f) cmd_files "$@" ;;
+o) cmd_owner "$@" ;;
+m) cmd_image "$@" ;;
+R) cmd_repo "$@" ;;
+S) cmd_sums "$@" ;;
+esac
+exit 0

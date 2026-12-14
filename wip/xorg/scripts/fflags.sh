@@ -1,0 +1,1 @@
+FC="-std=gnu11 -O2 -w -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -fno-pie -fno-asynchronous-unwind-tables -fno-strict-aliasing -m64 -U__linux__ -U__linux -U__gnu_linux__ -Ulinux -nostdinc -I/usr/lib/gcc/x86_64-linux-gnu/13/include -I/home/claude/nir/build/rootfs/usr/include -I/home/claude/xo/stage/include -D_DEFAULT_SOURCE -DHAVE_CONFIG_H"

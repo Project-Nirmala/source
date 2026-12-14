@@ -18,6 +18,7 @@ struct limine_memmap_response;
 #define PTE_A    (1UL << 5)
 #define PTE_PS   (1UL << 7)
 #define PTE_SWAP (1UL << 9)
+#define PTE_DEV  (1UL << 10)
 #define PTE_PAT  (1UL << 7)  /* same bit as PTE_PS; only meaningful on 4K PTEs */
 #define PTE_NX   (1UL << 63)
 #define PTE_ADDR 0x000FFFFFFFFFF000UL

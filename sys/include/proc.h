@@ -36,6 +36,8 @@ struct proc {
     uint64_t    sig_restorer;
     uint64_t    sig_mask;
     int         pgid;
+    int         sid;
+    struct tty *ctty;
     uint32_t    cmask;
     uint8_t     fdflags[NOFILE];
     uint32_t    uid, gid;
@@ -63,8 +65,8 @@ long sys_mmap(uint64_t addr, uint64_t len, uint64_t prot, uint64_t flags, uint64
 long sys_munmap(uint64_t addr, uint64_t len);
 long sys_mprotect(uint64_t addr, uint64_t len, uint64_t prot);
 int fd_close(int fd);
-void proc_exit(int code) __noreturn;
-void proc_kill_self(int sig) __noreturn;
+_Noreturn void proc_exit(int code);
+_Noreturn void proc_kill_self(int sig);
 long proc_fork(const struct trapframe *tf);
 struct proc *proc_find(int pid);
 struct proc *proc_slot(int slot);

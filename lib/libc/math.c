@@ -59,6 +59,18 @@ double round(double x)
     return t;
 }
 
+double __x87_sqrt(double x);
+double __x87_fmod(double x, double y);
+double __x87_log2(double x);
+double __x87_exp(double x);
+double __x87_log(double x);
+double __x87_log10(double x);
+double __x87_pow(double y, double x);
+double __x87_sin(double x);
+double __x87_cos(double x);
+double __x87_tan(double x);
+double __x87_atan2(double y, double x);
+
 double sqrt(double x)
 {
     double r;
@@ -67,7 +79,7 @@ double sqrt(double x)
         errno = EDOM;
         return NAN;
     }
-    __asm__("sqrtsd %1, %0" : "=x"(r) : "x"(x));
+    r = __x87_sqrt(x);
     return r;
 }
 
@@ -83,19 +95,16 @@ double fmod(double x, double y)
         return NAN;
     if (isinf(y))
         return x;
-    __asm__("fldl %2\n\tfldl %1\n"
-            "1:\tfprem\n\tfnstsw %%ax\n\ttestb $4, %%ah\n\tjnz 1b\n\tfstp %%st(1)"
-            : "=t"(r) : "m"(x), "m"(y) : "ax", "cc");
+    r = __x87_fmod(x, y);
     return r;
 }
 
-#define EXP2_SEQ "fld %%st(0)\n\tfrndint\n\tfxch\n\tfsub %%st(1), %%st\n\tf2xm1\n\tfld1\n\tfaddp\n\tfscale\n\tfstp %%st(1)"
 
 static double log2_x87(double x)
 {
     double r;
 
-    __asm__("fld1\n\tfldl %1\n\tfyl2x" : "=t"(r) : "m"(x));
+    r = __x87_log2(x);
     return r;
 }
 
@@ -114,7 +123,7 @@ double exp(double x)
     {
         double r;
 
-        __asm__("fldl %1\n\tfldl2e\n\tfmulp\n\t" EXP2_SEQ : "=t"(r) : "m"(x));
+        r = __x87_exp(x);
         return r;
     }
 }
@@ -152,7 +161,7 @@ double log(double x)
     }
     if (isinf(x))
         return x;
-    __asm__("fldln2\n\tfldl %1\n\tfyl2x" : "=t"(r) : "m"(x));
+    r = __x87_log(x);
     return r;
 }
 
@@ -172,7 +181,7 @@ double log10(double x)
     }
     if (isinf(x))
         return x;
-    __asm__("fldlg2\n\tfldl %1\n\tfyl2x" : "=t"(r) : "m"(x));
+    r = __x87_log10(x);
     return r;
 }
 
@@ -234,7 +243,7 @@ double pow(double x, double y)
         errno = ERANGE;
         return 0.0;
     }
-    __asm__("fldl %1\n\tfldl %2\n\tfyl2x\n\t" EXP2_SEQ : "=t"(r) : "m"(y), "m"(x));
+    r = __x87_pow(y, x);
     return r;
 }
 
@@ -250,7 +259,7 @@ double sin(double x)
     }
     if (fabs(x) >= 9.0e18)
         x = fmod(x, 6.283185307179586476925286766559);
-    __asm__("fldl %1\n\tfsin" : "=t"(r) : "m"(x));
+    r = __x87_sin(x);
     return r;
 }
 
@@ -266,7 +275,7 @@ double cos(double x)
     }
     if (fabs(x) >= 9.0e18)
         x = fmod(x, 6.283185307179586476925286766559);
-    __asm__("fldl %1\n\tfcos" : "=t"(r) : "m"(x));
+    r = __x87_cos(x);
     return r;
 }
 
@@ -278,7 +287,7 @@ double tan(double x)
         return NAN;
     if (fabs(x) >= 9.0e18)
         x = fmod(x, 3.1415926535897932384626433832795);
-    __asm__("fldl %1\n\tfptan\n\tfstp %%st(0)" : "=t"(r) : "m"(x));
+    r = __x87_tan(x);
     return r;
 }
 
@@ -288,7 +297,7 @@ double atan2(double y, double x)
 
     if (isnan(x) || isnan(y))
         return NAN;
-    __asm__("fldl %1\n\tfldl %2\n\tfpatan" : "=t"(r) : "m"(y), "m"(x));
+    r = __x87_atan2(y, x);
     return r;
 }
 
@@ -396,3 +405,6 @@ double ldexp(double x, int e)
     }
     return x * from_bits((uint64_t)(e + 1023) << 52);
 }
+
+float ceilf(float x) { return (float)ceil((double)x); }
+float floorf(float x) { return (float)floor((double)x); }

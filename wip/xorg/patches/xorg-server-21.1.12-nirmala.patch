@@ -1,0 +1,18 @@
+diff -ruN xorg-server-21.1.12/os/access.c xs/os/access.c
+--- xorg-server-21.1.12/os/access.c	2024-04-03 20:50:12.000000000 +0000
++++ xs/os/access.c	2026-12-10 04:30:02.434948924 +0000
+@@ -429,7 +429,13 @@
+  * for this fd and add them to the selfhosts list.
+  */
+ 
+-#if !defined(SIOCGIFCONF)
++#if 1 /* Nirmala: no interface enumeration, only the local socket is trusted */
++void
++DefineSelf(int fd)
++{
++    (void) fd;
++}
++#elif !defined(SIOCGIFCONF)
+ void
+ DefineSelf(int fd)
+ {

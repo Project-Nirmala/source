@@ -41,6 +41,7 @@ int     fsync(int fd);
 int     fdatasync(int fd);
 uid_t   getuid(void);
 uid_t   geteuid(void);
+int     seteuid(uid_t uid);
 gid_t   getgid(void);
 gid_t   getegid(void);
 int     setuid(uid_t uid);
@@ -59,6 +60,9 @@ int     fchownat(int dirfd, const char *path, uid_t uid, gid_t gid, int flags);
 int     faccessat(int dirfd, const char *path, int mode, int flags);
 int     execlp(const char *file, const char *arg0, ...);
 #define _SC_ARG_MAX 0
+#define _SC_OPEN_MAX 4
+#define _SC_PAGESIZE 30
+#define _SC_PAGE_SIZE _SC_PAGESIZE
 #define _SC_LOGIN_NAME_MAX 71
 long    sysconf(int name);
 int     symlinkat(const char *target, int dirfd, const char *path);

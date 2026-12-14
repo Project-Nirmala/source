@@ -46,8 +46,7 @@ subgraph group_toolchain["Build Tools"]
   node_nircc["C compiler<br/>[main.c]"]
   node_nirld["ELF linker<br/>[main.c]"]
   node_nirmake["Build executor<br/>[main.c]"]
-  node_nirconfig["Config parser<br/>[nc_parse.c]"]
-  node_nircc ~~~ node_nirld ~~~ node_nirmake ~~~ node_nirconfig
+  node_nircc ~~~ node_nirld ~~~ node_nirmake
 end
 
 node_limine -->|"boots"| node_kmain
@@ -80,7 +79,6 @@ click node_shell "https://github.com"
 click node_nircc "https://github.com"
 click node_nirld "https://github.com"
 click node_nirmake "https://github.com"
-click node_nirconfig "https://github.com"
 
 classDef boxWhite fill:#ffffff,stroke:#0f172a,stroke-width:1.5px,color:#000000,font-size:11px
 classDef boxLightGrey fill:#f1f5f9,stroke:#0f172a,stroke-width:1.5px,color:#000000,font-size:11px
@@ -89,6 +87,6 @@ class node_limine,node_kmain,node_proc,node_syscall boxLightGrey
 class node_cpu,node_idt,node_pic,node_serial,node_fbcon boxWhite
 class node_pmm,node_vmm,node_kheap,node_vfs,node_lemonfs boxWhite
 class node_init,node_libc,node_login,node_shell boxLightGrey
-class node_nircc,node_nirld,node_nirmake,node_nirconfig boxWhite
+class node_nircc,node_nirld,node_nirmake boxWhite
 ```
 

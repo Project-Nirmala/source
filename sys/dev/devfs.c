@@ -7,11 +7,12 @@
 #include <cmdline.h>
 #include <swap.h>
 #include <mouse.h>
+#include <kbd.h>
 #include <fbcon.h>
 
 #define MAX_NODES 48
 #define MAX_PARTS 16
-#define MAX_CHR   16
+#define MAX_CHR   24
 
 struct devnode {
     struct vnode   vn;
@@ -372,6 +373,7 @@ void devfs_add_chr(struct vnode *vn)
         }
 }
 
+extern void pty_init(void);
 extern void nulldev_init(void);
 
 void devfs_init(void)
@@ -392,11 +394,15 @@ void devfs_init(void)
         scan_disk(drv);
     }
     devfs_add_chr(&console_vnode);
+    devfs_add_chr(&kbd_vnode);
     nulldev_init();
+    pty_init();
     if (mouse_present())
         devfs_add_chr(&mouse_vnode);
-    if (fbcon_text_ready())
+    if (fbcon_text_ready()) {
         devfs_add_chr(&fbtext_vnode);
+        devfs_add_chr(&fbdev_vnode);
+    }
 }
 
 void devfs_attach(struct vnode *root)

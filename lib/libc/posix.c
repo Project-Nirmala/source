@@ -1,3 +1,7 @@
+#include <dirent.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -224,8 +228,35 @@ char *getlogin(void)
     return 0;
 }
 
+static int tty_match(const char *dir, const struct stat *want, char *out, size_t size)
+{
+    DIR *d = opendir(dir);
+    struct dirent *e;
+    struct stat st;
+
+    if (!d)
+        return 0;
+    while ((e = readdir(d)) != 0) {
+        snprintf(out, size, "%s/%s", dir, e->d_name);
+        if (strcmp(e->d_name, "tty") && !stat(out, &st) && S_ISCHR(st.st_mode)
+            && st.st_ino == want->st_ino) {
+            closedir(d);
+            return 1;
+        }
+    }
+    closedir(d);
+    return 0;
+}
+
 char *ttyname(int fd)
 {
+    static char name[64];
+    struct stat st;
+
+    if (!isatty(fd) || fstat(fd, &st) < 0)
+        return 0;
+    if (tty_match("/dev/pts", &st, name, sizeof(name)) || tty_match("/dev", &st, name, sizeof(name)))
+        return name;
     return 0;
 }
 

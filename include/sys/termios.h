@@ -80,6 +80,9 @@ struct winsize {
 #define TCSETSF     0x5404
 #define TIOCGPGRP   0x540F
 #define TIOCSPGRP   0x5410
+#define TIOCSCTTY   0x540E
+#define TIOCGPTN    0x80045430
+#define TIOCSPTLCK  0x40045431
 #define TIOCSTI     0x5412
 #define TIOCGWINSZ  0x5413
 #define TIOCSWINSZ  0x5414

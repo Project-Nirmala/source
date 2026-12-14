@@ -6,17 +6,13 @@
 #include <unistd.h>
 #include <poll.h>
 
+long __syscall6(long n, long a, long b, long c, long d, long e, long f);
+
 static long raw6(long n, long a, long b, long c, long d, long e, long f)
 {
     long r;
-    register long r10 __asm__("r10") = d;
-    register long r8 __asm__("r8") = e;
-    register long r9 __asm__("r9") = f;
 
-    __asm__ volatile("syscall"
-                     : "=a"(r)
-                     : "0"(n), "D"(a), "S"(b), "d"(c), "r"(r10), "r"(r8), "r"(r9)
-                     : "rcx", "r11", "memory");
+    r = __syscall6(n, a, b, c, (long)d, (long)e, (long)f);
     if (r < 0 && r > -4096) {
         errno = (int)-r;
         return -1;
@@ -27,6 +23,10 @@ static long raw6(long n, long a, long b, long c, long d, long e, long f)
 int socket(int d, int t, int p) { return (int)raw6(SYS_socket, d, t, p, 0, 0, 0); }
 int connect(int fd, const void *a, unsigned l) { return (int)raw6(SYS_connect, fd, (long)a, l, 0, 0, 0); }
 int bind(int fd, const void *a, unsigned l) { return (int)raw6(SYS_bind, fd, (long)a, l, 0, 0, 0); }
+int listen(int fd, int backlog) { return (int)raw6(SYS_listen, fd, backlog, 0, 0, 0, 0); }
+int accept(int fd, void *a, socklen_t *l) { return (int)raw6(SYS_accept, fd, (long)a, (long)l, 0, 0, 0); }
+int accept4(int fd, void *a, socklen_t *l, int fl) { return (int)raw6(SYS_accept4, fd, (long)a, (long)l, fl, 0, 0); }
+int socketpair(int d, int t, int p, int sv[2]) { return (int)raw6(SYS_socketpair, d, t, p, (long)sv, 0, 0); }
 int netinfo(struct netinfo *o) { return (int)raw6(SYS_netinfo, (long)o, 0, 0, 0, 0, 0); }
 int getsockname(int fd, struct sockaddr *a, socklen_t *l) { return (int)raw6(SYS_getsockname, fd, (long)a, (long)l, 0, 0, 0); }
 int getpeername(int fd, struct sockaddr *a, socklen_t *l) { return (int)raw6(SYS_getpeername, fd, (long)a, (long)l, 0, 0, 0); }

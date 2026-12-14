@@ -27,26 +27,21 @@
 
 int errno;
 
+long __syscall6(long n, long a, long b, long c, long d, long e, long f);
+
 static long raw(long n, long a, long b, long c)
 {
     long r;
 
-    __asm__ volatile("syscall"
-                     : "=a"(r)
-                     : "0"(n), "D"(a), "S"(b), "d"(c)
-                     : "rcx", "r11", "memory");
+    r = __syscall6(n, a, b, c, 0, 0, 0);
     return r;
 }
 
 static long raw4(long n, long a, long b, long c, long d)
 {
     long r;
-    register long r10 __asm__("r10") = d;
 
-    __asm__ volatile("syscall"
-                     : "=a"(r)
-                     : "0"(n), "D"(a), "S"(b), "d"(c), "r"(r10)
-                     : "rcx", "r11", "memory");
+    r = __syscall6(n, a, b, c, (long)d, 0, 0);
     return r;
 }
 

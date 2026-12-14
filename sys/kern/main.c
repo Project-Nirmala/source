@@ -17,57 +17,9 @@
 #include <blk.h>
 #include <net.h>
 #include <power.h>
+#include <limine_req.h>
 
 #define HZ 100
-
-__attribute__((used, section(".limine_requests")))
-static volatile uint64_t limine_base_revision[] = LIMINE_BASE_REVISION(5);
-
-__attribute__((used, section(".limine_requests")))
-static volatile struct limine_hhdm_request hhdm_req = {
-    .id = LIMINE_HHDM_REQUEST_ID, .revision = 0, .response = 0
-};
-
-__attribute__((used, section(".limine_requests")))
-static volatile struct limine_rsdp_request rsdp_req = {
-    .id = LIMINE_RSDP_REQUEST_ID, .revision = 0, .response = 0
-};
-
-__attribute__((used, section(".limine_requests")))
-static volatile struct limine_executable_address_request exec_req = {
-    .id = LIMINE_EXECUTABLE_ADDRESS_REQUEST_ID, .revision = 0, .response = 0
-};
-
-__attribute__((used, section(".limine_requests")))
-static volatile struct limine_memmap_request memmap_req = {
-    .id = LIMINE_MEMMAP_REQUEST_ID, .revision = 0, .response = 0
-};
-
-__attribute__((used, section(".limine_requests")))
-static volatile struct limine_module_request module_req = {
-    .id = LIMINE_MODULE_REQUEST_ID, .revision = 0, .response = 0
-};
-
-__attribute__((used, section(".limine_requests")))
-static volatile struct limine_framebuffer_request framebuffer_req = {
-    .id = LIMINE_FRAMEBUFFER_REQUEST_ID, .revision = 0, .response = 0
-};
-
-__attribute__((used, section(".limine_requests")))
-static volatile struct limine_executable_cmdline_request cmdline_req = {
-    .id = LIMINE_EXECUTABLE_CMDLINE_REQUEST_ID, .revision = 0, .response = 0
-};
-
-__attribute__((used, section(".limine_requests")))
-static volatile struct limine_executable_file_request execfile_req = {
-    .id = LIMINE_EXECUTABLE_FILE_REQUEST_ID, .revision = 0, .response = 0
-};
-
-__attribute__((used, section(".limine_requests_start")))
-static volatile uint64_t limine_requests_start[] = LIMINE_REQUESTS_START_MARKER;
-
-__attribute__((used, section(".limine_requests_end")))
-static volatile uint64_t limine_requests_end[] = LIMINE_REQUESTS_END_MARKER;
 
 uint64_t hhdm_offset;
 
@@ -149,8 +101,8 @@ void kmain(void)
     kprintf("[ok] pic + lapic + pit @ %u Hz, scheduler\n", pit_hz());
     kprintf("[ok] tty: serial rx + ps/2 keyboard\n");
 
-#ifdef CONFIG_SELFTEST
-    __asm__ volatile("int3");
+#if CONFIG_SELFTEST
+    cpu_int3();
 #endif
 
     if (!module_req.response || module_req.response->module_count < 1)
@@ -174,7 +126,7 @@ void kmain(void)
             panic("cannot start %s", init_path);
     }
 
-#ifdef CONFIG_SELFTEST
+#if CONFIG_SELFTEST
     {
         static char *const t_sleep[] = { "utest", "sleep", NULL };
         static char *const t_spin[]  = { "utest", "spin", NULL };

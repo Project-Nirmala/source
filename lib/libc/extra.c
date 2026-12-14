@@ -1,3 +1,11 @@
+#include <errno.h>
+#include <signal.h>
+#include <stdint.h>
+#include <sys/select.h>
+#include <termios.h>
+#include <time.h>
+#include <unistd.h>
+#include <wchar.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -554,14 +562,19 @@ __attribute__((weak)) int iswpunct(wint_t c) { return iswprint(c) && !iswalnum(c
 __attribute__((weak)) wint_t towupper(wint_t c) { return iswlower(c) ? c - 32 : c; }
 __attribute__((weak)) wint_t towlower(wint_t c) { return iswupper(c) ? c + 32 : c; }
 
+void __fnclex(void);
+unsigned short __fnstsw(void);
+unsigned int __stmxcsr(void);
+void __ldmxcsr(unsigned int m);
+
 __attribute__((weak)) int feclearexcept(int excepts)
 {
     unsigned int m;
 
-    __asm__ volatile("fnclex");
-    __asm__ volatile("stmxcsr %0" : "=m"(m));
+    __fnclex();
+    m = __stmxcsr();
     m &= ~(unsigned int)(excepts & FE_ALL_EXCEPT);
-    __asm__ volatile("ldmxcsr %0" : : "m"(m));
+    __ldmxcsr(m);
     return 0;
 }
 
@@ -570,8 +583,8 @@ __attribute__((weak)) int fetestexcept(int excepts)
     unsigned int m;
     unsigned short sw;
 
-    __asm__ volatile("fnstsw %0" : "=m"(sw));
-    __asm__ volatile("stmxcsr %0" : "=m"(m));
+    sw = __fnstsw();
+    m = __stmxcsr();
     return (int)((m | sw) & (unsigned int)(excepts & FE_ALL_EXCEPT));
 }
 
@@ -579,9 +592,9 @@ __attribute__((weak)) int feraiseexcept(int excepts)
 {
     unsigned int m;
 
-    __asm__ volatile("stmxcsr %0" : "=m"(m));
+    m = __stmxcsr();
     m |= (unsigned int)(excepts & FE_ALL_EXCEPT);
-    __asm__ volatile("ldmxcsr %0" : : "m"(m));
+    __ldmxcsr(m);
     return 0;
 }
 
@@ -1227,4 +1240,239 @@ __attribute__((weak)) void endgrent(void)
 __attribute__((weak)) struct group *getgrent(void)
 {
     return NULL;
+}
+
+static int log_mask = 0xff;
+
+__attribute__((weak)) void openlog(const char *ident, int option, int facility)
+{
+    (void)ident;
+    (void)option;
+    (void)facility;
+}
+
+__attribute__((weak)) void vsyslog(int priority, const char *fmt, va_list ap)
+{
+    (void)priority;
+    (void)fmt;
+    (void)ap;
+}
+
+__attribute__((weak)) void syslog(int priority, const char *fmt, ...)
+{
+    va_list ap;
+
+    va_start(ap, fmt);
+    vsyslog(priority, fmt, ap);
+    va_end(ap);
+}
+
+__attribute__((weak)) void closelog(void)
+{
+}
+
+__attribute__((weak)) int setlogmask(int mask)
+{
+    int old = log_mask;
+
+    if (mask)
+        log_mask = mask;
+    return old;
+}
+
+__attribute__((weak)) int getc_unlocked(FILE *f)
+{
+    return fgetc(f);
+}
+
+__attribute__((weak)) int getchar_unlocked(void)
+{
+    return fgetc(stdin);
+}
+
+__attribute__((weak)) int putc_unlocked(int c, FILE *f)
+{
+    return fputc(c, f);
+}
+
+__attribute__((weak)) int putchar_unlocked(int c)
+{
+    return fputc(c, stdout);
+}
+
+__attribute__((weak)) int feof_unlocked(FILE *f)
+{
+    return feof(f);
+}
+
+__attribute__((weak)) int ferror_unlocked(FILE *f)
+{
+    return ferror(f);
+}
+
+__attribute__((weak)) int fflush_unlocked(FILE *f)
+{
+    return fflush(f);
+}
+
+__attribute__((weak)) size_t fread_unlocked(void *buf, size_t size, size_t n, FILE *f)
+{
+    return fread(buf, size, n, f);
+}
+
+__attribute__((weak)) size_t fwrite_unlocked(const void *buf, size_t size, size_t n, FILE *f)
+{
+    return fwrite(buf, size, n, f);
+}
+
+__attribute__((weak)) char *fgets_unlocked(char *s, int n, FILE *f)
+{
+    return fgets(s, n, f);
+}
+
+__attribute__((weak)) int fputs_unlocked(const char *s, FILE *f)
+{
+    return fputs(s, f);
+}
+
+__attribute__((weak)) void flockfile(FILE *f)
+{
+    (void)f;
+}
+
+__attribute__((weak)) int ftrylockfile(FILE *f)
+{
+    (void)f;
+    return 0;
+}
+
+__attribute__((weak)) void funlockfile(FILE *f)
+{
+    (void)f;
+}
+
+#include <locale.h>
+
+struct lconv *localeconv(void)
+{
+    static struct lconv lc = {
+        ".", "", "", "", "", "", "", "", "", "",
+        127, 127, 127, 127, 127, 127, 127, 127
+    };
+
+    return &lc;
+}
+
+#include <math.h>
+
+float sqrtf(float x)
+{
+    return (float)sqrt((double)x);
+}
+
+double cbrt(double x)
+{
+    double r, neg = 0;
+    int i;
+
+    if (x == 0.0 || x != x)
+        return x;
+    if (x < 0) {
+        neg = 1;
+        x = -x;
+    }
+    r = x > 1.0 ? x / 3.0 : 1.0;
+    for (i = 0; i < 100; i++) {
+        double n = (2.0 * r + x / (r * r)) / 3.0;
+
+        if (n == r)
+            break;
+        r = n;
+    }
+    return neg ? -r : r;
+}
+
+int seteuid(uid_t uid)
+{
+    if (uid == geteuid())
+        return 0;
+    errno = EPERM;
+    return -1;
+}
+
+void setlinebuf(FILE *f)
+{
+    setvbuf(f, NULL, _IOLBF, 0);
+}
+
+void arc4random_buf(void *buf, size_t n)
+{
+    unsigned char *p = buf;
+    int fd = open("/dev/random", O_RDONLY);
+
+    while (fd >= 0 && n) {
+        ssize_t r = read(fd, p, n);
+
+        if (r <= 0)
+            break;
+        p += r;
+        n -= (size_t)r;
+    }
+    if (fd >= 0)
+        close(fd);
+    while (n--)
+        *p++ = (unsigned char)(rand() >> 7);
+}
+
+/*
+ * Line oriented fscanf: reads one line and scans it. This covers the
+ * "one record per line" files that fscanf is used for in practice
+ * (fonts.dir, fonts.alias); it does not carry a match across lines.
+ */
+int vfscanf(FILE *f, const char *fmt, va_list ap)
+{
+    char line[4096];
+
+    if (!fgets(line, sizeof(line), f))
+        return EOF;
+    return vsscanf(line, fmt, ap);
+}
+
+int fscanf(FILE *f, const char *fmt, ...)
+{
+    va_list ap;
+    int r;
+
+    va_start(ap, fmt);
+    r = vfscanf(f, fmt, ap);
+    va_end(ap);
+    return r;
+}
+
+int pselect(int nfds, fd_set *rd, fd_set *wr, fd_set *ex,
+            const struct timespec *ts, const sigset_t *mask)
+{
+    struct timeval tv, *ptv = 0;
+    sigset_t old;
+    int result, saved;
+
+    if (ts) {
+        tv.tv_sec = ts->tv_sec;
+        tv.tv_usec = (ts->tv_nsec + 999) / 1000;
+        ptv = &tv;
+    }
+    if (mask && sigprocmask(SIG_SETMASK, mask, &old) < 0)
+        return -1;
+    result = select(nfds, rd, wr, ex, ptv);
+    saved = errno;
+    if (mask)
+        sigprocmask(SIG_SETMASK, &old, 0);
+    errno = saved;
+    return result;
+}
+
+int tcsendbreak(int fd, int duration)
+{
+    (void)duration;
+    return isatty(fd) ? 0 : -1;
 }

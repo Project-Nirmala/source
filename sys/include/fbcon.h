@@ -23,6 +23,18 @@ void fbcon_set_pointer(int col, int row, bool visible);
 void fbcon_pixel_info(unsigned *w, unsigned *h, unsigned *cellw, unsigned *cellh);
 void fbcon_set_selection(int start, int end);
 
+struct fbcon_fbinfo {
+    uint64_t pa, len;
+    void    *kva;
+    uint32_t width, height, pitch;
+    uint8_t  rsize, rshift, gsize, gshift, bsize, bshift;
+};
+
+bool fbcon_fbinfo(struct fbcon_fbinfo *o);
+void fbcon_gfx(bool on);
+bool fbcon_gfx_active(void);
+
 extern struct vnode fbtext_vnode;
+extern struct vnode fbdev_vnode;
 
 #endif

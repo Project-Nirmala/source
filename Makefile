@@ -1,8 +1,7 @@
-GOALS = all iso run run-gui debug limine test disk-reset clean distclean \
-        menuconfig defconfig showconfig setconfig
+GOALS = all iso run run-gui debug limine repo test disk-reset clean distclean
 LIMINE = limine
 ENVV = V="$(V)" SELFTEST="$(SELFTEST)" TRACE="$(TRACE)" NODISK="$(NODISK)" \
-       HOSTCC="$(HOSTCC)" NCLIBS="$(NCLIBS)" LIMINE="$(LIMINE)" MAKE_VERSION="$(MAKE_VERSION)"
+       HOSTCC="$(HOSTCC)" LIMINE="$(LIMINE)" MAKE_VERSION="$(MAKE_VERSION)"
 
 $(GOALS):
 	@$(ENVV) sh scripts/dispatch.sh "$(MAKE)" $@

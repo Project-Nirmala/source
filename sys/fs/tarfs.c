@@ -20,7 +20,9 @@ struct tar_hdr {
     char devminor[8];
     char prefix[155];
     char pad[12];
-} __packed;
+};
+
+_Static_assert(sizeof(struct tar_hdr) == 512, "tar_hdr size");
 
 static uint64_t parse_octal(const char *s, size_t n)
 {

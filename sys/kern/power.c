@@ -13,7 +13,9 @@ struct acpi_hdr {
     uint8_t  rev, sum;
     char     oem[6], tab[8];
     uint32_t oem_rev, creator, creator_rev;
-} __attribute__((packed));
+};
+
+_Static_assert(sizeof(struct acpi_hdr) == 36, "acpi_hdr size");
 
 static const uint8_t *phys(uint64_t pa)
 {
@@ -126,10 +128,12 @@ static void acpi_poweroff(void)
         outw((uint16_t)pm1b, (uint16_t)(typb | 0x2000));
 }
 
-static __noreturn void stop(void)
+static _Noreturn void stop(void)
 {
-    for (;;)
-        __asm__ volatile("cli; hlt");
+    for (;;) {
+        cli();
+        hlt();
+    }
 }
 
 static void flush(const char *what)
@@ -138,16 +142,16 @@ static void flush(const char *what)
     kprintf("%s\n", what);
 }
 
-__noreturn void power_halt(void)
+_Noreturn void power_halt(void)
 {
     flush("System halted.");
     stop();
 }
 
-__noreturn void power_off(void)
+_Noreturn void power_off(void)
 {
     flush("Powering off.");
-    __asm__ volatile("cli");
+    cli();
     acpi_poweroff();
     /* Emulators and hypervisors that expose a fixed shutdown port. */
     outw(0x604, 0x2000);
@@ -157,13 +161,13 @@ __noreturn void power_off(void)
     stop();
 }
 
-__noreturn void power_restart(void)
+_Noreturn void power_restart(void)
 {
-    struct { uint16_t limit; uint64_t base; } __attribute__((packed)) idt = { 0, 0 };
+    struct dtr idt = { { 0, 0, 0 }, 0, 0 };
     int i;
 
     flush("Restarting.");
-    __asm__ volatile("cli");
+    cli();
     for (i = 0; i < 100000 && (inb(0x64) & 2); i++)
         ;
     outb(0x64, 0xFE);
@@ -172,6 +176,7 @@ __noreturn void power_restart(void)
     outb(0xCF9, 0x06);
     for (volatile int w = 0; w < 1000000; w++)
         ;
-    __asm__ volatile("lidt %0; int3" : : "m"(idt));
+    lidt(&idt.limit);
+    cpu_int3();
     stop();
 }

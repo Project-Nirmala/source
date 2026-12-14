@@ -57,6 +57,10 @@
 #define SYS_sendto      44
 #define SYS_recvfrom    45
 #define SYS_bind        49
+#define SYS_accept      43
+#define SYS_listen      50
+#define SYS_socketpair  53
+#define SYS_accept4     288
 #define SYS_poll        7
 #define SYS_shutdown    48
 #define SYS_getsockname 51

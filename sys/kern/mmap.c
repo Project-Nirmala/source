@@ -42,6 +42,7 @@ long sys_mmap(uint64_t addr, uint64_t len, uint64_t prot, uint64_t flags, uint64
     struct proc *p = curproc;
     struct file *f = NULL;
     uint64_t va, v, pflags;
+    int devmap = 0;
 
     if (!len || (off & (PAGE_SIZE - 1)) || len > (1UL << 40))
         return -EINVAL;
@@ -50,9 +51,11 @@ long sys_mmap(uint64_t addr, uint64_t len, uint64_t prot, uint64_t flags, uint64
         f = fd_get((int)fd);
         if (!f)
             return -EBADF;
-        if (f->vn->type != VREG)
+        if (f->vn->type == VCHR && f->vn->ops && f->vn->ops->mmap)
+            devmap = 1;
+        else if (f->vn->type != VREG)
             return -ENODEV;
-        if ((flags & MAP_SHARED_BIT) && (prot & PROT_WRITE_BIT))
+        if (!devmap && (flags & MAP_SHARED_BIT) && (prot & PROT_WRITE_BIT))
             return -ENOSYS;
     }
     if (flags & MAP_FIXED_BIT) {
@@ -67,6 +70,19 @@ long sys_mmap(uint64_t addr, uint64_t len, uint64_t prot, uint64_t flags, uint64
         p->mmap_next = va + len;
     }
     pflags = prot_flags(prot);
+    if (devmap) {
+        long pa = f->vn->ops->mmap(f->vn, off, len);
+
+        if (pa < 0)
+            return pa;
+        for (v = va; v < va + len; v += PAGE_SIZE) {
+            if (vmm_map(p->pml4, v, (uint64_t)pa + (v - va), pflags | PTE_PAT | PTE_PCD | PTE_DEV) < 0) {
+                unmap_range(p->pml4, va, v - va);
+                return -ENOMEM;
+            }
+        }
+        return (long)va;
+    }
     for (v = va; v < va + len; v += PAGE_SIZE) {
         paddr_t pa = pmm_alloc_zero();
 

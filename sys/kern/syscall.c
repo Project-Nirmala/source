@@ -167,9 +167,17 @@ static long sys_open(uint64_t path_uva, uint64_t flags, uint64_t mode)
         if (r < 0)
             return r;
     }
+    if (vn->ops && vn->ops->open) {
+        r = vn->ops->open(&vn);
+        if (r < 0)
+            return r;
+    }
     f = file_new(vn, (int)flags);
-    if (!f)
+    if (!f) {
+        if (vn->ops && vn->ops->release)
+            vn->ops->release(vn);
         return -ENOMEM;
+    }
     fd = fd_install(curproc, f);
     if (fd >= 0 && (flags & O_CLOEXEC))
         curproc->fdflags[fd] = FD_CLOEXEC;
@@ -383,9 +391,11 @@ struct dirent_hdr {
     int64_t  d_off;
     uint16_t d_reclen;
     uint8_t  d_type;
-} __packed;
+};
 
 #define DIRENT_NAME_OFF 19
+
+_Static_assert(offsetof(struct dirent_hdr, d_type) == DIRENT_NAME_OFF - 1, "dirent_hdr layout");
 
 static long sys_getdents64(uint64_t fd, uint64_t buf_uva, uint64_t count)
 {
@@ -417,7 +427,7 @@ static long sys_getdents64(uint64_t fd, uint64_t buf_uva, uint64_t count)
         h.d_reclen = (uint16_t)reclen;
         h.d_type = e->type == VDIR ? 4 : e->type == VCHR ? 2 : e->type == VBLK ? 6 : e->type == VPIPE ? 1 : e->type == VLNK ? 10 : 8;
         memset(tmp + used, 0, reclen);
-        memcpy(tmp + used, &h, sizeof(h));
+        memcpy(tmp + used, &h, DIRENT_NAME_OFF);
         memcpy(tmp + used + DIRENT_NAME_OFF, name, nlen + 1);
         used += reclen;
         f->off++;
@@ -967,6 +977,9 @@ long sys_getpeername(uint64_t, uint64_t, uint64_t);
 long sys_setsockopt(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 long sys_getsockopt(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 long sys_poll(uint64_t, uint64_t, int);
+long sys_listen(uint64_t, uint64_t);
+long sys_accept4(uint64_t, uint64_t, uint64_t, uint64_t);
+long sys_socketpair(uint64_t, uint64_t, uint64_t, uint64_t);
 
 void syscall_dispatch(struct trapframe *tf)
 {
@@ -1039,7 +1052,7 @@ void syscall_dispatch(struct trapframe *tf)
     case SYS_umask:       r = sys_umask(tf->rdi); break;
     case SYS_fcntl:       r = sys_fcntl(tf->rdi, tf->rsi, tf->rdx); break;
     case SYS_fchdir:      r = sys_fchdir(tf->rdi); break;
-    case SYS_setsid:      curproc->pgid = curproc->pid; r = curproc->pid; break;
+    case SYS_setsid:      curproc->sid = curproc->pgid = curproc->pid; curproc->ctty = NULL; r = curproc->pid; break;
     case SYS_close:       r = sys_close(tf->rdi); break;
     case SYS_ioctl:       r = sys_ioctl(tf->rdi, tf->rsi, tf->rdx); break;
     case SYS_lseek:       r = sys_lseek(tf->rdi, (int64_t)tf->rsi, tf->rdx); break;
@@ -1067,6 +1080,10 @@ void syscall_dispatch(struct trapframe *tf)
     case SYS_getpeername: r = sys_getpeername(tf->rdi, tf->rsi, tf->rdx); break;
     case SYS_setsockopt:  r = sys_setsockopt(tf->rdi, tf->rsi, tf->rdx, tf->r10, tf->r8); break;
     case SYS_getsockopt:  r = sys_getsockopt(tf->rdi, tf->rsi, tf->rdx, tf->r10, tf->r8); break;
+    case SYS_listen:      r = sys_listen(tf->rdi, tf->rsi); break;
+    case SYS_accept:      r = sys_accept4(tf->rdi, tf->rsi, tf->rdx, 0); break;
+    case SYS_accept4:     r = sys_accept4(tf->rdi, tf->rsi, tf->rdx, tf->r10); break;
+    case SYS_socketpair:  r = sys_socketpair(tf->rdi, tf->rsi, tf->rdx, tf->r10); break;
     case SYS_poll:        r = sys_poll(tf->rdi, tf->rsi, (int)tf->rdx); break;
     case SYS_execve:      r = sys_execve(tf, tf->rdi, tf->rsi, tf->rdx); break;
     case SYS_exit:        proc_exit((int)tf->rdi);

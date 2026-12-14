@@ -16,9 +16,9 @@ SECTIONS
     __kernel_start = .;
 
     .limine_requests : {
-        KEEP(*(.limine_requests_start))
-        KEEP(*(.limine_requests))
-        KEEP(*(.limine_requests_end))
+        KEEP(*limine_start.o(.data .data.*))
+        KEEP(*limine_req.o(.data .data.*))
+        KEEP(*limine_end.o(.data .data.*))
     } :limine_requests
 
     . = ALIGN(0x1000);

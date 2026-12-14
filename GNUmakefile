@@ -1,5 +1,3 @@
-unq      = $(patsubst "%",%,$(1))
-
 ifeq ($(V),1)
   Q   :=
   LOG  = @true
@@ -9,19 +7,17 @@ else
 endif
 
 ifeq ($(filter clean distclean,$(MAKECMDGOALS)),)
--include .config
+-include config.mk
 endif
 
 ifneq ($(or $(SELFTEST),$(TRACE)),)
-$(error SELFTEST and TRACE are configuration symbols now: run 'make menuconfig' or 'make setconfig SET="SELFTEST=y"')
+$(error SELFTEST and TRACE are set in config.h)
 endif
 
-ifneq ($(call unq,$(CONFIG_CROSS_PREFIX)),)
-CROSS ?= $(call unq,$(CONFIG_CROSS_PREFIX))
-else ifeq ($(shell uname -s)-$(shell uname -m),Linux-x86_64)
-CROSS ?=
-else
-CROSS ?= x86_64-elf-
+ifeq ($(strip $(CROSS)),)
+ifneq ($(shell uname -s)-$(shell uname -m),Linux-x86_64)
+CROSS := x86_64-elf-
+endif
 endif
 
 CC       := $(CROSS)gcc
@@ -29,20 +25,10 @@ LD       := $(CROSS)ld
 AR       := $(CROSS)ar
 ARCH     := amd64
 BUILD    := build
-AUTOCONF := $(BUILD)/autoconf.h
-NIRCONFIG:= $(BUILD)/host/nirconfig
-NCLIBS   ?= -lcurses
-NCSRCS   := $(wildcard tools/nirconfig/*.c)
-OPTLEVEL := $(or $(CONFIG_OPT_LEVEL),2)
-DBGFLAG  := $(if $(filter y,$(CONFIG_DEBUG_INFO)),-g)
-WERRFLAG := $(if $(filter y,$(CONFIG_WERROR)),-Werror)
+AUTOCONF := config.h
 LIMINE   ?= limine
-CMDLINE  := $(call unq,$(CONFIG_KERNEL_CMDLINE))
-LIMINE_BRANCH ?= $(or $(call unq,$(CONFIG_LIMINE_BRANCH)),v11.x-binary)
 QEMU     ?= qemu-system-x86_64
-QEMU_MEM ?= $(or $(call unq,$(CONFIG_QEMU_MEM)),256M)
-BOOT_TIMEOUT ?= $(or $(call unq,$(CONFIG_BOOT_TIMEOUT)),3)
-CFLAGS   := -std=gnu11 -O$(OPTLEVEL) $(DBGFLAG) -Wall -Wextra $(WERRFLAG) \
+CFLAGS   := -std=c11 -pedantic -O$(OPTLEVEL) $(DBGFLAG) -Wall -Wextra $(WERRFLAG) \
             -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -fno-pie \
             -mno-red-zone -mcmodel=kernel -mno-sse -mno-sse2 -mno-mmx -mno-80387 \
             -fno-omit-frame-pointer -fno-asynchronous-unwind-tables -Wno-error=unused-but-set-variable \
@@ -65,15 +51,11 @@ ROWS     := $(shell tput lines 2>/dev/null || echo 24)
 QEMUCON  := -chardev stdio,id=con0,mux=on,signal=off -serial chardev:con0 \
             -object monitor-hmp,id=mon0,chardev=con0
 DISK     ?= disk.img
-DISKSIZE ?= $(or $(call unq,$(CONFIG_DISK_SIZE)),64M)
-ifeq ($(CONFIG_NODISK),y)
-NODISK   := 1
-endif
 ifndef NODISK
-ifeq ($(CONFIG_QEMU_SATA),y)
+ifeq ($(DISKIF),sata)
 QEMUDISK := -drive file=$(DISK),if=none,id=disk0,format=raw \
             -device ide-hd,drive=disk0,bus=ide.0
-else ifeq ($(CONFIG_QEMU_NVME),y)
+else ifeq ($(DISKIF),nvme)
 QEMUDISK := -drive file=$(DISK),if=none,id=disk0,format=raw \
             -device nvme,drive=disk0,serial=nirmala0
 else
@@ -93,9 +75,9 @@ UCFLAGS  := -std=gnu11 -O$(OPTLEVEL) -Wall -Wextra $(WERRFLAG) -ffreestanding -f
 ULDFLAGS := -m elf_x86_64 -nostdlib -static -z max-page-size=0x1000 -z noexecstack \
             -T lib/libc/user.ld
 
-PROGS    := sbin/init bin/login bin/sh bin/ls bin/cat bin/echo bin/vi bin/mkdir bin/rmdir bin/rm bin/cp bin/mv \
+PROGS    := sbin/init bin/login bin/ls bin/cat bin/echo bin/vi bin/mkdir bin/rmdir bin/rm bin/cp bin/mv \
             bin/touch bin/wc bin/head bin/tail bin/sort bin/uniq bin/grep bin/tee bin/uname bin/sleep \
-            bin/true bin/false bin/pwd bin/clear bin/resize bin/df bin/kill bin/test bin/date bin/ttydemo bin/utest bin/selftest bin/lsblk bin/dd bin/sync bin/gpt bin/fat bin/ping \
+            bin/true bin/false bin/pwd bin/clear bin/resize bin/df bin/kill bin/test bin/date bin/ttydemo bin/ptytest bin/unixtest bin/fbtest bin/utest bin/selftest bin/lsblk bin/dd bin/sync bin/gpt bin/fat bin/ping \
             bin/chmod bin/chown bin/id bin/loadkeys bin/reboot bin/swapon bin/mkswap bin/ar
 SBASE_REPLACE := ls cat echo mkdir rmdir rm cp mv touch wc head tail sort uniq grep tee uname \
             sleep true false pwd kill test date dd sync chmod chown
@@ -106,62 +88,43 @@ SBASE_EXTRA := basename cal chgrp chroot cksum cmp cols comm cut dirname du ed e
             strings tar time tr tsort tty unexpand unlink uudecode uuencode which whoami xargs \
             xinstall yes
 SBASE_TOOLS   := $(SBASE_REPLACE) $(SBASE_EXTRA)
-ifeq ($(CONFIG_SBASE),y)
+ifneq ($(SBASE),)
 PROGS := $(filter-out $(addprefix bin/,$(SBASE_REPLACE)),$(PROGS))
 SBASE_ROOT := $(addprefix $(BUILD)/rootfs/bin/,$(SBASE_TOOLS))
 endif
 LIBC_SRC := $(wildcard lib/libc/*.c lib/libdisk/*.c)
 LIBC_OBJ := $(patsubst %.c,$(BUILD)/%.o,$(LIBC_SRC))
+LIBC_ASM := $(filter-out lib/libc/crt0.S,$(wildcard lib/libc/*.S))
+LIBC_OBJ += $(patsubst %.S,$(BUILD)/%.o,$(LIBC_ASM))
 LIBC_A   := $(BUILD)/lib/libc/libc.a
 CRT0     := $(BUILD)/lib/libc/crt0.o
-MPROGS   := bin/nirmake bin/nirld bin/nircc bin/niras bin/gpmd
-CPROGS   := bin/install
-ALIASES  := bin/make:bin/nirmake bin/ld:bin/nirld bin/[:bin/test bin/poweroff:bin/reboot bin/halt:bin/reboot bin/swapoff:bin/swapon bin/ranlib:bin/ar bin/gunzip:bin/gzip bin/zcat:bin/gzip
+MPROGS   := bin/nirmake bin/nirld bin/nircc bin/niras bin/install
+ALIASES  := bin/sh:bin/dash bin/make:bin/nirmake bin/ld:bin/nirld bin/[:bin/test bin/poweroff:bin/reboot bin/halt:bin/reboot bin/swapoff:bin/swapon bin/ranlib:bin/ar bin/gunzip:bin/gzip bin/zcat:bin/gzip
 DYNFILES := lib/ld-nirmala.so.1 lib/libc.so lib/libdyn.so bin/dyntest
-ROOTBINS := $(addprefix $(BUILD)/rootfs/,$(PROGS) $(MPROGS) $(CPROGS)) $(BUILD)/rootfs/bin/dash $(BUILD)/rootfs/bin/awk $(BUILD)/rootfs/bin/diff $(BUILD)/rootfs/bin/patch $(BUILD)/rootfs/bin/gzip $(BUILD)/rootfs/bin/wget $(BUILD)/rootfs/bin/curl $(BUILD)/rootfs/bin/cc $(SBASE_ROOT)
+ROOTBINS := $(addprefix $(BUILD)/rootfs/,$(PROGS) $(MPROGS)) $(BUILD)/rootfs/bin/dash $(BUILD)/rootfs/bin/awk $(BUILD)/rootfs/bin/diff $(BUILD)/rootfs/bin/patch $(BUILD)/rootfs/bin/gzip $(BUILD)/rootfs/bin/wget $(BUILD)/rootfs/bin/curl $(BUILD)/rootfs/bin/cc $(SBASE_ROOT)
 ROOTETC  := $(patsubst rootfs/%,$(BUILD)/rootfs/%,$(shell find rootfs -type f)) $(BUILD)/rootfs/usr/share/doc/LICENSE \
             $(BUILD)/rootfs/usr/lib/crt0.o $(BUILD)/rootfs/usr/lib/libc.a \
             $(BUILD)/rootfs/usr/share/examples/hello/hello.o $(BUILD)/rootfs/usr/include/.installed \
             $(BUILD)/rootfs/usr/lib/nircc/include/.installed \
             $(addprefix $(BUILD)/rootfs/,$(DYNFILES))
-SYSHDRS  := $(wildcard lib/libc/include/*.h lib/libc/include/sys/*.h include/sys/*.h)
+SYSHDRS  := $(wildcard lib/libc/include/*.h lib/libc/include/sys/*.h lib/libc/include/arpa/*.h lib/libc/include/netinet/*.h include/sys/*.h)
 
 repo: iso
 	$(LOG) "REPO" "$(BUILD)/repo"
 	$(Q)scripts/mkrepo.sh . $(BUILD) $(BUILD)/repo
 
 .PHONY: repo
-.PHONY: all iso run run-gui debug clean distclean limine test test-toolchain disk-reset \
-        menuconfig defconfig showconfig setconfig
+.PHONY: all iso run run-gui debug clean distclean limine test test-toolchain disk-reset
 
-all: $(KERNEL) $(INITRD)
+all: $(KERNEL) $(INITRD) $(ISO)
 
-$(NIRCONFIG): $(NCSRCS) tools/nirconfig/nc.h
-	$(LOG) "HOST" "$@"
-	@mkdir -p $(dir $@)
-	$(Q)$(HOSTCC) -std=c89 -pedantic -O1 -Wall -Wextra -o $@ $(NCSRCS) $(NCLIBS)
+config.mk:
+	$(LOG) "CP" "$@"
+	$(Q)cp config.def.mk $@
 
-.config: Kconfig | $(NIRCONFIG)
+config.h: config.mk
 	$(LOG) "CONF" "$@"
-	$(Q)$(NIRCONFIG) -k Kconfig -c $@ old
-
-$(AUTOCONF): .config | $(NIRCONFIG)
-	$(LOG) "GEN" "$@"
-	@mkdir -p $(dir $@)
-	$(Q)$(NIRCONFIG) -k Kconfig -c .config -H $@ gen
-
-menuconfig: .config | $(NIRCONFIG)
-	$(Q)$(NIRCONFIG) -k Kconfig -c .config menu
-
-defconfig: | $(NIRCONFIG)
-	$(LOG) "CONF" ".config"
-	$(Q)$(NIRCONFIG) -k Kconfig -c .config default
-
-showconfig: .config | $(NIRCONFIG)
-	@$(NIRCONFIG) -k Kconfig -c .config list
-
-setconfig: .config | $(NIRCONFIG)
-	$(Q)$(NIRCONFIG) -k Kconfig -c .config set $(SET)
+	$(Q)if [ -f $@ ]; then touch $@; else cp config.def.h $@; fi
 
 $(KERNEL): $(OBJS)
 	$(LOG) "LD" "$@"
@@ -172,7 +135,7 @@ $(BUILD)/sys/kern/string.o: CFLAGS += -fno-tree-loop-distribute-patterns
 $(BUILD)/%.o: %.c $(AUTOCONF)
 	$(LOG) "CC" "$@"
 	@mkdir -p $(dir $@)
-	$(Q)$(CC) $(CFLAGS) -c $< -o $@
+	$(Q)$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
 
 $(BUILD)/%.o: %.S $(AUTOCONF)
 	$(LOG) "AS" "$@"
@@ -182,29 +145,6 @@ $(BUILD)/%.o: %.S $(AUTOCONF)
 $(BUILD)/lib/%.o $(BUILD)/bin/%.o $(BUILD)/sbin/%.o: CFLAGS := $(UCFLAGS)
 
 $(LIBC_A): $(LIBC_OBJ)
-	$(LOG) "AR" "$@"
-	@mkdir -p $(dir $@)
-	$(Q)rm -f $@
-	$(Q)$(AR) rcs $@ $^
-
-CURSES_DIR   := lib/libcurses
-ifeq ($(wildcard $(CURSES_DIR)/src/curses.c),)
-$(info FETCH    libcurses)
-$(shell sh scripts/vendor-curses.sh >&2)
-endif
-CURSES_SRCS  := acs.c addbytes.c addch.c addchnstr.c addnstr.c attributes.c background.c bell.c border.c box.c chgat.c clear.c clearok.c clrtobot.c clrtoeol.c color.c copywin.c cr_put.c ctrace.c cur_hash.c curs_set.c curses.c delch.c deleteln.c delwin.c echochar.c erase.c fileio.c flushok.c fullname.c getch.c getstr.c getyx.c id_subwins.c idcok.c idlok.c immedok.c inch.c inchstr.c initscr.c insch.c insdelln.c insertln.c insstr.c instr.c keyname.c keypad.c leaveok.c line.c meta.c mouse.c move.c mvwin.c newwin.c nodelay.c notimeout.c overlay.c overwrite.c pause.c putchar.c refresh.c resize.c ripoffline.c scanw.c screen.c scroll.c scrollok.c setterm.c slk.c standout.c syncok.c timeout.c toucholap.c touchwin.c tstp.c tty.c unctrl.c underscore.c version.c
-TINFO_SRCS   := term.c ti.c setupterm.c curterm.c tparm.c tputs.c
-CURSES_OBJ   := $(addprefix $(BUILD)/$(CURSES_DIR)/src/,$(CURSES_SRCS:.c=.o)) \
-                $(addprefix $(BUILD)/$(CURSES_DIR)/terminfo/,$(TINFO_SRCS:.c=.o)) \
-                $(BUILD)/$(CURSES_DIR)/gen/out/hash.o $(BUILD)/$(CURSES_DIR)/compat/compat.o $(BUILD)/$(CURSES_DIR)/compat/printw.o
-CURSES_A     := $(BUILD)/lib/libcurses.a
-CURSES_FLAGS := $(filter-out -Werror,$(UCFLAGS)) -w -DDISABLE_WCHAR -I$(CURSES_DIR)/compat -I$(CURSES_DIR)/src \
-                -I$(CURSES_DIR)/terminfo -I$(CURSES_DIR)/gen/out -include $(CURSES_DIR)/compat/nirmala.h
-
-$(CURSES_OBJ): CFLAGS := $(CURSES_FLAGS)
-$(CURSES_OBJ): $(wildcard $(CURSES_DIR)/compat/*.h $(CURSES_DIR)/compat/sys/*.h)
-
-$(CURSES_A): $(CURSES_OBJ)
 	$(LOG) "AR" "$@"
 	@mkdir -p $(dir $@)
 	$(Q)rm -f $@
@@ -254,7 +194,7 @@ $(BUILD)/rootfs/bin/patch: $(BUILD)/bsdtools/.built
 	@mkdir -p $(dir $@)
 	$(Q)cp $(BUILD)/bsdtools/patch.bin $@
 
-ifeq ($(CONFIG_SBASE),y)
+ifneq ($(SBASE),)
 $(BUILD)/sbase/.built: scripts/build-sbase.sh $(CRT0) $(LIBC_A) $(wildcard lib/libc/include/*.h)
 	$(LOG) "SBASE" "$(BUILD)/sbase"
 	@mkdir -p $(BUILD)/sbase
@@ -274,17 +214,6 @@ $$(BUILD)/rootfs/$(1): $$(BUILD)/$(1)/$(notdir $(1)).o $$(CRT0) $$(LIBC_A) lib/l
 	$$(Q)$$(LD) $$(ULDFLAGS) -o $$@ $$(CRT0) $$< $$(LIBC_A)
 endef
 $(foreach p,$(PROGS),$(eval $(call PROG_RULE,$(p))))
-
-define CPROG_RULE
-$(1)_OBJ := $$(patsubst %.c,$$(BUILD)/%.o,$$(wildcard $(1)/src/*.c))
-$$(BUILD)/rootfs/$(1): $$($(1)_OBJ) $$(CRT0) $$(CURSES_A) $$(LIBC_A) lib/libc/user.ld
-	$$(LOG) "LD" "$$@"
-	@mkdir -p $$(dir $$@)
-	$$(Q)$$(LD) $$(ULDFLAGS) -o $$@ $$(CRT0) $$($(1)_OBJ) $$(CURSES_A) $$(LIBC_A)
-endef
-$(foreach p,$(CPROGS),$(eval $(call CPROG_RULE,$(p))))
-$(BUILD)/bin/install/src/ui_curses.o: CFLAGS := $(filter-out -Werror,$(UCFLAGS)) -DDISABLE_WCHAR -I$(CURSES_DIR)/compat \
-                                                 -I$(CURSES_DIR)/src -I$(CURSES_DIR)/terminfo -include $(CURSES_DIR)/compat/nirmala.h
 
 define MPROG_RULE
 $(1)_OBJ := $$(patsubst %.c,$$(BUILD)/%.o,$$(wildcard $(1)/src/*.c))
@@ -306,6 +235,7 @@ $(addprefix $(BUILD)/rootfs/,$(DYNFILES)): $(BUILD)/rootfs/%: $(BUILD)/dyn/.buil
 	$(Q)cp $(BUILD)/dyn/$(notdir $@) $@
 
 $(BUILD)/bin/nircc/src/%.o $(BUILD)/bin/niras/src/%.o $(BUILD)/bin/nirld/src/%.o: CFLAGS += -Wno-error
+$(BUILD)/bin/nircc/src/%.o $(BUILD)/bin/nircc/driver/driver.o: CFLAGS += -DNIRCC_GCC_COMPAT
 
 $(BUILD)/rootfs/bin/cc: $(BUILD)/bin/nircc/driver/driver.o $(CRT0) $(LIBC_A) lib/libc/user.ld
 	$(LOG) "LD" "$@"
@@ -315,7 +245,8 @@ $(BUILD)/rootfs/bin/cc: $(BUILD)/bin/nircc/driver/driver.o $(CRT0) $(LIBC_A) lib
 $(BUILD)/rootfs/usr/lib/nircc/include/.installed: $(wildcard bin/nircc/include/*.h)
 	$(LOG) "INST" "$(dir $@)"
 	@mkdir -p $(dir $@)
-	$(Q)cp bin/nircc/include/stddef.h bin/nircc/include/stdarg.h bin/nircc/include/stdbool.h bin/nircc/include/lim.h $(dir $@)
+	$(Q)cp bin/nircc/include/stddef.h bin/nircc/include/stdarg.h bin/nircc/include/stdbool.h bin/nircc/include/lim.h \
+	    bin/nircc/include/stdalign.h bin/nircc/include/stdnoreturn.h bin/nircc/include/iso646.h bin/nircc/include/uchar.h $(dir $@)
 	@touch $@
 
 $(BUILD)/rootfs/usr/lib/crt0.o: $(CRT0)
@@ -335,9 +266,11 @@ $(BUILD)/rootfs/usr/share/examples/hello/hello.o: rootfs/usr/share/examples/hell
 
 $(BUILD)/rootfs/usr/include/.installed: $(SYSHDRS)
 	$(LOG) "INST" "$(dir $@)"
-	@mkdir -p $(dir $@)/sys
+	@mkdir -p $(dir $@)/sys $(dir $@)/arpa $(dir $@)/netinet
 	$(Q)cp lib/libc/include/*.h $(dir $@)
 	$(Q)cp lib/libc/include/sys/*.h include/sys/*.h $(dir $@)sys/
+	$(Q)cp lib/libc/include/arpa/*.h $(dir $@)arpa/
+	$(Q)cp lib/libc/include/netinet/*.h $(dir $@)netinet/
 	@touch $@
 
 $(BUILD)/rootfs/usr/share/doc/LICENSE: LICENSE
@@ -417,13 +350,15 @@ clean:
 	$(Q)rm -rf $(BUILD)
 
 distclean: clean
-	$(LOG) "CLEAN" "$(LIMINE) .config"
-	$(Q)rm -rf $(LIMINE) .config
+	$(LOG) "CLEAN" "$(LIMINE)"
+	$(Q)rm -rf $(LIMINE)
+
+-include $(OBJS:.o=.d) $(LIBC_OBJ:.o=.d)
 
 HOSTCC    ?= gcc
 HOSTFLAGS := -O1 -g -fsanitize=address,undefined -Wall -Wextra -Wno-array-bounds -Wno-unused-parameter -Iinclude -Isys/include -Isys/arch/amd64/include
 
-test: all
+test: $(KERNEL) $(INITRD)
 	$(LOG) "TEST" "mkroot_test"
 	$(Q)$(HOSTCC) $(HOSTFLAGS) -idirafter lib/libc/include -DLEMON_HOST_TEST tests/mkroot_test.c bin/install/src/mkroot.c \
 		sys/fs/lemon_core.c lib/libdisk/gpt.c -o $(BUILD)/mkroot_test

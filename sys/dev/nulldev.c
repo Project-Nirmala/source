@@ -8,30 +8,26 @@ static uint64_t rng_state;
 
 static uint64_t rdtsc64(void)
 {
-    uint32_t lo, hi;
-
-    __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi));
-    return ((uint64_t)hi << 32) | lo;
+    return cpu_rdtsc();
 }
 
 static int have_rdrand(void)
 {
-    uint32_t a = 1, b, c = 0, d;
+    uint32_t r[4];
 
-    __asm__ volatile("cpuid" : "+a"(a), "=b"(b), "+c"(c), "=d"(d));
-    return (c >> 30) & 1;
+    cpuid(1, 0, r);
+    return (r[2] >> 30) & 1;
 }
 
 static uint64_t hw_random(void)
 {
     uint64_t v = 0;
-    unsigned char ok = 0;
-    int i;
+    int ok = 0, i;
 
     if (!have_rdrand())
         return 0;
     for (i = 0; i < 10 && !ok; i++)
-        __asm__ volatile("rdrand %0; setc %1" : "=r"(v), "=qm"(ok) : : "cc");
+        ok = cpu_rdrand(&v);
     return ok ? v : 0;
 }
 

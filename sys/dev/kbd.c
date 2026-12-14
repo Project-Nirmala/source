@@ -4,6 +4,12 @@
 #include <kbd.h>
 #include <mouse.h>
 #include <sys/errno.h>
+#include <proc.h>
+#include <uaccess.h>
+#include <vfs.h>
+#include <kpoll.h>
+#include <sys/kbd.h>
+#include <sys/termios.h>
 
 #define KBD_DATA   0x60
 #define KBD_STATUS 0x64
@@ -56,6 +62,22 @@ int kbd_set_map(const char *name)
 }
 
 static bool shift, ctrl, caps, extended;
+
+#define RAW_SIZE 256u
+static struct {
+    bool     on;
+    unsigned head, count;
+    uint8_t  buf[RAW_SIZE];
+} raw;
+
+static void raw_push(uint8_t b)
+{
+    if (raw.count == RAW_SIZE)
+        return;
+    raw.buf[(raw.head + raw.count) % RAW_SIZE] = b;
+    raw.count++;
+    proc_wakeup(&raw);
+}
 static int skip_bytes;
 
 static bool wait_input_clear(void)
@@ -117,6 +139,11 @@ static void kbd_irq(struct trapframe *tf)
 
         if (st & 0x20) {
             mouse_byte(sc);
+            continue;
+        }
+        if (raw.on) {
+            if (sc != 0xFA && sc != 0xFE && sc != 0xFF && sc != 0x00)
+                raw_push(sc);
             continue;
         }
         if (skip_bytes) {
@@ -214,3 +241,73 @@ void kbd_init(void)
         inb(KBD_DATA);
     irq_register(1, kbd_irq);
 }
+
+static long kbd_read(struct vnode *vn, uint64_t off, void *buf, size_t n)
+{
+    uint8_t *out = buf;
+    size_t done = 0;
+
+    (void)vn;
+    (void)off;
+    if (!n)
+        return 0;
+    while (!raw.count) {
+        if (curproc->pending_sig)
+            return -EINTR;
+        proc_wait_on(&raw);
+    }
+    while (done < n && raw.count) {
+        out[done++] = raw.buf[raw.head];
+        raw.head = (raw.head + 1) % RAW_SIZE;
+        raw.count--;
+    }
+    return (long)done;
+}
+
+static long kbd_ioctl(struct vnode *vn, uint64_t req, uint64_t arg)
+{
+    int v;
+
+    (void)vn;
+    switch (req) {
+    case NIR_KBDRAW:
+        if (copy_from_user(&v, arg, sizeof(v)) < 0)
+            return -EFAULT;
+        raw.on = v != 0;
+        raw.head = raw.count = 0;
+        shift = ctrl = extended = false;
+        skip_bytes = 0;
+        return 0;
+    case FIONREAD:
+        v = (int)raw.count;
+        return copy_to_user(arg, &v, sizeof(v)) < 0 ? -EFAULT : 0;
+    }
+    return -ENOTTY;
+}
+
+static int kbd_poll(struct vnode *vn, int events)
+{
+    (void)vn;
+    return (events & POLLIN) && raw.count ? POLLIN : 0;
+}
+
+static void kbd_release(struct vnode *vn)
+{
+    (void)vn;
+    raw.on = false;
+    raw.head = raw.count = 0;
+}
+
+static const struct vnops kbd_ops = {
+    .read = kbd_read,
+    .ioctl = kbd_ioctl,
+    .poll = kbd_poll,
+    .release = kbd_release,
+};
+
+struct vnode kbd_vnode = {
+    .type = VCHR,
+    .ops = &kbd_ops,
+    .mode = 020600,
+    .name = "kbd",
+};

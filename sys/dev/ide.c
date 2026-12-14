@@ -40,16 +40,6 @@ struct ide {
 static struct ide disks[IDE_MAX];
 static unsigned ndisks;
 
-static void insw(uint16_t port, void *buf, unsigned n)
-{
-    __asm__ volatile("rep insw" : "+D"(buf), "+c"(n) : "d"(port) : "memory");
-}
-
-static void outsw(uint16_t port, const void *buf, unsigned n)
-{
-    __asm__ volatile("rep outsw" : "+S"(buf), "+c"(n) : "d"(port) : "memory");
-}
-
 static void delay400(struct ide *d)
 {
     int i;
