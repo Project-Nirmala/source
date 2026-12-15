@@ -66,11 +66,17 @@ cmd_install(int argc, char **argv)
 			upgrade = 1;
 		else if (!strcmp(argv[i], "-f"))
 			force = 1;
-		else
-			die("usage: pkg -i [-y] [-U] [-f] <pkg>...");
+		else if (!strncmp(argv[i], "-j", 2)) {
+			const char *v = argv[i][2] ? argv[i] + 2 : (i + 1 < argc ? argv[++i] : "");
+
+			if (!*v || strspn(v, "0123456789") != strlen(v) || atol(v) < 1)
+				die("invalid job count: %s", *v ? v : "<none>");
+			setenv("NIRPKG_JOBS", v, 1);
+		} else
+			die("usage: pkg -i [-y] [-U] [-f] [-j jobs] <pkg>...");
 	}
 	if (!upgrade && i >= argc)
-		die("usage: pkg -i [-y] [-U] [-f] <pkg>...");
+		die("usage: pkg -i [-y] [-U] [-f] [-j jobs] <pkg>...");
 	need_root();
 	if (!lexists(indexfile)) {
 		char *ua[] = { "-u", NULL };

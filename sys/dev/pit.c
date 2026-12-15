@@ -1,6 +1,7 @@
 #include <cpu.h>
 #include <io.h>
 #include <proc.h>
+#include <smp.h>
 
 #define PIT_BASE_HZ 1193182u
 
@@ -10,6 +11,7 @@ static uint32_t freq;
 static void pit_irq(struct trapframe *tf)
 {
     ticks++;
+    smp_tick_others();      /* before sched_tick(): that may switch away for a long time */
     sched_tick(tf);
 }
 

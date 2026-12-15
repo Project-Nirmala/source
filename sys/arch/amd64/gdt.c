@@ -1,5 +1,6 @@
 #include <cpu.h>
 #include <kern.h>
+#include <proc.h>
 
 struct gdt_entry {
     uint16_t limit_lo;
@@ -35,64 +36,78 @@ _Static_assert(sizeof(struct tss) == 104, "tss size");
 
 #define IST_STACK_SIZE 16384
 
-static _Alignas(16) struct {
+struct gdt_img {
     struct gdt_entry     e[5];
     struct gdt_tss_entry tss;
-} gdt;
+};
 
-static _Alignas(8) struct tss tss;
-static _Alignas(16) uint8_t ist1_stack[IST_STACK_SIZE];
+static _Alignas(16) struct gdt_img gdts[MAXCPU];
+static _Alignas(8)  struct tss     tsses[MAXCPU];
+static _Alignas(16) uint8_t        ist1_stacks[MAXCPU][IST_STACK_SIZE];
 
 extern void gdt_flush(const void *g);
 
-static void tss_put64(int idx, uint64_t v)
+static void tss_put64(struct tss *t, int idx, uint64_t v)
 {
-    tss.w[idx] = (uint32_t)v;
-    tss.w[idx + 1] = (uint32_t)(v >> 32);
+    t->w[idx] = (uint32_t)v;
+    t->w[idx + 1] = (uint32_t)(v >> 32);
 }
 
-static void set_seg(int i, uint8_t access, uint8_t gran)
+static void set_seg(struct gdt_img *g, int i, uint8_t access, uint8_t gran)
 {
-    gdt.e[i].limit_lo = 0;
-    gdt.e[i].base_lo  = 0;
-    gdt.e[i].base_mid = 0;
-    gdt.e[i].access   = access;
-    gdt.e[i].gran     = gran;
-    gdt.e[i].base_hi  = 0;
+    g->e[i].limit_lo = 0;
+    g->e[i].base_lo  = 0;
+    g->e[i].base_mid = 0;
+    g->e[i].access   = access;
+    g->e[i].gran     = gran;
+    g->e[i].base_hi  = 0;
 }
 
+/* Sets the ring-0 stack of the TSS of the CPU we are running on. */
 void tss_set_rsp0(uint64_t rsp0)
 {
-    tss_put64(TSS_RSP0, rsp0);
+    tss_put64(&tsses[this_cpu()->id], TSS_RSP0, rsp0);
+}
+
+/*
+ * Every CPU gets its own GDT and TSS: a TSS descriptor is marked busy by
+ * ltr, so it cannot be shared, and rsp0/IST1 are per-CPU anyway. The
+ * caller must set the GS base afterwards: reloading %gs here clears it.
+ */
+void gdt_init_cpu(int id)
+{
+    struct dtr g;
+    struct gdt_img *gd = &gdts[id];
+    struct tss *t = &tsses[id];
+    uint64_t tb = (uint64_t)t;
+    uint32_t tl = sizeof(*t) - 1;
+
+    memset(gd, 0, sizeof(*gd));
+    memset(t, 0, sizeof(*t));
+
+    set_seg(gd, 1, 0x9A, 0x20);
+    set_seg(gd, 2, 0x92, 0x00);
+    set_seg(gd, 3, 0xF2, 0x00);
+    set_seg(gd, 4, 0xFA, 0x20);
+
+    gd->tss.limit_lo   = tl & 0xFFFF;
+    gd->tss.base_lo    = tb & 0xFFFF;
+    gd->tss.base_mid   = (tb >> 16) & 0xFF;
+    gd->tss.access     = 0x89;
+    gd->tss.gran       = (tl >> 16) & 0x0F;
+    gd->tss.base_hi    = (tb >> 24) & 0xFF;
+    gd->tss.base_upper = (uint32_t)(tb >> 32);
+
+    tss_put64(t, TSS_IST1, (uint64_t)ist1_stacks[id] + IST_STACK_SIZE);
+    t->w[TSS_IOMAP] = (uint32_t)sizeof(*t) << 16;
+
+    g.limit = sizeof(*gd) - 1;
+    g.base  = (uint64_t)gd;
+    gdt_flush(&g.limit);
+    ltr(SEL_TSS);
 }
 
 void gdt_init(void)
 {
-    struct dtr g;
-    uint64_t tb = (uint64_t)&tss;
-    uint32_t tl = sizeof(tss) - 1;
-
-    memset(&gdt, 0, sizeof(gdt));
-    memset(&tss, 0, sizeof(tss));
-
-    set_seg(1, 0x9A, 0x20);
-    set_seg(2, 0x92, 0x00);
-    set_seg(3, 0xF2, 0x00);
-    set_seg(4, 0xFA, 0x20);
-
-    gdt.tss.limit_lo   = tl & 0xFFFF;
-    gdt.tss.base_lo    = tb & 0xFFFF;
-    gdt.tss.base_mid   = (tb >> 16) & 0xFF;
-    gdt.tss.access     = 0x89;
-    gdt.tss.gran       = (tl >> 16) & 0x0F;
-    gdt.tss.base_hi    = (tb >> 24) & 0xFF;
-    gdt.tss.base_upper = (uint32_t)(tb >> 32);
-
-    tss_put64(TSS_IST1, (uint64_t)ist1_stack + IST_STACK_SIZE);
-    tss.w[TSS_IOMAP] = (uint32_t)sizeof(tss) << 16;
-
-    g.limit = sizeof(gdt) - 1;
-    g.base  = (uint64_t)&gdt;
-    gdt_flush(&g.limit);
-    ltr(SEL_TSS);
+    gdt_init_cpu(0);
 }

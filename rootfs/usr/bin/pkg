@@ -24,6 +24,13 @@ KEEP=0
 
 die() { echo "pkg: $*" >&2; exit 1; }
 VERBOSE=${NIRPKG_VERBOSE:-1}
+JOBS=
+WANTJ=0
+set_jobs() {
+    case $1 in ''|*[!0-9]*|0) die "invalid job count: ${1:-<none>}" ;; esac
+    JOBS=$1
+}
+[ -z "${NIRPKG_JOBS:-}" ] || set_jobs "$NIRPKG_JOBS"
 msg() { echo "==> $*" >&2; }
 vmsg() { [ "$VERBOSE" = 1 ] && echo "  -> $*" >&2; return 0; }
 
@@ -457,6 +464,14 @@ build_pkg() {
             echo "pkgdir='$WORK/pkg'"
             echo "DESTDIR='$WORK/pkg'"
             echo "export srcdir pkgdir DESTDIR"
+            if [ -n "$JOBS" ]; then
+                echo "JOBS='$JOBS'"
+                echo "export JOBS"
+                if [ "$JOBS" -gt 1 ]; then
+                    echo "MAKEFLAGS='-j$JOBS'"
+                    echo "export MAKEFLAGS"
+                fi
+            fi
             printf '%s' "$CHOICE_ENV"
             echo ". '$SCRIPT'"
             echo "cd \"\$srcdir\""
@@ -893,6 +908,8 @@ operations (one at a time):
 modifiers:
   -u  refresh the package indexes first (alone: just refresh)   (update)
   -y  do not ask for confirmation     -v  verbose     -q  quiet
+  -j N  run up to N jobs in parallel while building (-jN, --jobs N, NIRPKG_JOBS=N);
+        build scripts see JOBS=N and make tools see MAKEFLAGS=-jN
 The long command names in parentheses still work: pkg install dwm
 build options: NIRPKG_<NAME>=value answers an option without a prompt
 USAGE
@@ -923,6 +940,14 @@ apply_flag() {
 apply_bundle() {
     fl=$1
     while [ -n "$fl" ]; do
+        case $fl in
+        j*)
+            fl=${fl#j}
+            jn=${fl%%[!0-9]*}
+            fl=${fl#"$jn"}
+            if [ -n "$jn" ]; then set_jobs "$jn"; else WANTJ=1; fi
+            continue ;;
+        esac
         rest=${fl#?}
         apply_flag "${fl%"$rest"}"
         fl=$rest
@@ -967,7 +992,10 @@ case $1 in
     ;;
 esac
 while [ $# -ge 1 ]; do
+    if [ "$WANTJ" = 1 ]; then set_jobs "$1"; WANTJ=0; shift; continue; fi
     case $1 in
+    --jobs=*) set_jobs "${1#--jobs=}" ;;
+    --jobs) WANTJ=1 ;;
     --yes|--no-confirm) NOCONFIRM=1 ;;
     --verbose) VERBOSE=1 ;;
     --quiet) VERBOSE=0 ;;
@@ -978,6 +1006,7 @@ while [ $# -ge 1 ]; do
     esac
     shift
 done
+[ "$WANTJ" = 0 ] || die "-j needs a job count"
 [ -n "$OP" ] || [ "$DOUPDATE" = 1 ] || { usage; exit 1; }
 if [ "$DOUPDATE" = 1 ]; then
     cmd_update

@@ -25,6 +25,7 @@ struct proc {
     uint64_t    swap_hand;
     uint64_t    mmap_next;
     int         in_irq;
+    int         running;        /* currently executing on some CPU (BKL-protected) */
     uint64_t    wake_tick;
     int         slice;
     int         ppid;
@@ -46,18 +47,40 @@ struct proc {
     uint8_t     fpu_raw[FPU_AREA_SIZE + 16];
 };
 
+/*
+ * Per-CPU data. The first four fields are addressed from assembly through
+ * %gs (syscall_entry.S) and boot_stack_top by ap_entry (smp_entry.S); keep
+ * their offsets in sync with those files.
+ */
 struct cpu {
-    struct cpu  *self;
-    uint64_t     ktop;
-    uint64_t     scratch;
-    struct proc *cur;
+    struct cpu  *self;            /*  0 */
+    uint64_t     ktop;            /*  8 */
+    uint64_t     scratch;         /* 16 */
+    struct proc *cur;             /* 24 */
+    uint64_t     boot_stack_top;  /* 32 */
+    struct proc *idle;
+    int          id;
+    uint32_t     lapic_id;
+    volatile int online;
 };
 
-extern struct cpu cpu0;
-#define curproc (cpu0.cur)
+extern struct cpu cpus[MAXCPU];
+extern int        ncpus;
+
+static inline struct cpu *this_cpu(void)
+{
+    struct cpu *c;
+
+    __asm__ volatile("movq %%gs:0, %0" : "=r"(c));
+    return c;
+}
+#define curproc (this_cpu()->cur)
 
 void cpu_init(void);
+void cpu_setup(struct cpu *c);
 void proc_init(void);
+void proc_cpu_idle_init(struct cpu *c);
+void sched_resched(struct trapframe *tf);
 struct proc *proc_create_exec(const char *path, char *const argv[], char *const envp[]);
 int fd_install(struct proc *p, struct file *f);
 struct file *fd_get(int fd);

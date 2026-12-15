@@ -1,3 +1,4 @@
+#include <smp.h>
 #include <sys/version.h>
 #include <proc.h>
 #include <blk.h>
@@ -985,6 +986,7 @@ void syscall_dispatch(struct trapframe *tf)
 {
     long r;
 
+    bkl_lock();
     switch (tf->rax) {
     case SYS_read:        r = sys_read(tf->rdi, tf->rsi, tf->rdx); break;
     case SYS_write:       r = sys_write(tf->rdi, tf->rsi, tf->rdx); break;

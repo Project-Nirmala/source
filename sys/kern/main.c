@@ -18,6 +18,7 @@
 #include <net.h>
 #include <power.h>
 #include <limine_req.h>
+#include <smp.h>
 
 #define HZ 100
 
@@ -137,6 +138,8 @@ void kmain(void)
         proc_create_exec("/bin/utest", t_fault, init_env);
     }
 #endif
+
+    smp_init();
 
     for (;;) {
         sti();

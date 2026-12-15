@@ -3,6 +3,7 @@
 #include <proc.h>
 #include <mm.h>
 #include <swap.h>
+#include <smp.h>
 
 static const char *const exc_name[32] = {
     "Divide Error", "Debug", "NMI", "Breakpoint", "Overflow",
@@ -67,6 +68,16 @@ void trap_dispatch(struct trapframe *tf)
 {
     uint64_t v = tf->vector;
 
+    /* Another CPU panicked and sent us an NMI: stop, without touching any lock. */
+    if (v == 2 && panic_active()) {
+        cli();
+        for (;;)
+            hlt();
+    }
+
+    if (bkl_frame_needs_lock(tf))
+        bkl_lock();
+
     if (v < 32) {
         if (v == 14 && !(tf->err & 1) && curproc && curproc->pml4 != kernel_pml4) {
             uint64_t fault_va;
@@ -89,6 +100,17 @@ void trap_dispatch(struct trapframe *tf)
         kprintf("\n*** CPU EXCEPTION %lu: %s\n", v, exc_name[v]);
         dump_frame(tf);
         panic("unhandled exception %lu", v);
+    }
+
+    if (v == VEC_TICK) {
+        lapic_eoi();
+        sched_tick(tf);
+        return;
+    }
+    if (v == VEC_RESCHED) {
+        lapic_eoi();
+        sched_resched(tf);
+        return;
     }
 
     if (v < 48) {

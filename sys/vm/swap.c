@@ -124,7 +124,13 @@ static int evict_page(struct proc *p, uint64_t *pte, uint64_t va)
 
 static bool evictable(const struct proc *p, bool self_ok)
 {
-    return p && p->state != P_ZOMBIE && p->pml4 != kernel_pml4 && (self_ok || p != curproc);
+    /*
+     * A process running on another CPU may touch its pages (and set the
+     * accessed/dirty bits) while we look at them, and its TLB would keep
+     * stale translations. Only evict from processes that are not running.
+     */
+    return p && p->state != P_ZOMBIE && p->pml4 != kernel_pml4 && (self_ok || p != curproc) &&
+           (p == curproc || !p->running);
 }
 
 static int scan_proc(struct proc *p, unsigned pass)
@@ -208,9 +214,11 @@ int swap_fault(uint64_t va)
 {
     uint64_t *pte;
 
+    pte = vmm_pte(curproc->pml4, va);
+    if (pte && (*pte & PTE_P))
+        return 0;           /* another CPU already brought the page in */
     if (!sw.active)
         return -EFAULT;
-    pte = vmm_pte(curproc->pml4, va);
     if (!pte || !PTE_IS_SWAPPED(*pte))
         return -EFAULT;
     return swap_in_entry(pte, true);

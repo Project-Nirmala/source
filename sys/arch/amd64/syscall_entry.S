@@ -3,10 +3,10 @@
 .section .text
 .global syscall_entry
 syscall_entry:
-    movq %rsp, cpu0+16(%rip)
-    movq cpu0+8(%rip), %rsp
+    movq %rsp, %gs:16
+    movq %gs:8, %rsp
     pushq $SEL_UDATA
-    pushq cpu0+16(%rip)
+    pushq %gs:16
     pushq %r11
     pushq $SEL_UCODE
     pushq %rcx

@@ -63,6 +63,8 @@ int     execlp(const char *file, const char *arg0, ...);
 #define _SC_OPEN_MAX 4
 #define _SC_PAGESIZE 30
 #define _SC_PAGE_SIZE _SC_PAGESIZE
+#define _SC_NPROCESSORS_CONF 83
+#define _SC_NPROCESSORS_ONLN 84
 #define _SC_LOGIN_NAME_MAX 71
 long    sysconf(int name);
 int     symlinkat(const char *target, int dirfd, const char *path);

@@ -122,7 +122,7 @@ EOT
     INC="-Isrc -Iinclude -Iinclude/X11 -Isrc/xcms -Isrc/xkb -Isrc/xlibi18n -Imodules/im/ximcp -Imodules/lc/gen -Imodules/lc/def -Imodules/om/generic"
     DEFS="-O2 -D_DEFAULT_SOURCE -D_BSD_SOURCE -DHAVE_CONFIG_H $INC"
     export DEFS
-    if command -v pkgparallel >/dev/null 2>&1; then PAR=pkgparallel; else PAR="xargs -n 1"; fi
+    if command -v pkgparallel >/dev/null 2>&1; then PAR="pkgparallel ${JOBS:+-j $JOBS}"; else PAR="xargs -n 1"; fi
     printf '%s\n' $SRC $XCMS $XKB $I18N $MODS | $PAR sh -c '
         f=$1
         o=$(echo "$f" | tr / _)

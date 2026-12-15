@@ -7,7 +7,7 @@ struct fpu_state {
 
 static struct fpu_state template_state;
 
-void fpu_init(void)
+void fpu_init_cpu(void)
 {
     uint64_t cr0, cr4;
     uint32_t mxcsr = 0x1F80;
@@ -21,6 +21,11 @@ void fpu_init(void)
     write_cr4(cr4);
     fninit();
     ldmxcsr(&mxcsr);
+}
+
+void fpu_init(void)
+{
+    fpu_init_cpu();
     fxsave(&template_state);
 }
 

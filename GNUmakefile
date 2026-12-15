@@ -28,6 +28,7 @@ BUILD    := build
 AUTOCONF := config.h
 LIMINE   ?= limine
 QEMU     ?= qemu-system-x86_64
+QEMU_SMP ?= 4
 CFLAGS   := -std=c11 -pedantic -O$(OPTLEVEL) $(DBGFLAG) -Wall -Wextra $(WERRFLAG) \
             -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -fno-pie \
             -mno-red-zone -mcmodel=kernel -mno-sse -mno-sse2 -mno-mmx -mno-80387 \
@@ -65,7 +66,7 @@ endif
 DISKDEP  := $(DISK)
 endif
 QEMUNET  ?= -netdev user,id=net0 -device virtio-net-pci,netdev=net0,disable-modern=on,disable-legacy=off
-QEMUFLAGS:= -M q35 -m $(QEMU_MEM) -cdrom $(ISO) $(QEMUCON) $(QEMUDISK) $(QEMUNET) \
+QEMUFLAGS:= -M q35 -m $(QEMU_MEM) -smp $(QEMU_SMP) -cdrom $(ISO) $(QEMUCON) $(QEMUDISK) $(QEMUNET) \
             -display none -no-reboot -no-shutdown
 
 UCFLAGS  := -std=gnu11 -O$(OPTLEVEL) -Wall -Wextra $(WERRFLAG) -ffreestanding -fno-builtin \
@@ -342,7 +343,7 @@ run: $(ISO) $(DISKDEP)
 
 run-gui: $(ISO) $(DISKDEP)
 	$(LOG) "QEMU" "$(ISO)"
-	$(Q)$(QEMU) -M q35 -m $(QEMU_MEM) -cdrom $(ISO) $(QEMUCON) $(QEMUDISK) $(QEMUNET) -no-reboot -no-shutdown
+	$(Q)$(QEMU) -M q35 -m $(QEMU_MEM) -smp $(QEMU_SMP) -cdrom $(ISO) $(QEMUCON) $(QEMUDISK) $(QEMUNET) -no-reboot -no-shutdown
 
 debug: $(ISO) $(DISKDEP)
 	$(LOG) "DEBUG" "$(ISO)"

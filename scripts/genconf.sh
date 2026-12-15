@@ -44,6 +44,7 @@ limine=${LIMINE:-limine}
 limine_branch=$(pick "${LIMINE_BRANCH:-}" "$(cfg LIMINE_BRANCH)" v11.x-binary)
 qemu=${QEMU:-qemu-system-x86_64}
 qemu_mem=$(pick "${QEMU_MEM:-}" "$(cfg QEMU_MEM)" 256M)
+qemu_smp=$(pick "${QEMU_SMP:-}" "$(cfg QEMU_SMP)" 4)
 boot_timeout=$(pick "${BOOT_TIMEOUT:-}" "$(cfg BOOT_TIMEOUT)" 3)
 disk=${DISK:-disk.img}
 disksize=$(pick "${DISKSIZE:-}" "$(cfg DISKSIZE)" 64M)
@@ -73,6 +74,7 @@ nodisk=$(pick "${NODISK:-}" "$(cfg NODISK)" "")
 	printf 'LIMINE_BRANCH = %s\n' "$limine_branch"
 	printf 'QEMU = %s\n' "$qemu"
 	printf 'QEMU_MEM = %s\n' "$qemu_mem"
+	printf 'QEMU_SMP = %s\n' "$qemu_smp"
 	printf 'BOOT_TIMEOUT = %s\n' "$boot_timeout"
 	printf 'DISK = %s\n' "$disk"
 	printf 'DISKSIZE = %s\n' "$disksize"
@@ -140,7 +142,7 @@ ULDFLAGS = -m elf_x86_64 -nostdlib -static -z max-page-size=0x1000 -z noexecstac
 QEMUCON = -chardev stdio,id=con0,mux=on,signal=off -serial chardev:con0 \
           -object monitor-hmp,id=mon0,chardev=con0
 QEMUNET ?= -netdev user,id=net0 -device virtio-net-pci,netdev=net0,disable-modern=on,disable-legacy=off
-QEMUFLAGS = -M q35 -m $(QEMU_MEM) -cdrom $(ISO) $(QEMUCON) $(QEMUDISK) $(QEMUNET) \
+QEMUFLAGS = -M q35 -m $(QEMU_MEM) -smp $(QEMU_SMP) -cdrom $(ISO) $(QEMUCON) $(QEMUDISK) $(QEMUNET) \
             -display none -no-reboot -no-shutdown
 HOSTFLAGS = -O1 -g -fsanitize=address,undefined -Wall -Wextra -Wno-array-bounds -Wno-unused-parameter -Iinclude -Isys/include -Isys/arch/amd64/include
 EOF

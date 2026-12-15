@@ -355,6 +355,21 @@ long sysconf(int name)
         return 256;
     case _SC_PAGESIZE:
         return 4096;
+    case _SC_NPROCESSORS_CONF:
+    case _SC_NPROCESSORS_ONLN: {
+        /* the kernel publishes the number of online CPUs as text in /dev/ncpu */
+        char buf[8];
+        long n = 0;
+        int fd = open("/dev/ncpu", 0), i, r;
+
+        if (fd < 0)
+            return 1;
+        r = (int)read(fd, buf, sizeof(buf) - 1);
+        close(fd);
+        for (i = 0; i < r && buf[i] >= '0' && buf[i] <= '9'; i++)
+            n = n * 10 + (buf[i] - '0');
+        return n > 0 ? n : 1;
+    }
     }
     return -1;
 }

@@ -11,5 +11,4 @@ curl tar gzip yacc (or bison) xargs xorriso
 ## ToDo
 - make it suck less
 - improve package manager
-- decrease dependencies needed
 - finish installer and release an isos

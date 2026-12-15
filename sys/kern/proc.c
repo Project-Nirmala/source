@@ -3,25 +3,36 @@
 #include <exec.h>
 #include <kern.h>
 #include <io.h>
+#include <smp.h>
 #include <sys/fcntl.h>
 #include <sys/errno.h>
 
 static struct proc *ptab[MAXPROC];
-static struct proc  idle_proc;
+static struct proc  idle_procs[MAXCPU];
 static int          next_pid = 1;
+
+/* Each CPU has its own idle process; it is what runs when nothing else can. */
+void proc_cpu_idle_init(struct cpu *c)
+{
+    struct proc *idle = &idle_procs[c->id];
+
+    memset(idle, 0, sizeof(*idle));
+    idle->pid     = 0;
+    idle->slot    = 0;
+    idle->state   = P_RUNNABLE;
+    idle->running = 1;
+    idle->pml4    = kernel_pml4;
+    fpu_reset(proc_fpu(idle));
+    memcpy(idle->name, "idle", 5);
+    c->idle = idle;
+    c->cur  = idle;
+    c->ktop = 0;
+}
 
 void proc_init(void)
 {
-    memset(&idle_proc, 0, sizeof(idle_proc));
-    idle_proc.pid   = 0;
-    idle_proc.slot  = 0;
-    idle_proc.state = P_RUNNABLE;
-    idle_proc.pml4  = kernel_pml4;
-    fpu_reset(proc_fpu(&idle_proc));
-    memcpy(idle_proc.name, "idle", 5);
-    ptab[0]   = &idle_proc;
-    curproc   = &idle_proc;
-    cpu0.ktop = 0;
+    proc_cpu_idle_init(&cpus[0]);
+    ptab[0] = cpus[0].idle;
 }
 
 static struct proc *find_pid(int pid)
@@ -190,6 +201,7 @@ struct proc *proc_create_exec(const char *path, char *const argv[], char *const 
 
     p->state = P_RUNNABLE;
     ptab[slot] = p;
+    smp_kick();
     ktrace("[proc] pid %d (%s) created, entry %lx\n", p->pid, p->name, img.entry);
     return p;
 }
@@ -243,29 +255,43 @@ long proc_fork(const struct trapframe *tf)
     c->slot = slot;
     c->state = P_RUNNABLE;
     ptab[slot] = c;
+    smp_kick();
     ktrace("[proc] pid %d forked from pid %d\n", c->pid, par->pid);
     return c->pid;
 }
 
 void schedule(void)
 {
-    struct proc *old = curproc, *n = NULL;
+    struct cpu *c = this_cpu();
+    struct proc *old = c->cur, *n = NULL;
     int i;
 
+    /*
+     * Pick the next runnable process after the current one. A process that
+     * is executing on another CPU (running) is not available; the current
+     * one is, since it is only "running" here.
+     */
     for (i = 1; i <= MAXPROC; i++) {
         struct proc *p = ptab[(old->slot + i) % MAXPROC];
-        if (p && p != &idle_proc && p->state == P_RUNNABLE) {
+        if (p && p->pid != 0 && p->state == P_RUNNABLE && (p == old || !p->running)) {
             n = p;
             break;
         }
     }
     if (!n)
-        n = &idle_proc;
+        n = c->idle;
     if (n == old)
         return;
 
-    curproc   = n;
-    cpu0.ktop = n->ktop;
+    /*
+     * We hold the BKL until the incoming context returns to user mode (or
+     * idle), so nobody can pick up `old` before its context is saved below.
+     */
+    ktrace("[sched] cpu%d: pid %d -> pid %d (%s)\n", c->id, old->pid, n->pid, n->name);
+    old->running = 0;
+    n->running   = 1;
+    c->cur  = n;
+    c->ktop = n->ktop;
     if (n->ktop)
         tss_set_rsp0(n->ktop);
     if (n->pml4 != old->pml4)
@@ -277,22 +303,40 @@ void schedule(void)
 
 void sched_tick(struct trapframe *tf)
 {
-    uint64_t now = pit_ticks();
-    int i;
+    struct cpu *c = this_cpu();
 
-    for (i = 1; i < MAXPROC; i++) {
-        struct proc *p = ptab[i];
-        if (p && p->state == P_SLEEPING && now >= p->wake_tick)
-            p->state = P_RUNNABLE;
+    /* Sleep timeouts are global; the BSP owns the clock. */
+    if (c->id == 0) {
+        uint64_t now = pit_ticks();
+        bool woke = false;
+        int i;
+
+        for (i = 1; i < MAXPROC; i++) {
+            struct proc *p = ptab[i];
+            if (p && p->state == P_SLEEPING && now >= p->wake_tick) {
+                p->state = P_RUNNABLE;
+                woke = true;
+            }
+        }
+        if (woke)
+            smp_kick();
     }
     if ((tf->cs & 3) && curproc->pending_sig)
         sig_deliver(tf);
-    if (curproc == &idle_proc) {
+    if (curproc == c->idle) {
         schedule();
     } else if ((tf->cs & 3) && ++curproc->slice >= SLICE_TICKS) {
         curproc->slice = 0;
         schedule();
     }
+}
+
+/* IPI from smp_kick(): if this CPU is idle, go and look for work. */
+void sched_resched(struct trapframe *tf)
+{
+    (void)tf;
+    if (curproc == this_cpu()->idle)
+        schedule();
 }
 
 void proc_yield(void)
@@ -318,6 +362,7 @@ void proc_wait_on(void *chan)
 
 void proc_wakeup(void *chan)
 {
+    bool woke = false;
     int i;
 
     for (i = 1; i < MAXPROC; i++) {
@@ -325,8 +370,11 @@ void proc_wakeup(void *chan)
         if (p && p->state == P_SLEEPING && p->wchan == chan) {
             p->wchan = NULL;
             p->state = P_RUNNABLE;
+            woke = true;
         }
     }
+    if (woke)
+        smp_kick();
 }
 
 int proc_owner(int pid, uint32_t *uid)
@@ -361,6 +409,7 @@ int proc_signal_pgrp(int pgid, int sig)
             if (p->state == P_SLEEPING) {
                 p->wchan = NULL;
                 p->state = P_RUNNABLE;
+                smp_kick();
             }
             n++;
         }
@@ -378,6 +427,7 @@ int proc_signal(int pid, int sig)
     if (p->state == P_SLEEPING) {
         p->wchan = NULL;
         p->state = P_RUNNABLE;
+        smp_kick();
     }
     return 0;
 }

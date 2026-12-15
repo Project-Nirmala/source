@@ -64,6 +64,8 @@ ISR 44, 0
 ISR 45, 0
 ISR 46, 0
 ISR 47, 0
+ISR 48, 0
+ISR 49, 0
 
 #include <cpu.h>
 
@@ -90,6 +92,8 @@ isr_common:
     call trap_dispatch
 
 isr_return:
+    movq %rsp, %rdi
+    call bkl_release_frame
     popq %r15
     popq %r14
     popq %r13

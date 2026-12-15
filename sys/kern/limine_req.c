@@ -30,6 +30,10 @@ volatile struct limine_executable_cmdline_request cmdline_req = {
     .id = LIMINE_EXECUTABLE_CMDLINE_REQUEST_ID, .revision = 0, .response = 0
 };
 
+volatile struct limine_mp_request mp_req = {
+    .id = LIMINE_MP_REQUEST_ID, .revision = 0, .response = 0, .flags = 0
+};
+
 volatile struct limine_executable_file_request execfile_req = {
     .id = LIMINE_EXECUTABLE_FILE_REQUEST_ID, .revision = 0, .response = 0
 };

@@ -5,6 +5,7 @@ WERRFLAG ?=
 CMDLINE ?= root=ram
 LIMINE_BRANCH ?= v11.x-binary
 QEMU_MEM ?= 256M
+QEMU_SMP ?= 4
 BOOT_TIMEOUT ?= 3
 DISKIF ?= virtio
 DISKSIZE ?= 1024M

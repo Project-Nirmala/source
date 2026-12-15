@@ -155,18 +155,27 @@ build_one(const char *spec, int force)
 	else {
 		char *runsh = xasprintf("%s/run.sh", work), *pkgdir = xasprintf("%s/pkg", work);
 		char *srcdir = xasprintf("%s/src", work), *bd = xasprintf("%s/bin", cachedir);
-		char *part = xasprintf("%s.part", bin), *body, *info, *a[3];
+		char *part = xasprintf("%s.part", bin), *body, *info, *a[3], *jx;
 		struct strv mf = { 0 };
 
 		msg("building %s %s", name, ver);
 		get_sources(&r, &e);
+		{
+			const char *j = getenv("NIRPKG_JOBS");
+
+			if (j && *j && strspn(j, "0123456789") == strlen(j) && atol(j) >= 1)
+				jx = atol(j) > 1 ? xasprintf("JOBS='%s'\nMAKEFLAGS='-j%s'\nexport JOBS MAKEFLAGS\n", j, j)
+				                 : xasprintf("JOBS='%s'\nexport JOBS\n", j);
+			else
+				jx = xstrdup("");
+		}
 		body = xasprintf(
 			"exec >&2\nset -e\nsrcdir='%s'\npkgdir='%s'\nDESTDIR='%s'\nconfdir='%s%s'\n"
-			"export srcdir pkgdir DESTDIR confdir\n. '%s'\ncd \"$srcdir\"\n"
+			"export srcdir pkgdir DESTDIR confdir\n%s. '%s'\ncd \"$srcdir\"\n"
 			"if command -v build >/dev/null 2>&1; then build; fi\ncd \"$srcdir\"\n"
 			"command -v package >/dev/null 2>&1 || { echo 'pkg: %s has no package()' >&2; exit 1; }\n"
 			"package\n",
-			srcdir, pkgdir, pkgdir, root, CONFDIR, script, name);
+			srcdir, pkgdir, pkgdir, root, CONFDIR, jx, script, name);
 		spit(runsh, body);
 		a[0] = SH;
 		a[1] = runsh;
