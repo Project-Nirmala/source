@@ -6,14 +6,23 @@ depends="devel"
 source="http://archive.ubuntu.com/ubuntu/pool/universe/t/tree/tree_2.1.1.orig.tar.gz"
 sha256="d3c3d55f403af7c76556546325aa1eca90b918cbaaf6d3ab60a49d8367ab90d5"
 
+pcc() {
+    export PFLAGS="$1"
+    shift
+    if command -v pkgparallel >/dev/null 2>&1; then par="pkgparallel ${JOBS:+-j $JOBS}"; else par="xargs -n 1"; fi
+    printf '%s\n' "$@" | $par sh -c 'cc $PFLAGS -c "${1%:*}" -o "${1##*:}"' sh
+}
+
 build() {
     cd "$srcdir/tree-2.1.1"
     DEFS="-O2 -D_DEFAULT_SOURCE -D_LARGEFILE64_SOURCE -D_FILE_OFFSET_BITS=64"
     OBJS=
+    SRCS=
     for f in tree list hash color file filter info unix xml json html strverscmp; do
-        cc $DEFS -c $f.c -o $f.o
+        SRCS="$SRCS $f.c:$f.o"
         OBJS="$OBJS $f.o"
     done
+    pcc "$DEFS" $SRCS
     cc -o tree $OBJS
 }
 

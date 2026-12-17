@@ -10,6 +10,13 @@ MODKEY|menu|1|Window manager modifier key|Alt (Mod1),Super (Mod4)
 CONFIGURE|yn|0|Edit config.h before building?
 "
 
+pcc() {
+    export PFLAGS="$1"
+    shift
+    if command -v pkgparallel >/dev/null 2>&1; then par="pkgparallel ${JOBS:+-j $JOBS}"; else par="xargs -n 1"; fi
+    printf '%s\n' "$@" | $par sh -c 'cc $PFLAGS -c "${1%:*}" -o "${1##*:}"' sh
+}
+
 build() {
     cd "$srcdir/dwm"
     saved=${NIRPKG_ROOT:-}/var/db/nirpkg/config/dwm.h
@@ -26,9 +33,11 @@ build() {
         mkdir -p "${saved%/*}"
         cp config.h "$saved"
     fi
+    SRCS=
     for f in drw dwm util; do
-        cc -O2 -D_DEFAULT_SOURCE -D_BSD_SOURCE -D_XOPEN_SOURCE=700L -DVERSION=\"6.4\" -DXINERAMA -c $f.c -o $f.o
+        SRCS="$SRCS $f.c:$f.o"
     done
+    pcc "-O2 -D_DEFAULT_SOURCE -D_BSD_SOURCE -D_XOPEN_SOURCE=700L -DVERSION=\"6.4\" -DXINERAMA" $SRCS
     cc -o dwm drw.o dwm.o util.o -lXinerama -lXext -lX11 -lxcb -lXau -lXdmcp
 }
 

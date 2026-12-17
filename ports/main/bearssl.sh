@@ -6,6 +6,13 @@ depends="devel"
 source="https://github.com/unkaktus/bearssl/archive/6a1dab03beac9a324fdaed36ffdeb5081ac64b9a.tar.gz dist/bearssl-nirmala-6a1dab0.tar.gz"
 sha256="36b94932abd0acbd6100174afbd2ce9df89d92efc56767d9eae8ac5d770d5b8b 66121035351529e012d30b34b1e1dba13cb5a6901d98d221b35ac1927c6af0e5"
 
+pcc() {
+    export PFLAGS="$1"
+    shift
+    if command -v pkgparallel >/dev/null 2>&1; then par="pkgparallel ${JOBS:+-j $JOBS}"; else par="xargs -n 1"; fi
+    printf '%s\n' "$@" | $par sh -c 'cc $PFLAGS -c "${1%:*}" -o "${1##*:}"' sh
+}
+
 build() {
     cd "$srcdir/bearssl-6a1dab03beac9a324fdaed36ffdeb5081ac64b9a"
     patch -p1 < "$srcdir/bearssl-nirmala/bearssl.patch"
@@ -15,11 +22,13 @@ build() {
     ./nirchk || { echo "bearssl: nircc miscompiles unsigned negation, apply nircc-unary-normalize.patch" >&2; exit 1; }
     mkdir -p obj
     OBJS=
+    SRCS=
     for f in $(cat "$srcdir/bearssl-nirmala/srcs.txt"); do
         o=obj/$(basename $f .c).o
-        cc $DEFS -c $f -o $o
+        SRCS="$SRCS $f:$o"
         OBJS="$OBJS $o"
     done
+    pcc "$DEFS" $SRCS
     rm -f libbearssl.a
     ar rcs libbearssl.a $OBJS
 }

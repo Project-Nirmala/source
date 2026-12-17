@@ -19,7 +19,7 @@ bsdtool() { [ -e "$BUILD/bsdtools/$1" ] && [ "$1" != obj ]; }
 
 pkg_of() {
     case $1 in
-    etc/nirpkg.conf|usr/bin/pkg) echo nirpkg ;;
+    etc/nirpkg.conf|usr/bin/pkg|usr/bin/pkgparallel|usr/libexec/pkg/*) echo nirpkg ;;
     etc/ssl/*) echo ca-certificates ;;
     usr/share/limine/*) echo limine ;;
     lib/ld-nirmala.so.1|lib/libc.so|usr/include/*|usr/lib/crt0.o|usr/lib/libc.a|usr/lib/user.ld) echo nirmala-libc ;;

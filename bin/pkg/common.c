@@ -1,6 +1,7 @@
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -13,7 +14,7 @@
 #include <unistd.h>
 
 #include "common.h"
-#include "config.h"
+#include "pkgconfig.h"
 
 const char *root = "";
 const char *dbdir;
@@ -371,6 +372,19 @@ list_manifest(const char *dir, struct strv *out)
 	sv_sort(out);
 }
 
+static int quiet_child;
+
+int
+run_quiet(char *const argv[])
+{
+	int rc;
+
+	quiet_child = 1;
+	rc = run(argv);
+	quiet_child = 0;
+	return rc;
+}
+
 int
 run(char *const argv[])
 {
@@ -380,6 +394,12 @@ run(char *const argv[])
 	if (pid < 0)
 		return 255;
 	if (pid == 0) {
+		if (quiet_child) {
+			int nul = open("/dev/null", O_WRONLY);
+
+			if (nul >= 0)
+				dup2(nul, 1);
+		}
 		execvp(argv[0], argv);
 		fprintf(stderr, "pkg: cannot run %s: %s\n", argv[0], strerror(errno));
 		_exit(127);
@@ -595,19 +615,99 @@ sha256_file(const char *path, char out[65])
 	return 0;
 }
 
+int fetch_mode;
+
+int
+verbose(void)
+{
+	const char *v = getenv("NIRPKG_VERBOSE");
+
+	return !v || strcmp(v, "0");
+}
+
+void
+vmsg(const char *fmt, ...)
+{
+	va_list ap;
+
+	if (!verbose())
+		return;
+	fputs("  -> ", stderr);
+	va_start(ap, fmt);
+	vfprintf(stderr, fmt, ap);
+	va_end(ap);
+	fputc('\n', stderr);
+}
+
+static char *
+hsize(const char *path)
+{
+	struct stat st;
+	long n;
+
+	if (stat(path, &st))
+		return xstrdup("0 B");
+	n = (long)st.st_size;
+	if (n >= 1048576)
+		return xasprintf("%ld.%ld MiB", n / 1048576, n % 1048576 * 10 / 1048576);
+	if (n >= 1024)
+		return xasprintf("%ld KiB", n / 1024);
+	return xasprintf("%ld B", n);
+}
+
+int
+env_on(const char *name)
+{
+	const char *v = getenv(name);
+
+	return v && !strcmp(v, "1");
+}
+
+static const char *
+env_or(const char *name, const char *fallback)
+{
+	const char *v = getenv(name);
+
+	return v && *v ? v : fallback;
+}
+
+static void
+load_conf(const char *path)
+{
+	char *text = slurp(path), *line, *save = NULL;
+
+	for (line = text ? strtok_r(text, "\n", &save) : NULL; line; line = strtok_r(NULL, "\n", &save)) {
+		char *eq, *v;
+		size_t n;
+
+		line += strspn(line, " \t");
+		if (*line == '#' || !(eq = strchr(line, '=')))
+			continue;
+		*eq = 0;
+		v = eq + 1;
+		n = strlen(v);
+		while (n && strchr(" \t\r", v[n - 1]))
+			v[--n] = 0;
+		if (n > 1 && (*v == '"' || *v == '\'') && v[n - 1] == *v) {
+			v[n - 1] = 0;
+			v++;
+		}
+		setenv(line, v, 1);
+	}
+	free(text);
+}
+
 void
 pkg_init(void)
 {
-	const char *e;
-
-	if ((e = getenv("NIRPKG_ROOT")))
-		root = e;
+	root = env_or("NIRPKG_ROOT", "");
+	load_conf(env_or("NIRPKG_CONF", xasprintf("%s%s", root, CONFFILE)));
 	dbdir = xasprintf("%s%s", root, DBDIR);
 	cachedir = xasprintf("%s%s", root, CACHEDIR);
-	tmpbase = xasprintf("%s%s", root, TMPBASE);
+	tmpbase = env_or("NIRPKG_TMP", xasprintf("%s%s", root, TMPBASE));
 	indexfile = xasprintf("%s/APPINDEX", dbdir);
-	reposfile = xasprintf("%s%s", root, REPOSFILE);
-	appindex_url = (e = getenv("APPINDEX_URL")) && *e ? e : APPINDEX;
+	reposfile = env_or("NIRPKG_REPOS", xasprintf("%s%s", root, REPOSFILE));
+	appindex_url = env_or("APPINDEX_URL", APPINDEX);
 }
 
 void
@@ -722,9 +822,21 @@ fetch(const char *url, const char *dest)
 	}
 	free(dir);
 	if (!strncmp(url, "http://", 7) || !strncmp(url, "https://", 8)) {
-		char *a[] = { "curl", "-fsSL", "--retry", "4", "-o", part, (char *)url, NULL };
+		char *a[] = { "curl", fetch_mode > 1 && verbose() ? "-fL" : "-fsSL", "--retry", "4", "--retry-delay", "1",
+			      "--retry-all-errors", "-o", part, (char *)url, NULL };
+		const char *base = strrchr(url, '/') ? strrchr(url, '/') + 1 : url;
+		int st;
 
-		rc = run(a) ? -1 : 0;
+		if (fetch_mode)
+			vmsg("fetching %s", base);
+		st = fetch_mode > 1 ? run(a) : run_quiet(a);
+
+		if (st == 127) {
+			char *w[] = { "wget", "-q", "-O", part, (char *)url, NULL };
+
+			st = run_quiet(w);
+		}
+		rc = st ? -1 : 0;
 	} else if (!strncmp(url, "file://", 7))
 		rc = copy_file(url + 7, part);
 	else if (url[0] == '/')
@@ -735,6 +847,8 @@ fetch(const char *url, const char *dest)
 		return -1;
 	}
 	rc = rename(part, dest);
+	if (!rc && fetch_mode && (!strncmp(url, "http://", 7) || !strncmp(url, "https://", 8)))
+		vmsg("downloaded %s (%s)", strrchr(url, '/') ? strrchr(url, '/') + 1 : url, hsize(dest));
 	free(part);
 	return rc;
 }
@@ -749,6 +863,8 @@ fetch_script(const char *spec, struct entry *e)
 	if (!index_lookup(spec, e))
 		die("package not found: %s", spec);
 	script = xasprintf("%s/scripts/%s-%s.sh", cachedir, e->repo, name);
+	if (!strcmp(e->sum, "-") && env_on("NIRPKG_REQUIRE_SUMS"))
+		die("%s: repository %s gives no checksum for the build script", name, e->repo);
 	if (fetch(e->url, script))
 		die("cannot fetch build script for %s", name);
 	if (strcmp(e->sum, "-") && (sha256_file(script, sum) || strcmp(sum, e->sum))) {
@@ -768,12 +884,12 @@ fetch_script(const char *spec, struct entry *e)
 int
 recipe_load(const char *script, struct recipe *r)
 {
-	char *argv[6], *out, *p, **slot[7];
+	char *argv[6], *out, *p, **slot[9];
 	int i;
 
 	argv[0] = SH;
 	argv[1] = "-c";
-	argv[2] = ". \"$1\" >/dev/null 2>&1; for v in pkgname pkgver pkgrel pkgdesc depends source sha256; do "
+	argv[2] = ". \"$1\" >/dev/null 2>&1; for v in pkgname pkgver pkgrel pkgdesc depends source sha256 choices resume; do "
 		  "eval \"printf '%s\\001' \\\"\\${$v:-}\\\"\"; done";
 	argv[3] = "pkg";
 	argv[4] = (char *)script;
@@ -787,8 +903,10 @@ recipe_load(const char *script, struct recipe *r)
 	slot[4] = &r->depends;
 	slot[5] = &r->source;
 	slot[6] = &r->sha256;
+	slot[7] = &r->choices;
+	slot[8] = &r->resume;
 	p = out;
-	for (i = 0; i < 7; i++) {
+	for (i = 0; i < 9; i++) {
 		char *e = strchr(p, '\001');
 
 		if (!e) {

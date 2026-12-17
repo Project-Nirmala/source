@@ -4,14 +4,15 @@
 #include <unistd.h>
 
 #include "common.h"
-#include "config.h"
+#include "pkgconfig.h"
 
 static char *work;
+static int keep;
 
 static void
 cleanup(void)
 {
-	if (work)
+	if (work && !keep)
 		rm_rf(work);
 }
 
@@ -20,7 +21,7 @@ extract(const char *file, const char *dest, const char *errfile)
 {
 	const char *script;
 	char *err, *line, *save = NULL;
-	int rc, real = 0;
+	int rc, real = 0, skipped = 0;
 
 	if (strstr(file, ".tar.gz") || strstr(file, ".tgz"))
 		script = "gzip -dc \"$1\" 2>/dev/null | tar -x -C \"$2\" -f - 2>\"$3\"";
@@ -51,7 +52,11 @@ extract(const char *file, const char *dest, const char *errfile)
 	for (line = strtok_r(err, "\n", &save); line; line = strtok_r(NULL, "\n", &save))
 		if (!strstr(line, "File name too long"))
 			real = 1;
+		else
+			skipped++;
 	free(err);
+	if (!real && skipped)
+		vmsg("skipped %d entries with names longer than the filesystem limit", skipped);
 	if (real) {
 		err = slurp(errfile);
 		fputs(err ? err : "", stderr);
@@ -80,6 +85,7 @@ get_sources(const struct recipe *r, const struct entry *e)
 
 			if (ref)
 				*ref++ = 0;
+			vmsg("cloning %s", u + 0);
 			name = strrchr(u, '/') ? strrchr(u, '/') + 1 : u;
 			d = xasprintf("%s/%s", dest, name);
 			if (strlen(d) > 4 && !strcmp(d + strlen(d) - 4, ".git"))
@@ -107,16 +113,27 @@ get_sources(const struct recipe *r, const struct entry *e)
 		else
 			url = xasprintf("%s/%s", e->base, s);
 		f = xasprintf("%s/sources/%s", cachedir, base);
-		if (!lexists(f) && fetch(url, f))
-			die("cannot download %s", s);
+		if (lexists(f))
+			vmsg("cached %s", base);
+		else {
+			vmsg("downloading %s", base);
+			fetch_mode = 2;
+			if (fetch(url, f))
+				die("cannot download %s", s);
+			fetch_mode = 0;
+		}
 		if (i >= sums.n)
 			die("missing sha256 for %s", s);
 		if (sha256_file(f, sum) || strcmp(sum, sums.v[i])) {
 			unlink(f);
 			die("checksum mismatch: %s", base);
 		}
+		vmsg("verified %s", base);
+		vmsg("extracting %s", base);
 		extract(f, dest, errf);
 		unlink(errf);
+		if (env_on("NIRPKG_NOCACHE"))
+			unlink(f);
 		free(f);
 		free(url);
 	}
@@ -125,84 +142,110 @@ get_sources(const struct recipe *r, const struct entry *e)
 }
 
 static void
+run_build(const char *runsh, const char *name)
+{
+	char *logfile = xasprintf("%s/build-%s.log", cachedir, name), *st = xasprintf("%s/status", work), *code, *cmd;
+	char *a[] = { SH, "-c", NULL, NULL };
+
+	mkdir_p(cachedir);
+	if (verbose())
+		cmd = xasprintf("{ %s '%s' 2>&1; echo $? > '%s'; } | tee '%s' | while IFS= read -r l; do "
+				"case $l in \"@@ \"*) echo \"  -> ${l#@@ }\" >&2 ;; *) printf '%%s\\n' \"$l\" >&2 ;; esac; done",
+				SH, runsh, st, logfile);
+	else
+		cmd = xasprintf("{ %s '%s' 2>&1; echo $? > '%s'; } > '%s'", SH, runsh, st, logfile);
+	a[2] = cmd;
+	run(a);
+	code = slurp(st);
+	if (!code || *code != '0') {
+		if (!verbose())
+			run_sh("tail -n 25 \"$1\" | sed -e '/^@@ /d' >&2", logfile, "", "");
+		die("build failed: %s (full log: %s)", name, logfile);
+	}
+	unlink(logfile);
+}
+
+static void
 build_one(const char *spec, int force)
 {
 	struct entry e;
 	struct recipe r;
-	char *script, *ver, *bin, *meta, *mpath, *c, *name = xstrdup(spec), *at = strchr(name, '@');
+	char *script, *ver, *bin, *meta, *c, *env, *tag, *name = xstrdup(spec), sum[65];
+	char *pkgdir, *srcdir, *ok, *seen;
+	int resumed = 0;
 
-	if (at)
-		*at = 0;
+	name[strcspn(name, "@")] = 0;
 	check_name(name);
 	script = fetch_script(spec, &e);
 	if (recipe_load(script, &r))
 		die("cannot read build script for %s", name);
 	if (!(ver = recipe_version(&r)))
 		die("%s: pkgver not set", name);
-	bin = xasprintf("%s/bin/%s-%s.tar.gz", cachedir, name, ver);
-	work = xasprintf("%s/%s.%ld", tmpbase, name, (long)getpid());
-	rm_rf(work);
-	{
-		char *s = xasprintf("%s/src", work), *p = xasprintf("%s/pkg", work);
-
-		mkdir_p(s);
-		mkdir_p(p);
-		free(s);
-		free(p);
-	}
-	if (lexists(bin) && !force)
+	choices_resolve(name, r.choices, 0, &env, &tag);
+	bin = xasprintf("%s/bin/%s-%s%s.tar.gz", cachedir, name, ver, tag);
+	keep = !strcmp(r.resume, "1");
+	work = keep ? xasprintf("%s/%s-%s%s.resume", tmpbase, name, ver, tag)
+		    : xasprintf("%s/%s.%ld", tmpbase, name, (long)getpid());
+	pkgdir = xasprintf("%s/pkg", work);
+	srcdir = xasprintf("%s/src", work);
+	ok = xasprintf("%s/sources.ok", work);
+	if (sha256_file(script, sum))
+		die("cannot read %s", script);
+	if (keep && (seen = slurp(ok)) && !strcmp(seen, sum)) {
+		resumed = 1;
+		rm_rf(pkgdir);
+	} else
+		rm_rf(work);
+	mkdir_p(srcdir);
+	mkdir_p(pkgdir);
+	if (lexists(bin) && !force && !env_on("NIRPKG_REBUILD") && !strstr(env, "export CONFIGURE='1'"))
 		msg("using cached binary %s %s", name, ver);
 	else {
-		char *runsh = xasprintf("%s/run.sh", work), *pkgdir = xasprintf("%s/pkg", work);
-		char *srcdir = xasprintf("%s/src", work), *bd = xasprintf("%s/bin", cachedir);
-		char *part = xasprintf("%s.part", bin), *body, *info, *a[3], *jx;
+		char *runsh = xasprintf("%s/run.sh", work), *bd = xasprintf("%s/bin", cachedir);
+		char *part = xasprintf("%s.part", bin), *body, *jx = xstrdup("");
+		const char *j = getenv("NIRPKG_JOBS");
 		struct strv mf = { 0 };
 
 		msg("building %s %s", name, ver);
-		get_sources(&r, &e);
-		{
-			const char *j = getenv("NIRPKG_JOBS");
-
-			if (j && *j && strspn(j, "0123456789") == strlen(j) && atol(j) >= 1)
-				jx = atol(j) > 1 ? xasprintf("JOBS='%s'\nMAKEFLAGS='-j%s'\nexport JOBS MAKEFLAGS\n", j, j)
-				                 : xasprintf("JOBS='%s'\nexport JOBS\n", j);
-			else
-				jx = xstrdup("");
+		if (resumed)
+			msg("resuming previous build of %s", name);
+		else {
+			get_sources(&r, &e);
+			spit(ok, sum);
 		}
+		if (j && *j && strspn(j, "0123456789") == strlen(j) && atol(j) >= 1)
+			jx = atol(j) > 1 ? xasprintf("JOBS='%s'\nMAKEFLAGS='-j%s'\nexport JOBS MAKEFLAGS\n", j, j)
+					 : xasprintf("JOBS='%s'\nexport JOBS\n", j);
 		body = xasprintf(
-			"exec >&2\nset -e\nsrcdir='%s'\npkgdir='%s'\nDESTDIR='%s'\nconfdir='%s%s'\n"
-			"export srcdir pkgdir DESTDIR confdir\n%s. '%s'\ncd \"$srcdir\"\n"
-			"if command -v build >/dev/null 2>&1; then build; fi\ncd \"$srcdir\"\n"
+			"set -e\nsrcdir='%s'\npkgdir='%s'\nDESTDIR='%s'\nconfdir='%s%s'\n"
+			"export srcdir pkgdir DESTDIR confdir\n%s%s. '%s'\ncd \"$srcdir\"\n"
+			"if command -v build >/dev/null 2>&1; then echo '@@ build'; %s\nbuild; set +x; fi\ncd \"$srcdir\"\n"
 			"command -v package >/dev/null 2>&1 || { echo 'pkg: %s has no package()' >&2; exit 1; }\n"
-			"package\n",
-			srcdir, pkgdir, pkgdir, root, CONFDIR, jx, script, name);
+			"echo '@@ package'\n%s\npackage\n",
+			srcdir, pkgdir, pkgdir, root, CONFDIR, jx, env, script,
+			env_on("NIRPKG_TRACE") ? "set -x" : ":", name,
+			env_on("NIRPKG_TRACE") ? "set -x" : ":");
 		spit(runsh, body);
-		a[0] = SH;
-		a[1] = runsh;
-		a[2] = NULL;
-		if (run(a))
-			die("build failed: %s", name);
+		run_build(runsh, name);
 		list_manifest(pkgdir, &mf);
 		if (!mf.n)
 			die("%s: package is empty", name);
-		info = xasprintf("%s/usr/share/info/dir", pkgdir);
-		unlink(info);
+		unlink(xasprintf("%s/usr/share/info/dir", pkgdir));
 		mkdir_p(bd);
-		if (run_sh("tar -c -C \"$1\" -f - . | gzip -c > \"$2\"", pkgdir, part, ""))
-			die("cannot create %s", part);
-		rename(part, bin);
+		if (run_sh("tar -c -C \"$1\" -f - . | gzip -c > \"$2\"", pkgdir, part, "") || rename(part, bin))
+			die("cannot create %s", bin);
 	}
 	for (c = r.depends; *c; c++)
 		if (*c == '\n' || *c == '\r')
 			*c = ' ';
 	meta = xasprintf("pkg=%s\nver=%s\nrepo=%s\nscript=%s\ndepends=%s\n", name, ver, e.repo, script, r.depends);
-	mpath = xasprintf("%s.meta", bin);
-	spit(mpath, meta);
+	spit(xasprintf("%s.meta", bin), meta);
 	printf("%s %s %s\n", name, ver, bin);
 	fflush(stdout);
 	rm_rf(work);
 	free(work);
 	work = NULL;
+	keep = 0;
 }
 
 int

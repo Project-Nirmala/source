@@ -6,17 +6,21 @@ depends="devel pkgconf libx11 libxinerama libxft fontconfig freetype"
 source="git+https://git.suckless.org/dmenu#5.3"
 sha256=""
 
+pcc() {
+    export PFLAGS="$1"
+    shift
+    if command -v pkgparallel >/dev/null 2>&1; then par="pkgparallel ${JOBS:+-j $JOBS}"; else par="xargs -n 1"; fi
+    printf '%s\n' "$@" | $par sh -c 'cc $PFLAGS -c "${1%:*}" -o "${1##*:}"' sh
+}
+
 build() {
     cd "$srcdir/dmenu"
     PKGS="x11 xinerama xft fontconfig freetype2"
     CF="$(pkgconf --cflags $PKGS)"
     LF="$(pkgconf --static --libs $PKGS)"
     DEFS="-O2 -D_DEFAULT_SOURCE -D_POSIX_C_SOURCE=200809L -DVERSION=\"5.3\" -DXINERAMA $CF"
-    for f in dmenu drw util; do
-        cc $DEFS -c $f.c -o $f.o
-    done
+    pcc "$DEFS" dmenu.c:dmenu.o drw.c:drw.o util.c:util.o stest.c:stest.o
     cc -o dmenu dmenu.o drw.o util.o $LF
-    cc $DEFS -c stest.c -o stest.o
     cc -o stest stest.o $LF
 }
 

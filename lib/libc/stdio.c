@@ -629,6 +629,7 @@ struct out {
     int    fd;
     char  *dst;
     size_t cap, len;
+    int    count;
     char   tmp[256];
     size_t tn;
 };
@@ -646,8 +647,8 @@ static void out_flush(struct out *o)
 
 static void out_char(struct out *o, char c)
 {
-    if (o->dst) {
-        if (o->len + 1 < o->cap)
+    if (o->dst || o->count) {
+        if (o->dst && o->len + 1 < o->cap)
             o->dst[o->len] = c;
         o->len++;
         return;
@@ -880,8 +881,9 @@ int vsnprintf(char *buf, size_t size, const char *fmt, va_list ap)
     memset(&o, 0, sizeof(o));
     o.dst = buf;
     o.cap = size;
+    o.count = !buf;
     format(&o, fmt, ap);
-    if (size)
+    if (buf && size)
         buf[o.len < size ? o.len : size - 1] = 0;
     return (int)o.len;
 }

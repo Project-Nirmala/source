@@ -61,25 +61,3 @@ resolve_plan(int missing_only, int n, char **specs, struct strv *out)
 	}
 	sv_free(&asked);
 }
-
-int
-cmd_resolve(int argc, char **argv)
-{
-	struct strv plan = { 0 };
-	int missing_only = 0;
-	size_t k;
-
-	argc--;
-	argv++;
-	if (argc > 0 && !strcmp(argv[0], "-m")) {
-		missing_only = 1;
-		argc--;
-		argv++;
-	}
-	if (argc < 1)
-		die("usage: pkg -r [-m] <pkg>...");
-	resolve_plan(missing_only, argc, argv, &plan);
-	for (k = 0; k < plan.n; k++)
-		puts(plan.v[k]);
-	return 0;
-}

@@ -6,6 +6,13 @@ depends="devel zlib"
 source="https://github.com/git/git/archive/refs/tags/v2.47.1.tar.gz dist/git-nirmala-2.47.1.tar.gz"
 sha256="30654cc6c0142fa68050cc7b0ee6a2a65944288b907821781112efaf24293b23 bcb3693739c9b6d764f5bf323dbb7129e15acfc925bc148280d1957387190920"
 
+pcc() {
+    export PFLAGS="$1"
+    shift
+    if command -v pkgparallel >/dev/null 2>&1; then par="pkgparallel ${JOBS:+-j $JOBS}"; else par="xargs -n 1"; fi
+    printf '%s\n' "$@" | $par sh -c 'cc $PFLAGS -c "${1%:*}" -o "${1##*:}"' sh
+}
+
 build() {
     cd "$srcdir/git-2.47.1"
     B="$srcdir/git-nirmala"
@@ -17,6 +24,7 @@ build() {
     CF='-O2 -I. -D_DEFAULT_SOURCE -DGIT_HOST_CPU="x86_64" -DNO_CURL -DNO_OPENSSL -DNO_GETTEXT -DNO_UNIX_SOCKETS -DNO_ICONV -DSHA1_DC -DSHA1DC_NO_STANDARD_INCLUDES -DSHA1DC_INIT_SAFE_HASH_DEFAULT=0 -DSHA1DC_CUSTOM_INCLUDE_SHA1_C="git-compat-util.h" -DSHA1DC_CUSTOM_INCLUDE_UBC_CHECK_C="git-compat-util.h" -DSHA256_BLK -DNO_PTHREADS -DNO_STRCASESTR -DNO_STRLCPY -DNO_MKDTEMP -DNO_MEMMEM -DSHELL_PATH="/bin/sh" -DGIT_HTML_PATH="share/doc/git-doc" -DGIT_MAN_PATH="share/man" -DGIT_INFO_PATH="share/info"'
     mkdir -p obj
     OBJS=
+    SRCS=
     for f in $(cat "$B/srcs.txt"); do
         case $f in
         attr.c) set -- '-DETC_GITATTRIBUTES="/etc/gitattributes"' ;;
@@ -29,9 +37,14 @@ build() {
         *) set -- ;;
         esac
         o=obj/$(echo ${f%.c} | tr / _).o
-        cc $CF "$@" -c $f -o $o
+        if [ $# = 0 ]; then
+            SRCS="$SRCS $f:$o"
+        else
+            cc $CF "$@" -c $f -o $o
+        fi
         OBJS="$OBJS $o"
     done
+    pcc "$CF" $SRCS
     cc -o git $OBJS -lz
 }
 

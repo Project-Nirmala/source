@@ -28,7 +28,7 @@ search(const char *pat)
 	char *text = slurp(indexfile), *line, *save = NULL;
 
 	if (!text)
-		die("no package index, run: pkg -u");
+		die("no package index, run: pkg update");
 	for (line = strtok_r(text, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
 		char *f[5], *sv2 = NULL, *t;
 		int i = 0;
@@ -54,6 +54,7 @@ info(const char *spec)
 		die("cannot read build script for %s", spec);
 	printf("repo:    %s\nname:    %s\nversion: %s\ndesc:    %s\ndepends: %s\nsource:  %s\n",
 	       e.repo, r.pkgname, r.pkgver, r.pkgdesc, r.depends, r.source);
+	choices_print(nm, r.choices);
 	if (is_installed(nm)) {
 		char *v = installed_ver(nm);
 
@@ -70,13 +71,13 @@ cmd_query(int argc, char **argv)
 	size_t i;
 
 	if (argc < 2)
-		die("usage: pkg -q search|info|list|files|owner [arg]");
+		die("usage: pkg search|info|list|files|owner [arg]");
 	cmd = argv[1];
 	if (!strcmp(cmd, "search")) {
 		search(argc > 2 ? argv[2] : "");
 	} else if (!strcmp(cmd, "info")) {
 		if (argc < 3)
-			die("usage: pkg -q info <pkg>");
+			die("usage: pkg info <pkg>");
 		info(argv[2]);
 	} else if (!strcmp(cmd, "list")) {
 		installed_names(&names);
@@ -89,7 +90,7 @@ cmd_query(int argc, char **argv)
 		char *m, *line, *save = NULL;
 
 		if (argc != 3)
-			die("usage: pkg -q files <installed pkg>");
+			die("usage: pkg files <installed pkg>");
 		check_name(argv[2]);
 		if (!is_installed(argv[2]))
 			die("not installed: %s", argv[2]);
@@ -102,7 +103,7 @@ cmd_query(int argc, char **argv)
 		const char *f;
 
 		if (argc != 3)
-			die("usage: pkg -q owner <path>");
+			die("usage: pkg owner <path>");
 		f = argv[2][0] == '/' ? argv[2] + 1 : argv[2];
 		installed_names(&names);
 		for (i = 0; i < names.n; i++) {

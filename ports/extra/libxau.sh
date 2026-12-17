@@ -6,14 +6,23 @@ depends="devel xorgproto"
 source="http://archive.ubuntu.com/ubuntu/pool/main/libx/libxau/libxau_1.0.11.orig.tar.gz"
 sha256="3a321aaceb803577a4776a5efe78836eb095a9e44bbc7a465d29463e1a14f189"
 
+pcc() {
+    export PFLAGS="$1"
+    shift
+    if command -v pkgparallel >/dev/null 2>&1; then par="pkgparallel ${JOBS:+-j $JOBS}"; else par="xargs -n 1"; fi
+    printf '%s\n' "$@" | $par sh -c 'cc $PFLAGS -c "${1%:*}" -o "${1##*:}"' sh
+}
+
 build() {
     cd "$srcdir/libXau-1.0.11"
     printf '#define HAVE_CONFIG_H 1\n' > config.h
     OBJS=
+    SRCS=
     for f in AuDispose AuFileName AuGetAddr AuGetBest AuLock AuRead AuUnlock AuWrite; do
-        cc -O2 -D_DEFAULT_SOURCE -DHAVE_CONFIG_H -I. -Iinclude -c $f.c -o $f.o
+        SRCS="$SRCS $f.c:$f.o"
         OBJS="$OBJS $f.o"
     done
+    pcc "-O2 -D_DEFAULT_SOURCE -DHAVE_CONFIG_H -I. -Iinclude" $SRCS
     ar rcs libXau.a $OBJS
 }
 

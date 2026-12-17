@@ -6,15 +6,24 @@ depends="devel"
 source="https://github.com/michaelforney/samurai/releases/download/1.2/samurai-1.2.tar.gz"
 sha256="3b8cf51548dfc49b7efe035e191ff5e1963ebc4fe8f6064a5eefc5343eaf78a5"
 
+pcc() {
+    export PFLAGS="$1"
+    shift
+    if command -v pkgparallel >/dev/null 2>&1; then par="pkgparallel ${JOBS:+-j $JOBS}"; else par="xargs -n 1"; fi
+    printf '%s\n' "$@" | $par sh -c 'cc $PFLAGS -c "${1%:*}" -o "${1##*:}"' sh
+}
+
 build() {
     cd "$srcdir/samurai-1.2"
     printf '#include <stdlib.h>\n#define reallocarray samu_reallocarray\n' > nirfix.h
     DEFS="-O2 -std=c99 -D_DEFAULT_SOURCE -include ./nirfix.h -I."
     OBJS=
+    SRCS=
     for f in build deps env graph htab log parse samu scan tool tree util; do
-        cc $DEFS -c $f.c -o $f.o
+        SRCS="$SRCS $f.c:$f.o"
         OBJS="$OBJS $f.o"
     done
+    pcc "$DEFS" $SRCS
     cc -o samu $OBJS
 }
 

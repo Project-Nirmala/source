@@ -222,3 +222,15 @@ int strncasecmp(const char *a, const char *b, size_t n)
     }
     return n ? lower((unsigned char)*a) - lower((unsigned char)*b) : 0;
 }
+
+char *strcasestr(const char *h, const char *n)
+{
+    size_t nl = strlen(n);
+
+    if (nl == 0)
+        return (char *)h;
+    for (; *h; h++)
+        if (!strncasecmp(h, n, nl))
+            return (char *)h;
+    return (char *)0;
+}

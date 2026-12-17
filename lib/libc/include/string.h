@@ -26,6 +26,7 @@ char  *strndup(const char *s, size_t n);
 size_t strlcpy(char *dst, const char *src, size_t size);
 int    strcasecmp(const char *a, const char *b);
 int    strncasecmp(const char *a, const char *b, size_t n);
+char  *strcasestr(const char *haystack, const char *needle);
 
 char *strtok(char *s, const char *delim);
 char *stpncpy(char *d, const char *s, size_t n);

@@ -6,6 +6,13 @@ depends="devel"
 source="http://archive.ubuntu.com/ubuntu/pool/main/d/dash/dash_0.5.12.orig.tar.gz dist/dash-nirmala-0.5.12.tar.gz"
 sha256="6a474ac46e8b0b32916c4c60df694c82058d3297d8b385b74508030ca4a8f28a 2582e8fbd37b063f621b1e1aedd7f10cf6638a8569f8c9ae57ab7d7fa08db49d"
 
+pcc() {
+    export PFLAGS="$1"
+    shift
+    if command -v pkgparallel >/dev/null 2>&1; then par="pkgparallel ${JOBS:+-j $JOBS}"; else par="xargs -n 1"; fi
+    printf '%s\n' "$@" | $par sh -c 'cc $PFLAGS -c "${1%:*}" -o "${1##*:}"' sh
+}
+
 build() {
     cd "$srcdir/dash-0.5.12"
     patch -p1 < "$srcdir/dash-nirmala/pwd-prompt.patch"
@@ -26,12 +33,14 @@ build() {
     ./mksignames
     ./mkinit $CFILES
     OBJS=
+    SRCS=
     for f in $CFILES builtins.c init.c nodes.c signames.c syntax.c; do
         o=$(echo $f | tr / _)
         o=${o%.c}.o
-        cc $DEFS -c $f -o $o
+        SRCS="$SRCS $f:$o"
         OBJS="$OBJS $o"
     done
+    pcc "$DEFS" $SRCS
     cc -o dash $OBJS
 }
 

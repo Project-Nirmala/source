@@ -90,7 +90,7 @@ add_one(const char *artifact, int force)
 	stage = xasprintf("%s/add.%s.%ld", tmpbase, pkg, (long)getpid());
 	rm_rf(stage);
 	mkdir_p(stage);
-	if (run_sh("gzip -dc \"$1\" 2>/dev/null | tar -x -C \"$2\" -f -", artifact, stage, ""))
+	if (run_sh("gzip -dc \"$1\" 2>/dev/null | tar -x -C \"$2\" -f - 2>/dev/null", artifact, stage, ""))
 		die("cannot unpack %s", artifact);
 	list_manifest(stage, &fresh);
 	if (!fresh.n)
@@ -178,6 +178,7 @@ add_one(const char *artifact, int force)
 	put(dir, "repo", repo);
 	free(body);
 	free(dir);
+	vmsg("installed %lu entries", (unsigned long)fresh.n);
 	msg("installed %s %s", pkg, ver);
 	rm_rf(stage);
 }

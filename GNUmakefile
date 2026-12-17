@@ -101,12 +101,17 @@ LIBC_A   := $(BUILD)/lib/libc/libc.a
 CRT0     := $(BUILD)/lib/libc/crt0.o
 MPROGS   := bin/nirmake bin/nirld bin/nircc bin/niras bin/install
 ALIASES  := bin/sh:bin/dash bin/make:bin/nirmake bin/ld:bin/nirld bin/[:bin/test bin/poweroff:bin/reboot bin/halt:bin/reboot bin/swapoff:bin/swapon bin/ranlib:bin/ar bin/gunzip:bin/gzip bin/zcat:bin/gzip
+PKGCOMMON := common choices
+PKGMAIN   := pkg cmd_update cmd_query cmd_resolve cmd_delete cmd_install cmd_extra
+PKGOBJ    = $(patsubst %,$(BUILD)/bin/pkg/%.o,$(1))
+PKGBINS   := $(BUILD)/rootfs/usr/bin/pkg $(BUILD)/rootfs/usr/bin/pkgparallel \
+             $(BUILD)/rootfs/usr/libexec/pkg/pkgbuild $(BUILD)/rootfs/usr/libexec/pkg/pkgadd
 DYNFILES := lib/ld-nirmala.so.1 lib/libc.so lib/libdyn.so bin/dyntest
 ROOTBINS := $(addprefix $(BUILD)/rootfs/,$(PROGS) $(MPROGS)) $(BUILD)/rootfs/bin/dash $(BUILD)/rootfs/bin/awk $(BUILD)/rootfs/bin/diff $(BUILD)/rootfs/bin/patch $(BUILD)/rootfs/bin/gzip $(BUILD)/rootfs/bin/wget $(BUILD)/rootfs/bin/curl $(BUILD)/rootfs/bin/cc $(SBASE_ROOT)
 ROOTETC  := $(patsubst rootfs/%,$(BUILD)/rootfs/%,$(shell find rootfs -type f)) $(BUILD)/rootfs/usr/share/doc/LICENSE \
             $(BUILD)/rootfs/usr/lib/crt0.o $(BUILD)/rootfs/usr/lib/libc.a \
             $(BUILD)/rootfs/usr/share/examples/hello/hello.o $(BUILD)/rootfs/usr/include/.installed \
-            $(BUILD)/rootfs/usr/lib/nircc/include/.installed \
+            $(BUILD)/rootfs/usr/lib/nircc/include/.installed $(PKGBINS) \
             $(addprefix $(BUILD)/rootfs/,$(DYNFILES))
 SYSHDRS  := $(wildcard lib/libc/include/*.h lib/libc/include/sys/*.h lib/libc/include/arpa/*.h lib/libc/include/netinet/*.h include/sys/*.h)
 
@@ -224,6 +229,19 @@ $$(BUILD)/rootfs/$(1): $$($(1)_OBJ) $$(CRT0) $$(LIBC_A) lib/libc/user.ld
 	$$(Q)$$(LD) $$(ULDFLAGS) -o $$@ $$(CRT0) $$($(1)_OBJ) $$(LIBC_A)
 endef
 $(foreach p,$(MPROGS),$(eval $(call MPROG_RULE,$(p))))
+
+define PKG_RULE
+$$(BUILD)/rootfs/$(1): $$(call PKGOBJ,$(2)) $$(CRT0) $$(LIBC_A) lib/libc/user.ld
+	$$(LOG) "LD" "$$@"
+	@mkdir -p $$(dir $$@)
+	$$(Q)$$(LD) $$(ULDFLAGS) -o $$@ $$(CRT0) $$(call PKGOBJ,$(2)) $$(LIBC_A)
+endef
+$(eval $(call PKG_RULE,usr/bin/pkg,$(PKGMAIN) $(PKGCOMMON)))
+$(eval $(call PKG_RULE,usr/bin/pkgparallel,pkgparallel))
+$(eval $(call PKG_RULE,usr/libexec/pkg/pkgbuild,pkgbuild $(PKGCOMMON)))
+$(eval $(call PKG_RULE,usr/libexec/pkg/pkgadd,pkgadd $(PKGCOMMON)))
+$(addprefix $(BUILD)/bin/pkg/,$(addsuffix .o,$(PKGMAIN) $(PKGCOMMON) pkgparallel pkgbuild pkgadd)): $(wildcard bin/pkg/*.h)
+$(addprefix $(BUILD)/bin/pkg/,$(addsuffix .o,$(PKGMAIN) $(PKGCOMMON) pkgparallel pkgbuild pkgadd)): CFLAGS += -Wno-error
 
 $(BUILD)/dyn/.built: scripts/build-dynlibs.sh lib/ld/ld.c $(wildcard tests/dyn/*.c) $(LIBC_SRC) $(CRT0) $(AUTOCONF) $(wildcard lib/libc/include/*.h)
 	$(LOG) "DYNLIBS" "$(BUILD)/dyn"

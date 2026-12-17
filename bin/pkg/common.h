@@ -25,6 +25,8 @@ struct recipe {
 	char *depends;
 	char *source;
 	char *sha256;
+	char *choices;
+	char *resume;
 };
 
 extern const char *root;
@@ -51,6 +53,7 @@ int sv_has(const struct strv *s, const char *x);
 void check_name(const char *name);
 
 int run(char *const argv[]);
+int run_quiet(char *const argv[]);
 int run_sh(const char *script, const char *a1, const char *a2, const char *a3);
 char *capture(char *const argv[]);
 char *pkg_strtok_r(char *s, const char *delim, char **save);
@@ -81,5 +84,12 @@ int recipe_load(const char *script, struct recipe *r);
 int is_installed(const char *pkg);
 char *installed_ver(const char *pkg);
 char *recipe_version(const struct recipe *r);
+
+int env_on(const char *name);
+int verbose(void);
+void vmsg(const char *fmt, ...);
+extern int fetch_mode;
+void choices_resolve(const char *pkg, const char *spec, int force, char **env, char **tag);
+void choices_print(const char *pkg, const char *spec);
 
 #endif

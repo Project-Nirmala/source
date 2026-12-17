@@ -6,22 +6,33 @@ depends="devel"
 source="https://github.com/lz4/lz4/releases/download/v1.10.0/lz4-1.10.0.tar.gz"
 sha256="537512904744b35e232912055ccf8ec66d768639ff3abe5788d90d792ec5f48b"
 
+pcc() {
+    export PFLAGS="$1"
+    shift
+    if command -v pkgparallel >/dev/null 2>&1; then par="pkgparallel ${JOBS:+-j $JOBS}"; else par="xargs -n 1"; fi
+    printf '%s\n' "$@" | $par sh -c 'cc $PFLAGS -c "${1%:*}" -o "${1##*:}"' sh
+}
+
 build() {
     cd "$srcdir/lz4-1.10.0"
     DEFS="-O2 -D_DEFAULT_SOURCE -D_FILE_OFFSET_BITS=64 -Ilib -Iprograms"
     mkdir -p obj
     OBJS=
+    SRCS=
     for f in lz4 lz4hc lz4frame xxhash; do
-        cc $DEFS -c lib/$f.c -o obj/$f.o
+        SRCS="$SRCS lib/$f.c:obj/$f.o"
         OBJS="$OBJS obj/$f.o"
     done
+    pcc "$DEFS" $SRCS
     rm -f liblz4.a
     ar rcs liblz4.a $OBJS
     PO=
+    SRCS=
     for f in lz4cli lz4io bench util timefn lorem threadpool; do
-        cc $DEFS -c programs/$f.c -o obj/p_$f.o
+        SRCS="$SRCS programs/$f.c:obj/p_$f.o"
         PO="$PO obj/p_$f.o"
     done
+    pcc "$DEFS" $SRCS
     cc -o lz4 $PO liblz4.a
 }
 

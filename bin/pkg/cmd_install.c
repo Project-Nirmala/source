@@ -5,6 +5,7 @@
 #include <unistd.h>
 
 #include "cmds.h"
+#include "pkgconfig.h"
 
 static char *
 first_line(char *s)
@@ -52,10 +53,35 @@ upgrade_plan(struct strv *todo)
 	}
 }
 
+void
+build_pkg(const char *spec, char **name, char **ver, char **art)
+{
+	char *ba[] = { LIBEXEC "/pkgbuild", (char *)spec, NULL };
+	char *out = capture(ba), *sp = NULL;
+
+	if (!out)
+		die("build failed: %s", spec);
+	first_line(out);
+	*name = strtok_r(out, " ", &sp);
+	*ver = *name ? strtok_r(NULL, " ", &sp) : NULL;
+	*art = *ver ? strtok_r(NULL, " ", &sp) : NULL;
+	if (!*art)
+		die("build produced no artifact for %s", spec);
+}
+
+void
+drop_artifact(const char *art)
+{
+	if (env_on("NIRPKG_NOCACHE")) {
+		unlink(art);
+		unlink(xasprintf("%s.meta", art));
+	}
+}
+
 int
 cmd_install(int argc, char **argv)
 {
-	int yes = 0, upgrade = 0, force = 0, i = 1, n;
+	int yes = env_on("NIRPKG_NOCONFIRM"), upgrade = 0, force = 0, i = 1, n;
 	struct strv todo = { 0 };
 	size_t k;
 
@@ -73,16 +99,17 @@ cmd_install(int argc, char **argv)
 				die("invalid job count: %s", *v ? v : "<none>");
 			setenv("NIRPKG_JOBS", v, 1);
 		} else
-			die("usage: pkg -i [-y] [-U] [-f] [-j jobs] <pkg>...");
+			die("usage: pkg install [-y] [-U] [-f] [-j jobs] <pkg>...");
 	}
 	if (!upgrade && i >= argc)
-		die("usage: pkg -i [-y] [-U] [-f] [-j jobs] <pkg>...");
+		die("usage: pkg install [-y] [-U] [-f] [-j jobs] <pkg>...");
 	need_root();
 	if (!lexists(indexfile)) {
 		char *ua[] = { "-u", NULL };
 
 		cmd_update(1, ua);
 	}
+	adopt_live();
 	if (upgrade) {
 		upgrade_plan(&todo);
 		if (!todo.n) {
@@ -91,21 +118,25 @@ cmd_install(int argc, char **argv)
 		}
 	} else
 		resolve_plan(1, argc - i, argv + i, &todo);
-	for (k = 0; k < todo.n; k++)
-		msg("%s %s", upgrade ? "upgrade" : "install", todo.v[k]);
+	{
+		char *list = xstrdup("");
+
+		for (k = 0; k < todo.n; k++) {
+			char *t = xasprintf("%s %s", list, todo.v[k]);
+
+			free(list);
+			list = t;
+		}
+		if (upgrade)
+			msg("upgrading:%s", list);
+		else
+			msg("installing %lu package(s):%s", (unsigned long)todo.n, list);
+	}
 	confirm(yes);
 	for (k = 0; k < todo.n; k++) {
-		char *ba[] = { LIBEXEC "/pkgbuild", todo.v[k], NULL };
-		char *aa[4], *out = capture(ba), *name, *ver, *art, *sp = NULL;
+		char *aa[4], *name, *ver, *art;
 
-		if (!out)
-			die("build failed: %s", todo.v[k]);
-		first_line(out);
-		name = strtok_r(out, " ", &sp);
-		ver = name ? strtok_r(NULL, " ", &sp) : NULL;
-		art = ver ? strtok_r(NULL, " ", &sp) : NULL;
-		if (!art)
-			die("build produced no artifact for %s", todo.v[k]);
+		build_pkg(todo.v[k], &name, &ver, &art);
 		n = 0;
 		aa[n++] = LIBEXEC "/pkgadd";
 		if (force)
@@ -114,6 +145,7 @@ cmd_install(int argc, char **argv)
 		aa[n] = NULL;
 		if (run(aa))
 			die("install failed: %s", name);
+		drop_artifact(art);
 	}
 	return 0;
 }

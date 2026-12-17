@@ -77,7 +77,7 @@ cmd_delete(int argc, char **argv)
 		i++;
 	}
 	if (i >= argc)
-		die("usage: pkg -d [-f] <pkg>...");
+		die("usage: pkg remove <pkg>...");
 	need_root();
 	lock_db();
 	for (; i < argc; i++)

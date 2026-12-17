@@ -53,6 +53,7 @@ cmd_update(int argc, char **argv)
 	tmp = xasprintf("%s.new", indexfile);
 	if (!(out = fopen(tmp, "w")))
 		die("cannot write %s", tmp);
+	fetch_mode = 1;
 	for (i = 0; i < rnames.n; i++) {
 		char *dest = xasprintf("%s/%s", idxdir, rnames.v[i]);
 		char *part = xasprintf("%s.new", dest), *text, *line, *save = NULL, *base, *sl;
@@ -93,12 +94,29 @@ cmd_update(int argc, char **argv)
 		free(dest);
 		free(part);
 	}
+	fetch_mode = 0;
 	if (fclose(out) != 0 || count == 0) {
 		unlink(tmp);
 		die("no repository could be read");
 	}
 	if (rename(tmp, indexfile) != 0)
 		die("cannot update %s", indexfile);
+	{
+		struct strv seen = { 0 };
+		char *text = slurp(indexfile), *line, *save = NULL;
+		unsigned long uniq = 0;
+
+		for (line = text ? strtok_r(text, "\n", &save) : NULL; line; line = strtok_r(NULL, "\n", &save)) {
+			char *name = xasprintf("%.*s", (int)strcspn(line, " "), line);
+
+			if (!sv_has(&seen, name)) {
+				sv_add(&seen, name);
+				uniq++;
+			}
+			free(name);
+		}
+		vmsg("index updated: %lu packages from %lu repositories", uniq, (unsigned long)rnames.n);
+	}
 	msg("index up to date");
 	unlock_db();
 	return 0;
