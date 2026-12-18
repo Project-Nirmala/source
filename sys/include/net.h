@@ -13,6 +13,9 @@ struct netinfo {
 bool e1000_probe(uint8_t mac[6]);
 int  e1000_send(const void *frame, size_t len);
 void e1000_poll(void (*rx)(const uint8_t *, size_t));
+bool pcnet_probe(uint8_t mac[6]);
+int  pcnet_send(const void *frame, size_t len);
+void pcnet_poll(void (*rx)(const uint8_t *, size_t));
 
 #define SKM_PEEK     0x02
 #define SKM_DONTWAIT 0x40

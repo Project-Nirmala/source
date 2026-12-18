@@ -142,6 +142,8 @@ static void eth_send(const uint8_t *dst, uint16_t type, const void *pl, size_t l
     }
     if (nic == 2)
         e1000_send(frame, len + sizeof(*e));
+    else if (nic == 3)
+        pcnet_send(frame, len + sizeof(*e));
     else
         vnet_send(frame, len + sizeof(*e));
 }
@@ -629,6 +631,8 @@ void net_poll(void)
         vnet_poll(rx_frame);
     else if (nic == 2)
         e1000_poll(rx_frame);
+    else if (nic == 3)
+        pcnet_poll(rx_frame);
 }
 
 void net_init(void)
@@ -639,6 +643,9 @@ void net_init(void)
     } else if (e1000_probe(mymac)) {
         nic = 2;
         kprintf("[ok] net: e1000 %x:%x:%x:%x:%x:%x\n", mymac[0], mymac[1], mymac[2], mymac[3], mymac[4], mymac[5]);
+    } else if (pcnet_probe(mymac)) {
+        nic = 3;
+        kprintf("[ok] net: pcnet %x:%x:%x:%x:%x:%x\n", mymac[0], mymac[1], mymac[2], mymac[3], mymac[4], mymac[5]);
     }
 }
 

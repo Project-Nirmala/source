@@ -10,12 +10,12 @@ pcc() {
     export PFLAGS="$1"
     shift
     if command -v pkgparallel >/dev/null 2>&1; then par="pkgparallel ${JOBS:+-j $JOBS}"; else par="xargs -n 1"; fi
-    printf '%s\n' "$@" | $par sh -c 'cc $PFLAGS -c "${1%:*}" -o "${1##*:}"' sh
+    printf '%s\n' "$@" | $par sh -c 'echo "  CC ${1%:*}"; cc $PFLAGS -c "${1%:*}" -o "${1##*:}"' sh
 }
 
 build() {
     cd "$srcdir/bearssl-6a1dab03beac9a324fdaed36ffdeb5081ac64b9a"
-    patch -p1 < "$srcdir/bearssl-nirmala/bearssl.patch"
+    patch -s -p1 < "$srcdir/bearssl-nirmala/bearssl.patch"
     DEFS="-O2 -Iinc -Isrc -D_DEFAULT_SOURCE -DBR_USE_UNIX_TIME=1 -DBR_USE_URANDOM=1 -DBR_AES_X86NI=0 -DBR_SSE2=0 -DBR_RDRAND=0 -DBR_POWER8=0 -DBR_ARMEL_CORTEXM_GCC=0 -DBR_INT128=0 -DBR_LE_UNALIGNED=1"
     printf 'int main(void)\n{\n    volatile unsigned int q = 6;\n    return ((q | -q) >> 31) == 1 ? 0 : 1;\n}\n' > nirchk.c
     cc -o nirchk nirchk.c
@@ -30,6 +30,7 @@ build() {
     done
     pcc "$DEFS" $SRCS
     rm -f libbearssl.a
+    echo "  AR libbearssl.a"
     ar rcs libbearssl.a $OBJS
 }
 

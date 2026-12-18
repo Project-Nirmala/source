@@ -62,7 +62,7 @@ repositories and list the sha256 of every build script in `APPINDEX`
 binary packages (`nirmala-libc`, `nirmala-core`, `sbase-bin`, `dash-bin`, `curl-bin`, `pkg`,
 `limine`, `nirmala-kernel`, ...) plus a meta package `base`, and writes
 `build/repo/{APPINDEX,base/*.sh,dist/*.tar.gz}`. Serve that directory over HTTP(S)
-and set `APPINDEX_URL` (default `http://10.0.2.2:8080/APPINDEX`).
+and set `APPINDEX_URL` (default `https://project-nirmala.github.io/APPINDEX`).
 
 The installer uses it with `install -p base [-r APPINDEX-url]` (or the Source menu
 item): `pkg image` downloads the package set, assembles the boot image and

@@ -16,6 +16,7 @@ static int       cols, rows, cx, cy, saved_cx, saved_cy;
 static uint8_t   rshift, gshift, bshift, rsize, gsize, bsize;
 static bool      ready, cursor_on = true, cursor_drawn, reverse, bold;
 static uint32_t  fg_idx = 7, bg_idx = 0;
+static int       smtop, smbot = -1;
 
 static int      esc_state;
 static int      params[4], nparams;
@@ -182,31 +183,35 @@ static void overlays_apply(void)
     }
 }
 
-static void scroll_up(void)
+static int reg_bot(void)
 {
-    uint32_t used = (uint32_t)rows * ch;
+    return smbot < 0 || smbot >= rows ? rows - 1 : smbot;
+}
+
+static void scroll_region(int top, int bot)
+{
+    uint32_t y0 = (uint32_t)top * ch, y1 = (uint32_t)(bot + 1) * ch;
+    uint32_t bg = cur_bg(), y, x;
 
     if (cells) {
-        memmove(cells, cells + cols, (size_t)(rows - 1) * cols);
-        memset(cells + (size_t)(rows - 1) * cols, ' ', (size_t)cols);
+        memmove(cells + (size_t)top * cols, cells + (size_t)(top + 1) * cols,
+                (size_t)(bot - top) * cols);
+        memset(cells + (size_t)bot * cols, ' ', (size_t)cols);
     }
-    memmove(shadow, shadow + (size_t)ch * stride, (size_t)(used - ch) * stride * 4);
-    {
-        uint32_t bg = cur_bg(), y, x;
-
-        for (y = used - ch; y < used; y++)
-            for (x = 0; x < width; x++)
-                shadow[(size_t)y * stride + x] = bg;
-    }
-    blit(0, used);
+    memmove(shadow + (size_t)y0 * stride, shadow + (size_t)(y0 + ch) * stride,
+            (size_t)(y1 - y0 - ch) * stride * 4);
+    for (y = y1 - ch; y < y1; y++)
+        for (x = 0; x < width; x++)
+            shadow[(size_t)y * stride + x] = bg;
+    blit(y0, y1);
 }
 
 static void newline(void)
 {
-    if (++cy >= rows) {
-        cy = rows - 1;
-        scroll_up();
-    }
+    if (cy == reg_bot())
+        scroll_region(smtop, cy);
+    else if (cy < rows - 1)
+        cy++;
 }
 
 static void clamp(void)
@@ -301,6 +306,8 @@ static void csi(char final)
             } else if (mode == 1049 || mode == 1047 || mode == 47) {
                 erase_display(2);
                 cx = cy = 0;
+                smtop = 0;
+                smbot = -1;
             }
         }
         return;
@@ -320,6 +327,19 @@ static void csi(char final)
     case 'J': erase_display(nparams ? params[0] : 0); break;
     case 'K': erase_line(nparams ? params[0] : 0); break;
     case 'm': sgr(); break;
+    case 'r': {
+        int t = param(0, 1) - 1, b = param(1, rows) - 1;
+
+        if (t < 0 || b >= rows || t >= b) {
+            t = 0;
+            b = rows - 1;
+        }
+        smtop = t;
+        smbot = b;
+        cx = 0;
+        cy = 0;
+        break;
+    }
     case 's': saved_cx = cx; saved_cy = cy; break;
     case 'u': cx = saved_cx; cy = saved_cy; break;
     default: break;

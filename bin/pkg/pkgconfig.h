@@ -20,7 +20,7 @@
 #define CONFFILE "/etc/nirpkg.conf"
 #endif
 #ifndef APPINDEX
-#define APPINDEX "http://10.0.2.2:8080/APPINDEX"
+#define APPINDEX "https://project-nirmala.github.io/APPINDEX"
 #endif
 #ifndef SH
 #define SH "/bin/dash"
