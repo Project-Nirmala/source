@@ -560,3 +560,36 @@ void *bsearch(const void *key, const void *base, size_t n, size_t size,
     }
     return 0;
 }
+
+int getsubopt(char **optionp, char *const *tokens, char **valuep)
+{
+    char *s = *optionp, *end, *eq;
+    size_t len;
+    int i;
+
+    *valuep = 0;
+    if (!*s)
+        return -1;
+    end = s;
+    while (*end && *end != ',')
+        end++;
+    if (*end)
+        *end++ = 0;
+    *optionp = end;
+    eq = s;
+    while (*eq && *eq != '=')
+        eq++;
+    len = (size_t)(eq - s);
+    if (*eq) {
+        *eq = 0;
+        *valuep = eq + 1;
+    }
+    for (i = 0; tokens[i]; i++) {
+        if (strlen(tokens[i]) == len && !strncmp(tokens[i], s, len))
+            return i;
+    }
+    if (*valuep)
+        *eq = '=';
+    *valuep = s;
+    return -1;
+}

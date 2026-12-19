@@ -2,6 +2,7 @@
 #define _LIBC_WCHAR_H
 
 #include <stddef.h>
+#include <stdio.h>
 
 #ifndef _LIBC_WINT_T
 #define _LIBC_WINT_T
@@ -22,4 +23,7 @@ wchar_t *wmemcpy(wchar_t *d, const wchar_t *s, size_t n);
 wchar_t *wmemset(wchar_t *d, wchar_t c, size_t n);
 int     wmemcmp(const wchar_t *a, const wchar_t *b, size_t n);
 int     wcwidth(wchar_t c);
+wint_t  fputwc(wchar_t wc, FILE *f);
+wint_t  putwc(wchar_t wc, FILE *f);
+wint_t  putwchar(wchar_t wc);
 #endif

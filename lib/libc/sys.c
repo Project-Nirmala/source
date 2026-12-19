@@ -140,6 +140,24 @@ int usleep(unsigned usec)
     return (int)fix(raw(SYS_nanosleep, (long)ts, 0, 0));
 }
 
+int nanosleep(const struct timespec *req, struct timespec *rem)
+{
+    long ts[2];
+    int r;
+
+    ts[0] = (long)req->tv_sec;
+    ts[1] = req->tv_nsec;
+    r = (int)fix(raw(SYS_nanosleep, (long)ts, 0, 0));
+    if (r < 0 && errno == EINTR && rem)
+        *rem = *req;
+    return r;
+}
+
+pid_t getpgid(pid_t pid)
+{
+    return (pid_t)fix(raw(SYS_getpgid, pid, 0, 0));
+}
+
 int execve(const char *path, char *const argv[], char *const envp[])
 {
     return (int)fix(raw(SYS_execve, (long)path, (long)argv, (long)envp));

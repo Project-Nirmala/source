@@ -51,6 +51,8 @@ void srandom(unsigned seed);
 
 char *realpath(const char *path, char *resolved);
 int mkstemp(char *tmpl);
+int mkstemps(char *tmpl, int suffixlen);
+int getsubopt(char **optionp, char *const *tokens, char **valuep);
 char *mkdtemp(char *tmpl);
 
 unsigned long long strtoull(const char *s, char **end, int base);

@@ -31,6 +31,7 @@ char *strptime(const char *s, const char *fmt, struct tm *tm);
 time_t     time(time_t *t);
 int        clock_settime(int clock, const struct timespec *ts);
 int        clock_gettime(int clock, struct timespec *ts);
+int        nanosleep(const struct timespec *req, struct timespec *rem);
 int        gettimeofday(struct timeval *tv, void *tz);
 struct tm *gmtime(const time_t *t);
 struct tm *gmtime_r(const time_t *t, struct tm *out);

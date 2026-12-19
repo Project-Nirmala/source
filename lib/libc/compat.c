@@ -689,6 +689,28 @@ int mkstemp(char *tmpl)
     return -1;
 }
 
+int mkstemps(char *tmpl, int suffixlen)
+{
+    size_t n = strlen(tmpl);
+    char *tail;
+    unsigned long seed = (unsigned long)time(0) ^ ((unsigned long)getpid() << 16) ^ (unsigned long)tmpl;
+
+    if (suffixlen < 0 || n < (size_t)suffixlen + 6 || strncmp(tmpl + n - suffixlen - 6, "XXXXXX", 6) != 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    tail = tmpl + n - suffixlen - 6;
+    for (int tries = 0; tries < 100; tries++) {
+        int fd;
+
+        tmpl_fill(tail, &seed);
+        fd = open(tmpl, O_RDWR | O_CREAT | O_EXCL, 0600);
+        if (fd >= 0 || errno != EEXIST)
+            return fd;
+    }
+    return -1;
+}
+
 char *mkdtemp(char *tmpl)
 {
     char *tail;
