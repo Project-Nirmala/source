@@ -89,6 +89,9 @@
 #define SYS_setpgid     109
 #define SYS_getpgrp     111
 #define SYS_getpgid     121
+#define SYS_getsid      124
+#define SYS_alarm       37
+#define SYS_times       100
 #define SYS_netinfo     400
 #define SYS_netset      401
 #define SYS_setkeymap   402

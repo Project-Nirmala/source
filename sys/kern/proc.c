@@ -313,6 +313,15 @@ void sched_tick(struct trapframe *tf)
 
         for (i = 1; i < MAXPROC; i++) {
             struct proc *p = ptab[i];
+            if (p && p->alarm_tick && now >= p->alarm_tick && p->state != P_ZOMBIE) {
+                p->alarm_tick = 0;
+                p->pending_sig = 14;
+                if (p->state == P_SLEEPING) {
+                    p->wchan = NULL;
+                    p->state = P_RUNNABLE;
+                    woke = true;
+                }
+            }
             if (p && p->state == P_SLEEPING && now >= p->wake_tick) {
                 p->state = P_RUNNABLE;
                 woke = true;
@@ -320,6 +329,12 @@ void sched_tick(struct trapframe *tf)
         }
         if (woke)
             smp_kick();
+    }
+    if (curproc != c->idle) {
+        if (tf->cs & 3)
+            curproc->utime++;
+        else
+            curproc->stime++;
     }
     if ((tf->cs & 3) && curproc->pending_sig)
         sig_deliver(tf);
@@ -493,6 +508,8 @@ long proc_wait(int pid, int options, int *wstatus)
                 int cpid = p->pid;
 
                 *wstatus = p->wstatus;
+                me->cutime += p->utime + p->cutime;
+                me->cstime += p->stime + p->cstime;
                 free_proc(p);
                 return cpid;
             }

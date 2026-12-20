@@ -234,3 +234,49 @@ char *strcasestr(const char *h, const char *n)
             return (char *)h;
     return (char *)0;
 }
+
+__attribute__((weak)) char *strtok_r(char *s, const char *delim, char **save)
+{
+    char *end;
+
+    if (!s)
+        s = *save;
+    s += strspn(s, delim);
+    if (!*s) {
+        *save = s;
+        return NULL;
+    }
+    end = s + strcspn(s, delim);
+    if (*end) {
+        *end = '\0';
+        *save = end + 1;
+    } else {
+        *save = end;
+    }
+    return s;
+}
+
+__attribute__((weak)) void *memmem(const void *h, size_t hl, const void *n, size_t nl)
+{
+    const char *p = h;
+    size_t i;
+
+    if (!nl)
+        return (void *)h;
+    if (hl < nl)
+        return NULL;
+    for (i = 0; i <= hl - nl; i++)
+        if (p[i] == ((const char *)n)[0] && !memcmp(p + i, n, nl))
+            return (void *)(p + i);
+    return NULL;
+}
+
+__attribute__((weak)) void *memrchr(const void *s, int c, size_t n)
+{
+    const unsigned char *p = s;
+
+    while (n--)
+        if (p[n] == (unsigned char)c)
+            return (void *)(p + n);
+    return NULL;
+}

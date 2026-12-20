@@ -1013,6 +1013,9 @@ void syscall_dispatch(struct trapframe *tf)
     case SYS_setpgid:     r = sys_setpgid((int64_t)tf->rdi, (int64_t)tf->rsi); break;
     case SYS_getpgrp:     r = sys_getpgid(0); break;
     case SYS_getpgid:     r = sys_getpgid((int64_t)tf->rdi); break;
+    case SYS_getsid:      r = sys_getsid((int64_t)tf->rdi); break;
+    case SYS_alarm:       r = sys_alarm(tf->rdi); break;
+    case SYS_times:       r = sys_times(tf->rdi); break;
     case SYS_uname:       r = sys_uname(tf->rdi); break;
     case SYS_truncate:    r = sys_truncate(tf->rdi, (int64_t)tf->rsi); break;
     case SYS_ftruncate:   r = sys_ftruncate(tf->rdi, (int64_t)tf->rsi); break;

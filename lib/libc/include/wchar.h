@@ -23,6 +23,11 @@ wchar_t *wmemcpy(wchar_t *d, const wchar_t *s, size_t n);
 wchar_t *wmemset(wchar_t *d, wchar_t c, size_t n);
 int     wmemcmp(const wchar_t *a, const wchar_t *b, size_t n);
 int     wcwidth(wchar_t c);
+int     wcswidth(const wchar_t *s, size_t n);
+
+typedef struct { int __state; } mbstate_t;
+size_t  mbrtowc(wchar_t *pwc, const char *s, size_t n, mbstate_t *ps);
+size_t  wcrtomb(char *s, wchar_t wc, mbstate_t *ps);
 wint_t  fputwc(wchar_t wc, FILE *f);
 wint_t  putwc(wchar_t wc, FILE *f);
 wint_t  putwchar(wchar_t wc);

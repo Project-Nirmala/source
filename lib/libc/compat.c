@@ -298,16 +298,55 @@ char *strchrnul(const char *s, int c)
 
 char *strsignal(int sig)
 {
-    static char buf[24];
+    static char buf[32];
+    static const struct {
+        int n;
+        const char *s;
+    } t[] = {
+        { SIGHUP, "Hangup" },
+        { SIGINT, "Interrupt" },
+        { SIGQUIT, "Quit" },
+        { SIGILL, "Illegal instruction" },
+        { SIGTRAP, "Trace/breakpoint trap" },
+        { SIGABRT, "Aborted" },
+        { SIGBUS, "Bus error" },
+        { SIGFPE, "Floating point exception" },
+        { SIGKILL, "Killed" },
+        { SIGUSR1, "User defined signal 1" },
+        { SIGSEGV, "Segmentation fault" },
+        { SIGUSR2, "User defined signal 2" },
+        { SIGPIPE, "Broken pipe" },
+        { SIGALRM, "Alarm clock" },
+        { SIGTERM, "Terminated" },
+        { SIGCHLD, "Child exited" },
+        { SIGCONT, "Continued" },
+        { SIGSTOP, "Stopped (signal)" },
+        { SIGTSTP, "Stopped" },
+        { SIGTTIN, "Stopped (tty input)" },
+        { SIGTTOU, "Stopped (tty output)" },
+        { SIGURG, "Urgent I/O condition" },
+        { SIGXCPU, "CPU time limit exceeded" },
+        { SIGXFSZ, "File size limit exceeded" },
+        { SIGVTALRM, "Virtual timer expired" },
+        { SIGPROF, "Profiling timer expired" },
+        { SIGWINCH, "Window changed" },
+        { SIGPOLL, "I/O possible" },
+        { SIGSYS, "Bad system call" },
+    };
     char *p = buf + sizeof(buf) - 1;
     unsigned v = sig < 0 ? 0 : (unsigned)sig;
+    unsigned i;
 
+    for (i = 0; i < sizeof(t) / sizeof(t[0]); i++)
+        if (t[i].n == sig)
+            return (char *)t[i].s;
     *p = 0;
     do {
         *--p = '0' + v % 10;
         v /= 10;
     } while (v);
-    return p;
+    memcpy(p - 15, "Unknown signal ", 15);
+    return p - 15;
 }
 
 intmax_t strtoimax(const char *s, char **end, int base)
@@ -335,15 +374,6 @@ pid_t wait3(int *status, int options, void *usage)
 uintmax_t strtoumax(const char *s, char **end, int base)
 {
     return strtoul(s, end, base);
-}
-
-clock_t times(struct tms *buf)
-{
-    buf->tms_utime = 0;
-    buf->tms_stime = 0;
-    buf->tms_cutime = 0;
-    buf->tms_cstime = 0;
-    return 0;
 }
 
 long sysconf(int name)

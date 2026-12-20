@@ -41,6 +41,9 @@ int ffs(int v);
 size_t strlcat(char *dst, const char *src, size_t size);
 char  *strsep(char **sp, const char *delim);
 size_t strnlen(const char *s, size_t max);
+char *strtok_r(char *s, const char *delim, char **save);
+void *memmem(const void *h, size_t hl, const void *n, size_t nl);
+void *memrchr(const void *s, int c, size_t n);
 
 int    strcoll(const char *a, const char *b);
 size_t strxfrm(char *dst, const char *src, size_t n);

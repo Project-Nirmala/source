@@ -42,6 +42,8 @@ struct proc {
     uint32_t    cmask;
     uint8_t     fdflags[NOFILE];
     uint32_t    uid, gid;
+    uint64_t    alarm_tick;
+    uint64_t    utime, stime, cutime, cstime;
     struct file *fds[NOFILE];
     struct vnode *cwd;
     uint8_t     fpu_raw[FPU_AREA_SIZE + 16];
@@ -100,6 +102,9 @@ long sys_sigprocmask(uint64_t how, uint64_t set, uint64_t old, uint64_t size);
 long sys_sigreturn(struct trapframe *tf);
 long sys_setpgid(int64_t pid, int64_t pgid);
 long sys_getpgid(int64_t pid);
+long sys_getsid(int64_t pid);
+long sys_alarm(uint64_t sec);
+long sys_times(uint64_t uva);
 long proc_brk(struct proc *p, uint64_t addr);
 long proc_wait(int pid, int options, int *wstatus);
 void proc_sleep_ticks(uint64_t ticks);

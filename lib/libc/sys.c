@@ -24,6 +24,8 @@
 #include <netcfg.h>
 #include <sys/reboot.h>
 #include <sys/swap.h>
+#include <sys/times.h>
+#include <sys/resource.h>
 
 int errno;
 
@@ -705,4 +707,120 @@ int futimens(int fd, const struct timespec times[2])
         return -1;
     }
     return utimensat(AT_FDCWD, dirpath[fd], times, 0);
+}
+
+unsigned alarm(unsigned seconds)
+{
+    return (unsigned)raw(SYS_alarm, seconds, 0, 0);
+}
+
+pid_t getsid(pid_t pid)
+{
+    return (pid_t)fix(raw(SYS_getsid, pid, 0, 0));
+}
+
+clock_t times(struct tms *buf)
+{
+    long t[4];
+    long r = fix(raw(SYS_times, (long)t, 0, 0));
+
+    if (buf) {
+        buf->tms_utime = t[0];
+        buf->tms_stime = t[1];
+        buf->tms_cutime = t[2];
+        buf->tms_cstime = t[3];
+    }
+    return r;
+}
+
+int getrusage(int who, struct rusage *ru)
+{
+    struct tms t;
+    long u, s;
+
+    if (who != RUSAGE_SELF && who != RUSAGE_CHILDREN) {
+        errno = EINVAL;
+        return -1;
+    }
+    times(&t);
+    u = who == RUSAGE_SELF ? t.tms_utime : t.tms_cutime;
+    s = who == RUSAGE_SELF ? t.tms_stime : t.tms_cstime;
+    memset(ru, 0, sizeof(*ru));
+    ru->ru_utime.tv_sec = u / 100;
+    ru->ru_utime.tv_usec = (u % 100) * 10000;
+    ru->ru_stime.tv_sec = s / 100;
+    ru->ru_stime.tv_usec = (s % 100) * 10000;
+    return 0;
+}
+
+__attribute__((weak)) pid_t wait4(pid_t pid, int *status, int options, void *usage)
+{
+    if (usage)
+        memset(usage, 0, sizeof(struct rusage));
+    return waitpid(pid, status, options);
+}
+
+__attribute__((weak)) int pipe2(int fd[2], int flags)
+{
+    if (pipe(fd) < 0)
+        return -1;
+    if (flags & O_CLOEXEC) {
+        fcntl(fd[0], F_SETFD, FD_CLOEXEC);
+        fcntl(fd[1], F_SETFD, FD_CLOEXEC);
+    }
+    if (flags & O_NONBLOCK) {
+        fcntl(fd[0], F_SETFL, O_NONBLOCK);
+        fcntl(fd[1], F_SETFL, O_NONBLOCK);
+    }
+    return 0;
+}
+
+__attribute__((weak)) int dup3(int oldfd, int newfd, int flags)
+{
+    if (oldfd == newfd) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (dup2(oldfd, newfd) < 0)
+        return -1;
+    if (flags & O_CLOEXEC)
+        fcntl(newfd, F_SETFD, FD_CLOEXEC);
+    return newfd;
+}
+
+__attribute__((weak)) int setegid(gid_t gid)
+{
+    if (gid == getegid())
+        return 0;
+    errno = EPERM;
+    return -1;
+}
+
+__attribute__((weak)) int setgroups(size_t n, const gid_t *list)
+{
+    if (geteuid() != 0) {
+        errno = EPERM;
+        return -1;
+    }
+    return 0;
+}
+
+__attribute__((weak)) int nice(int inc)
+{
+    return 0;
+}
+
+__attribute__((weak)) int issetugid(void)
+{
+    return 0;
+}
+
+__attribute__((weak)) int getentropy(void *buf, size_t n)
+{
+    if (n > 256) {
+        errno = EIO;
+        return -1;
+    }
+    arc4random_buf(buf, n);
+    return 0;
 }

@@ -18,5 +18,6 @@ pid_t wait(int *status);
 #define WSTOPSIG(s) (((s) >> 8) & 0xFF)
 
 pid_t wait3(int *status, int options, void *usage);
+pid_t wait4(pid_t pid, int *status, int options, void *usage);
 
 #endif

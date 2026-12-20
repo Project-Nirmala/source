@@ -122,6 +122,41 @@ long sys_sigreturn(struct trapframe *tf)
     return (long)f.tf.rax;
 }
 
+long sys_getsid(int64_t pid)
+{
+    struct proc *t = pid ? proc_find((int)pid) : curproc;
+
+    if (!t)
+        return -ESRCH;
+    return t->sid ? t->sid : t->pid;
+}
+
+long sys_alarm(uint64_t sec)
+{
+    struct proc *p = curproc;
+    uint64_t now = pit_ticks(), hz = pit_hz(), left = 0;
+
+    if (p->alarm_tick > now)
+        left = (p->alarm_tick - now + hz - 1) / hz;
+    p->alarm_tick = sec ? now + sec * hz : 0;
+    return (long)left;
+}
+
+long sys_times(uint64_t uva)
+{
+    struct proc *p = curproc;
+    uint64_t hz = pit_hz();
+    long t[4];
+
+    t[0] = (long)(p->utime * 100 / hz);
+    t[1] = (long)(p->stime * 100 / hz);
+    t[2] = (long)(p->cutime * 100 / hz);
+    t[3] = (long)(p->cstime * 100 / hz);
+    if (uva && copy_to_user(uva, t, sizeof(t)) < 0)
+        return -EFAULT;
+    return (long)(pit_ticks() * 100 / hz);
+}
+
 long sys_setpgid(int64_t pid, int64_t pgid)
 {
     struct proc *p = curproc, *t;
