@@ -76,7 +76,7 @@ UCFLAGS  := -std=gnu11 -O$(OPTLEVEL) -Wall -Wextra $(WERRFLAG) -ffreestanding -f
 ULDFLAGS := -m elf_x86_64 -nostdlib -static -z max-page-size=0x1000 -z noexecstack \
             -T lib/libc/user.ld
 
-PROGS    := sbin/init bin/login bin/ls bin/cat bin/echo bin/vi bin/mkdir bin/rmdir bin/rm bin/cp bin/mv \
+PROGS    := sbin/init bin/login bin/ls bin/cat bin/echo bin/mkdir bin/rmdir bin/rm bin/cp bin/mv \
             bin/touch bin/wc bin/head bin/tail bin/sort bin/uniq bin/grep bin/tee bin/uname bin/sleep \
             bin/true bin/false bin/pwd bin/clear bin/resize bin/df bin/kill bin/test bin/date bin/ttydemo bin/ptytest bin/unixtest bin/fbtest bin/utest bin/selftest bin/lsblk bin/dd bin/sync bin/gpt bin/fat bin/ping \
             bin/chmod bin/chown bin/id bin/loadkeys bin/reboot bin/swapon bin/mkswap bin/ar
@@ -100,14 +100,14 @@ LIBC_OBJ += $(patsubst %.S,$(BUILD)/%.o,$(LIBC_ASM))
 LIBC_A   := $(BUILD)/lib/libc/libc.a
 CRT0     := $(BUILD)/lib/libc/crt0.o
 MPROGS   := bin/nirmake bin/nirld bin/nircc bin/niras bin/install
-ALIASES  := bin/sh:bin/dash bin/make:bin/nirmake bin/ld:bin/nirld bin/[:bin/test bin/poweroff:bin/reboot bin/halt:bin/reboot bin/swapoff:bin/swapon bin/ranlib:bin/ar bin/gunzip:bin/gzip bin/zcat:bin/gzip
+ALIASES  := bin/sh:bin/dash bin/ksh:bin/oksh bin/make:bin/nirmake bin/ld:bin/nirld bin/[:bin/test bin/poweroff:bin/reboot bin/halt:bin/reboot bin/swapoff:bin/swapon bin/ranlib:bin/ar bin/gunzip:bin/gzip bin/zcat:bin/gzip
 PKGCOMMON := common choices
 PKGMAIN   := pkg cmd_update cmd_query cmd_resolve cmd_delete cmd_install cmd_extra
 PKGOBJ    = $(patsubst %,$(BUILD)/bin/pkg/%.o,$(1))
 PKGBINS   := $(BUILD)/rootfs/usr/bin/pkg $(BUILD)/rootfs/usr/bin/pkgparallel \
              $(BUILD)/rootfs/usr/libexec/pkg/pkgbuild $(BUILD)/rootfs/usr/libexec/pkg/pkgadd
 DYNFILES := lib/ld-nirmala.so.1 lib/libc.so lib/libdyn.so bin/dyntest
-ROOTBINS := $(addprefix $(BUILD)/rootfs/,$(PROGS) $(MPROGS)) $(BUILD)/rootfs/bin/dash $(BUILD)/rootfs/bin/awk $(BUILD)/rootfs/bin/diff $(BUILD)/rootfs/bin/patch $(BUILD)/rootfs/bin/gzip $(BUILD)/rootfs/bin/wget $(BUILD)/rootfs/bin/curl $(BUILD)/rootfs/bin/cc $(SBASE_ROOT)
+ROOTBINS := $(addprefix $(BUILD)/rootfs/,$(PROGS) $(MPROGS)) $(BUILD)/rootfs/bin/dash $(BUILD)/rootfs/bin/oksh $(BUILD)/rootfs/bin/awk $(BUILD)/rootfs/bin/diff $(BUILD)/rootfs/bin/patch $(BUILD)/rootfs/bin/gzip $(BUILD)/rootfs/bin/curl $(BUILD)/rootfs/bin/cc $(SBASE_ROOT)
 ROOTETC  := $(patsubst rootfs/%,$(BUILD)/rootfs/%,$(shell find rootfs -type f)) $(BUILD)/rootfs/usr/share/doc/LICENSE \
             $(BUILD)/rootfs/usr/lib/crt0.o $(BUILD)/rootfs/usr/lib/libc.a \
             $(BUILD)/rootfs/usr/share/examples/hello/hello.o $(BUILD)/rootfs/usr/include/.installed \
@@ -162,22 +162,27 @@ $(BUILD)/rootfs/bin/dash: scripts/build-dash.sh $(CRT0) $(LIBC_A) $(wildcard lib
 	$(Q)LIBC_A=$(abspath $(LIBC_A)) CRT0=$(abspath $(CRT0)) scripts/build-dash.sh . $(BUILD)/dash >/dev/null
 	$(Q)cp $(BUILD)/dash/dash $@
 
+$(BUILD)/rootfs/bin/oksh: scripts/build-oksh.sh $(CRT0) $(LIBC_A) $(wildcard lib/libc/include/*.h)
+	$(LOG) "OKSH" "$@"
+	@mkdir -p $(dir $@)
+	$(Q)LIBC_A=$(abspath $(LIBC_A)) CRT0=$(abspath $(CRT0)) scripts/build-oksh.sh . $(BUILD)/oksh >/dev/null
+	$(Q)cp $(BUILD)/oksh/oksh $@
+
 $(BUILD)/rootfs/bin/awk: scripts/build-awk.sh $(CRT0) $(LIBC_A) $(wildcard lib/libc/include/*.h)
 	$(LOG) "AWK" "$@"
 	@mkdir -p $(dir $@)
 	$(Q)LIBC_A=$(abspath $(LIBC_A)) CRT0=$(abspath $(CRT0)) scripts/build-awk.sh . $(BUILD)/awk >/dev/null
 	$(Q)cp $(BUILD)/awk/awk $@
 
-$(BUILD)/rootfs/bin/wget: scripts/build-wget.sh bin/wget/wget.c $(CRT0) $(LIBC_A) $(wildcard lib/libc/include/*.h)
-	$(LOG) "WGET" "$@"
-	@mkdir -p $(dir $@)
-	$(Q)LIBC_A=$(abspath $(LIBC_A)) CRT0=$(abspath $(CRT0)) scripts/build-wget.sh . $(BUILD)/wget >/dev/null
-	$(Q)cp $(BUILD)/wget/wget $@
+$(BUILD)/bearssl/libbearssl.a: scripts/build-bearssl.sh $(CRT0) $(LIBC_A) $(wildcard lib/libc/include/*.h)
+	$(LOG) "BEARSSL" "$@"
+	@mkdir -p $(BUILD)/bearssl
+	$(Q)LIBC_A=$(abspath $(LIBC_A)) CRT0=$(abspath $(CRT0)) scripts/build-bearssl.sh . $(BUILD)/bearssl >/dev/null
 
-$(BUILD)/rootfs/bin/curl: scripts/build-curl.sh scripts/curl/curl_config.h $(BUILD)/rootfs/bin/wget $(CRT0) $(LIBC_A) $(wildcard lib/libc/include/*.h)
+$(BUILD)/rootfs/bin/curl: scripts/build-curl.sh scripts/curl/curl_config.h $(BUILD)/bearssl/libbearssl.a $(CRT0) $(LIBC_A) $(wildcard lib/libc/include/*.h)
 	$(LOG) "CURL" "$@"
 	@mkdir -p $(dir $@)
-	$(Q)BSSL_A=$(abspath $(BUILD)/wget/libbearssl.a) LIBC_A=$(abspath $(LIBC_A)) CRT0=$(abspath $(CRT0)) scripts/build-curl.sh . $(BUILD)/curl $(abspath $(BUILD)/wget/bearssl) >/dev/null
+	$(Q)BSSL_A=$(abspath $(BUILD)/bearssl/libbearssl.a) LIBC_A=$(abspath $(LIBC_A)) CRT0=$(abspath $(CRT0)) scripts/build-curl.sh . $(BUILD)/curl $(abspath $(BUILD)/bearssl/bearssl) >/dev/null
 	$(Q)cp $(BUILD)/curl/curl-bin $@
 
 $(BUILD)/rootfs/bin/gzip: scripts/build-gzip.sh bin/gzip/gzip.c $(CRT0) $(LIBC_A) $(wildcard lib/libc/include/*.h)

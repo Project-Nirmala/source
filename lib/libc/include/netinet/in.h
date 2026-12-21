@@ -31,6 +31,7 @@ struct sockaddr_in6 {
     uint32_t        sin6_scope_id;
 };
 
+#define IPPORT_RESERVED 1024
 #define IPPROTO_IP   0
 #define IPPROTO_ICMP 1
 #define IPPROTO_TCP  6

@@ -11,7 +11,7 @@
 #endif
 
 #define MAX_ARGS 256
-#define MAX_FILES 64
+#define MAX_FILES 1024
 
 struct opts {
     char *inputs[MAX_FILES];
@@ -279,7 +279,9 @@ static void parse_args(int argc, char **argv, struct opts *o)
 #endif
         else if (argv[i][0] == '-' && argv[i][1])
             o->ld_flags[o->nld++] = argv[i];
-        else if (o->ninputs < MAX_FILES) {
+        else {
+            if (o->ninputs >= MAX_FILES)
+                fail("too many input files", argv[i]);
             o->langs[o->ninputs] = o->lang;
             o->inputs[o->ninputs++] = argv[i];
         }

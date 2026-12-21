@@ -31,6 +31,14 @@ static size_t   early_len;
 static uint8_t *cells;
 
 static struct {
+    uint32_t *pix;
+    uint8_t  *cells;
+    int      cx, cy, top, bot;
+    uint32_t fg, bg;
+    bool     bold, reverse, on;
+} alt;
+
+static struct {
     int  col, row;
     bool visible, drawn;
 } ptr_ov;
@@ -293,6 +301,60 @@ static void sgr(void)
     }
 }
 
+static void alt_enter(void)
+{
+    if (alt.on) {
+        erase_display(2);
+        cx = cy = 0;
+        return;
+    }
+    if (!alt.pix)
+        alt.pix = kzalloc(fb_len);
+    if (!alt.cells)
+        alt.cells = kzalloc((size_t)cols * rows);
+    if (!alt.pix || !alt.cells) {
+        erase_display(2);
+        cx = cy = 0;
+        return;
+    }
+    memcpy(alt.pix, shadow, fb_len);
+    memcpy(alt.cells, cells, (size_t)cols * rows);
+    alt.cx = cx;
+    alt.cy = cy;
+    alt.top = smtop;
+    alt.bot = smbot;
+    alt.fg = fg_idx;
+    alt.bg = bg_idx;
+    alt.bold = bold;
+    alt.reverse = reverse;
+    alt.on = true;
+    reverse = bold = false;
+    fg_idx = 7;
+    bg_idx = 0;
+    erase_display(2);
+    cx = cy = 0;
+    smtop = 0;
+    smbot = -1;
+}
+
+static void alt_leave(void)
+{
+    if (!alt.on)
+        return;
+    memcpy(shadow, alt.pix, fb_len);
+    memcpy(cells, alt.cells, (size_t)cols * rows);
+    blit(0, height);
+    cx = alt.cx;
+    cy = alt.cy;
+    smtop = alt.top;
+    smbot = alt.bot;
+    fg_idx = alt.fg;
+    bg_idx = alt.bg;
+    bold = alt.bold;
+    reverse = alt.reverse;
+    alt.on = false;
+}
+
 static void csi(char final)
 {
     int n = param(0, 1);
@@ -304,10 +366,10 @@ static void csi(char final)
             if (mode == 25) {
                 cursor_on = final == 'h';
             } else if (mode == 1049 || mode == 1047 || mode == 47) {
-                erase_display(2);
-                cx = cy = 0;
-                smtop = 0;
-                smbot = -1;
+                if (final == 'h')
+                    alt_enter();
+                else
+                    alt_leave();
             }
         }
         return;

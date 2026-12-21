@@ -10,6 +10,9 @@ struct group {
     char **gr_mem;
 };
 
+int getgrouplist(const char *user, gid_t gid, gid_t *groups, int *ngroups);
+int initgroups(const char *user, gid_t gid);
+
 struct group *getgrnam(const char *name);
 struct group *getgrgid(gid_t gid);
 

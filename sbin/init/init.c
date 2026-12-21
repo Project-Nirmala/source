@@ -90,6 +90,7 @@ int main(int argc, char **argv, char **envp)
     }
 #endif
 
+    write(1, "\033[H\033[2J", 7);
     mkdir("/tmp", 01777);
     mkdir("/root", 0700);
     apply_settings();

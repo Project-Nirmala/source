@@ -13,6 +13,10 @@ off_t   lseek(int fd, off_t off, int whence);
 #define STDOUT_FILENO 1
 #define STDERR_FILENO 2
 
+char   *getpass(const char *prompt);
+char   *crypt(const char *key, const char *setting);
+int     initgroups(const char *user, gid_t gid);
+
 pid_t   getpid(void);
 pid_t   getppid(void);
 pid_t   fork(void);

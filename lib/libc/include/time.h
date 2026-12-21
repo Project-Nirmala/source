@@ -28,7 +28,10 @@ struct tm {
 
 char *strptime(const char *s, const char *fmt, struct tm *tm);
 
+#define CLOCKS_PER_SEC 1000000L
+
 time_t     time(time_t *t);
+clock_t    clock(void);
 int        clock_settime(int clock, const struct timespec *ts);
 int        clock_gettime(int clock, struct timespec *ts);
 int        nanosleep(const struct timespec *req, struct timespec *rem);

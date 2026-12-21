@@ -278,6 +278,7 @@ static int field(char **p, char **out)
 static struct passwd *pwscan(const char *name, int id)
 {
     static struct passwd pw;
+    static char pwhash[160];
     static char line[512];
     FILE *f = fopen("/etc/passwd", "r");
     char *p, *n, *salt, *hash, *u, *g, *dir, *sh;
@@ -298,6 +299,8 @@ static struct passwd *pwscan(const char *name, int id)
             pw.pw_gid = atoi(g);
             pw.pw_dir = dir;
             pw.pw_shell = sh;
+            snprintf(pwhash, sizeof(pwhash), "%s$%s", salt, hash);
+            pw.pw_passwd = pwhash;
             return &pw;
         }
     }

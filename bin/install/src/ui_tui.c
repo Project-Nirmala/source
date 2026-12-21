@@ -207,7 +207,7 @@ static void account_init(struct account *acc)
     memset(acc, 0, sizeof(*acc) * MKROOT_MAX_ACCOUNTS);
     snprintf(acc[0].name, sizeof(acc[0].name), "root");
     snprintf(acc[0].home, sizeof(acc[0].home), "/root");
-    snprintf(acc[0].shell, sizeof(acc[0].shell), "/bin/dash");
+    snprintf(acc[0].shell, sizeof(acc[0].shell), "/bin/oksh");
 }
 
 /* Returns 0 when the password was set, -1 when cancelled (the old one is kept). */
@@ -246,7 +246,7 @@ static int screen_user(struct account *acc)
     memset(&acc[1], 0, sizeof(acc[1]));
     snprintf(acc[1].name, sizeof(acc[1].name), "%s", name);
     snprintf(acc[1].home, sizeof(acc[1].home), "/home/%s", name);
-    snprintf(acc[1].shell, sizeof(acc[1].shell), "/bin/dash");
+    snprintf(acc[1].shell, sizeof(acc[1].shell), "/bin/oksh");
     acc[1].uid = acc[1].gid = 1000;
     memcpy(acc[1].password, pw, sizeof(pw));
     memset(pw, 0, sizeof(pw));
@@ -454,6 +454,13 @@ static void draw_progress(int step, void *ctx)
     tui_flush();
 }
 
+static void draw_status(const char *line, void *ctx)
+{
+    (void)ctx;
+    tui_at(13, 3, "%-*.*s", ww - 6, ww - 6, line);
+    tui_flush();
+}
+
 static int screen_install(const struct inst_disk *d, const struct inst_layout *lay, const struct account *acc,
                           int nacc, const struct sysconfig *cfg)
 {
@@ -464,6 +471,7 @@ static int screen_install(const struct inst_disk *d, const struct inst_layout *l
 
     begin("Installing", " Please wait. Do not power off the machine.");
     draw_progress(0, NULL);
+    inst_set_status(draw_status, NULL);
     r = inst_run(d->name, lay, acc, (unsigned)nacc, cfg, draw_progress, NULL, err, sizeof(err));
     if (r != 0) {
         begin("Installation failed", " Enter: continue");

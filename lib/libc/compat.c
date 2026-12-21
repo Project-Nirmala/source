@@ -356,8 +356,11 @@ intmax_t strtoimax(const char *s, char **end, int base)
 
 int sigsuspend(const sigset_t *mask)
 {
-    (void)mask;
+    sigset_t old;
+
+    sigprocmask(SIG_SETMASK, mask, &old);
     sched_yield();
+    sigprocmask(SIG_SETMASK, &old, NULL);
     errno = EINTR;
     return -1;
 }

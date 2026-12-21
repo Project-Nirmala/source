@@ -30,6 +30,10 @@ struct winsize {
 #define VEOF   4
 #define VTIME  5
 #define VMIN   6
+#define VSTART 8
+#define VSTOP  9
+#define VSUSP  10
+#define VEOL   11
 
 #define ISIG    0x01
 #define ICANON  0x02

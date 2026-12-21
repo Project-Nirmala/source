@@ -26,9 +26,9 @@ pkg_of() {
     lib/libdyn.so|bin/dyntest|bin/selftest|bin/utest|bin/ttydemo|bin/ptytest|usr/share/examples/*) echo nirmala-tests ;;
     usr/lib/nircc/*|bin/cc|bin/nircc|bin/niras|bin/nirld|bin/ld|bin/nirmake|bin/make) echo nircc-toolchain ;;
     bin/dash|bin/sh) echo dash-bin ;;
+    bin/oksh|bin/ksh) echo oksh-bin ;;
     bin/gzip|bin/gunzip|bin/zcat) echo gzip-bin ;;
     bin/awk) echo awk-bin ;;
-    bin/wget) echo wget ;;
     bin/curl) echo curl-bin ;;
     bin/*)
         n=${1#bin/}
@@ -49,9 +49,9 @@ desc_of() {
     sbase-bin) echo "Portable Unix tools (sbase)" ;;
     bsdtools-bin) echo "diff, patch and other BSD tools" ;;
     dash-bin) echo "The dash shell" ;;
+    oksh-bin) echo "The oksh shell with history and line editing" ;;
     gzip-bin) echo "gzip, gunzip and zcat" ;;
     awk-bin) echo "The awk language" ;;
-    wget) echo "HTTP/HTTPS downloader" ;;
     curl-bin) echo "curl with BearSSL" ;;
     ca-certificates) echo "Trusted root certificates" ;;
     nirpkg) echo "The Nirmala package manager" ;;
@@ -72,10 +72,10 @@ deps_of() {
     sbase-bin) echo "nirmala-libc" ;;
     bsdtools-bin) echo "nirmala-libc" ;;
     dash-bin) echo "nirmala-libc" ;;
+    oksh-bin) echo "nirmala-libc" ;;
     gzip-bin) echo "nirmala-libc" ;;
     awk-bin) echo "nirmala-libc" ;;
     ca-certificates) echo "" ;;
-    wget) echo "nirmala-libc ca-certificates" ;;
     curl-bin) echo "nirmala-libc ca-certificates" ;;
     nirpkg) echo "dash-bin curl-bin ca-certificates gzip-bin sbase-bin" ;;
     nircc-toolchain) echo "nirmala-libc" ;;
@@ -83,7 +83,7 @@ deps_of() {
     nirmala-kernel) echo "" ;;
     devel) echo "nircc-toolchain sbase-bin bsdtools-bin awk-bin" ;;
     nirmala-tests) echo "nirmala-libc" ;;
-    base) echo "nirmala-base nirmala-libc nirmala-core sbase-bin bsdtools-bin dash-bin gzip-bin awk-bin wget curl-bin ca-certificates nirpkg nircc-toolchain limine nirmala-kernel" ;;
+    base) echo "nirmala-base nirmala-libc nirmala-core sbase-bin bsdtools-bin dash-bin oksh-bin gzip-bin awk-bin curl-bin ca-certificates nirpkg nircc-toolchain limine nirmala-kernel" ;;
     esac
 }
 
@@ -136,11 +136,11 @@ RECIPE
     fi
     echo "$p base/$p.sh $(sha256sum "$file" | cut -d' ' -f1)" >> "$OUT/APPINDEX.new"
 }
-for p in nirmala-base nirmala-libc nirmala-core sbase-bin bsdtools-bin dash-bin gzip-bin awk-bin wget curl-bin ca-certificates nirpkg nircc-toolchain limine nirmala-kernel nirmala-tests devel base; do
+for p in nirmala-base nirmala-libc nirmala-core sbase-bin bsdtools-bin dash-bin oksh-bin gzip-bin awk-bin curl-bin ca-certificates nirpkg nircc-toolchain limine nirmala-kernel nirmala-tests devel base; do
     emit "$p"
 done
 : > "$OUT/base/MANIFESTS"
-for p in nirmala-base nirmala-libc nirmala-core sbase-bin bsdtools-bin dash-bin gzip-bin awk-bin wget curl-bin ca-certificates nirpkg nircc-toolchain limine nirmala-kernel; do
+for p in nirmala-base nirmala-libc nirmala-core sbase-bin bsdtools-bin dash-bin oksh-bin gzip-bin awk-bin curl-bin ca-certificates nirpkg nircc-toolchain limine nirmala-kernel; do
     [ -d "$STAGE/$p/payload" ] || continue
     echo "@$p" >> "$OUT/base/MANIFESTS"
     ( cd "$STAGE/$p/payload" && { find . ! -type d | sed 's|^\./||'; find . -type d | sed 's|^\./||; s|^\.$||; /^$/d; s|$|/|'; } | sort ) >> "$OUT/base/MANIFESTS"

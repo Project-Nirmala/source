@@ -40,6 +40,9 @@
 #ifndef WORD_BIT
 #define WORD_BIT 32
 #endif
+#ifndef IOV_MAX
+#define IOV_MAX 16
+#endif
 #ifndef LONG_BIT
 #define LONG_BIT 64
 #endif

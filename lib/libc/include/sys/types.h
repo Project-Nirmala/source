@@ -11,6 +11,8 @@ typedef unsigned long ino_t;
 typedef unsigned long nlink_t;
 typedef long blkcnt_t;
 typedef long blksize_t;
+typedef long suseconds_t;
+typedef long clock_t;
 
 typedef unsigned int uid_t;
 typedef unsigned int gid_t;

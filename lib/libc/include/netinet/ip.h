@@ -1,0 +1,8 @@
+#ifndef _LIBC_NETINET_IP_H
+#define _LIBC_NETINET_IP_H
+
+#define IPTOS_LOWDELAY    0x10
+#define IPTOS_THROUGHPUT  0x08
+#define IPTOS_RELIABILITY 0x04
+
+#endif

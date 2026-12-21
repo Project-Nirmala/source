@@ -28,6 +28,7 @@ struct inst_layout {
 };
 
 typedef void (*inst_progress)(int step, void *ctx);
+typedef void (*inst_status)(const char *line, void *ctx);
 
 extern const char *const inst_step_names[INST_STEPS];
 
@@ -47,6 +48,7 @@ int  inst_power(int off);
 /* Install from network packages (a nirpkg meta package such as "base") instead of the live image. */
 void inst_set_packages(const char *meta, const char *repo_url);
 const char *inst_get_packages(void);
+void inst_set_status(inst_status cb, void *ctx);
 
 int inst_check_system(void);
 int inst_list(struct inst_disk *out, int max);

@@ -67,7 +67,7 @@ static int collect_accounts(struct account *acc)
     memset(acc, 0, sizeof(*acc) * MKROOT_MAX_ACCOUNTS);
     snprintf(acc[0].name, sizeof(acc[0].name), "root");
     snprintf(acc[0].home, sizeof(acc[0].home), "/root");
-    snprintf(acc[0].shell, sizeof(acc[0].shell), "/bin/dash");
+    snprintf(acc[0].shell, sizeof(acc[0].shell), "/bin/oksh");
     printf("\nSet up the administrator account.\n");
     if (ask_password("root", acc[0].password, sizeof(acc[0].password)) < 0)
         return -1;
@@ -86,7 +86,7 @@ static int collect_accounts(struct account *acc)
         return -1;
     snprintf(acc[1].name, sizeof(acc[1].name), "%s", name);
     snprintf(acc[1].home, sizeof(acc[1].home), "/home/%s", name);
-    snprintf(acc[1].shell, sizeof(acc[1].shell), "/bin/dash");
+    snprintf(acc[1].shell, sizeof(acc[1].shell), "/bin/oksh");
     acc[1].uid = acc[1].gid = 1000;
     if (ask_password(name, acc[1].password, sizeof(acc[1].password)) < 0)
         return -1;
@@ -127,6 +127,12 @@ static const char *pkgs_join(const char *extra, char *out, size_t size)
 {
     snprintf(out, size, "base %s", extra);
     return out;
+}
+
+static void status(const char *line, void *ctx)
+{
+    (void)ctx;
+    printf("    %s\n", line);
 }
 
 static void progress(int step, void *ctx)
@@ -219,6 +225,7 @@ int ui_text_run(const char *target)
         return 1;
     }
     inst_config_defaults(&cfg);
+    inst_set_status(status, NULL);
     r = inst_run(target, &lay, acc, (unsigned)nacc, &cfg, progress, NULL, err, sizeof(err));
     memset(acc, 0, sizeof(acc));
     if (r < 0) {

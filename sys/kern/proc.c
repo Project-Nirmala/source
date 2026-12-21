@@ -470,8 +470,11 @@ static _Noreturn void exit_common(int wstatus)
     p->state = P_ZOMBIE;
 
     parent = find_pid(p->ppid);
-    if (parent)
+    if (parent) {
+        if (!parent->pending_sig)
+            parent->pending_sig = 17;
         proc_wakeup(parent);
+    }
     if (wake_init && (parent = find_pid(1)) != NULL)
         proc_wakeup(parent);
     schedule();
@@ -518,7 +521,7 @@ long proc_wait(int pid, int options, int *wstatus)
             return -ECHILD;
         if (options & WNOHANG)
             return 0;
-        if (me->pending_sig)
+        if (me->pending_sig && me->pending_sig != 17)
             return -EINTR;
         proc_wait_on(me);
     }

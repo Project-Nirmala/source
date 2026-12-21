@@ -830,12 +830,6 @@ fetch(const char *url, const char *dest)
 		if (fetch_mode)
 			vmsg("fetching %s", base);
 		st = fetch_mode > 1 ? run(a) : run_quiet(a);
-
-		if (st == 127) {
-			char *w[] = { "wget", "-q", "-O", part, (char *)url, NULL };
-
-			st = run_quiet(w);
-		}
 		rc = st ? -1 : 0;
 	} else if (!strncmp(url, "file://", 7))
 		rc = copy_file(url + 7, part);
@@ -865,8 +859,15 @@ fetch_script(const char *spec, struct entry *e)
 	script = xasprintf("%s/scripts/%s-%s.sh", cachedir, e->repo, name);
 	if (!strcmp(e->sum, "-") && env_on("NIRPKG_REQUIRE_SUMS"))
 		die("%s: repository %s gives no checksum for the build script", name, e->repo);
-	if (fetch(e->url, script))
-		die("cannot fetch build script for %s", name);
+	{
+		int saved = fetch_mode, bad;
+
+		fetch_mode = 2;
+		bad = fetch(e->url, script);
+		fetch_mode = saved;
+		if (bad)
+			die("cannot fetch build script for %s", name);
+	}
 	if (strcmp(e->sum, "-") && (sha256_file(script, sum) || strcmp(sum, e->sum))) {
 		unlink(script);
 		die("checksum mismatch for %s build script", name);

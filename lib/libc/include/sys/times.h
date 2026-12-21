@@ -1,7 +1,7 @@
 #ifndef _LIBC_SYS_TIMES_H
 #define _LIBC_SYS_TIMES_H
 
-typedef long clock_t;
+#include <sys/types.h>
 
 struct tms {
     clock_t tms_utime;

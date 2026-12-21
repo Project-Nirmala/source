@@ -3,7 +3,7 @@ set -e
 LC_ALL=C
 export LC_ALL
 
-PROGS="sbin/init bin/login bin/ls bin/cat bin/echo bin/vi bin/mkdir bin/rmdir bin/rm bin/cp bin/mv bin/touch bin/wc bin/head bin/tail bin/sort bin/uniq bin/grep bin/tee bin/uname bin/sleep bin/true bin/false bin/pwd bin/ptytest bin/fbtest bin/lsblk bin/dd bin/sync bin/gpt bin/fat bin/ping bin/ar bin/clear bin/resize bin/df bin/kill bin/test bin/date bin/reboot bin/id bin/chmod bin/chown bin/loadkeys bin/ttydemo bin/utest bin/selftest bin/swapon bin/mkswap bin/unixtest"
+PROGS="sbin/init bin/login bin/ls bin/cat bin/echo bin/mkdir bin/rmdir bin/rm bin/cp bin/mv bin/touch bin/wc bin/head bin/tail bin/sort bin/uniq bin/grep bin/tee bin/uname bin/sleep bin/true bin/false bin/pwd bin/ptytest bin/fbtest bin/lsblk bin/dd bin/sync bin/gpt bin/fat bin/ping bin/ar bin/clear bin/resize bin/df bin/kill bin/test bin/date bin/reboot bin/id bin/chmod bin/chown bin/loadkeys bin/ttydemo bin/utest bin/selftest bin/swapon bin/mkswap bin/unixtest"
 MPROGS="bin/nirmake bin/nirld bin/nircc bin/niras bin/install"
 ARCH=amd64
 
@@ -127,14 +127,15 @@ take() {
 
 stamp dash
 take bin/dash build/dash/.built build/dash/dash
+stamp oksh
+take bin/oksh build/oksh/.built build/oksh/oksh
 stamp awk
 take bin/awk build/awk/.built build/awk/awk
 stamp gzip bin/gzip/gzip.c
 take bin/gzip build/gzip/.built build/gzip/gzip
-stamp wget bin/wget/wget.c
-take bin/wget build/wget/.built build/wget/wget
-stamp curl "scripts/curl/curl_config.h build/wget/.built" '"$$PWD/build/wget/bearssl"'
-ENV_CURL='BSSL_A="$$PWD/build/wget/libbearssl.a"'
+stamp bearssl
+stamp curl "scripts/curl/curl_config.h build/bearssl/.built" '"$$PWD/build/bearssl/bearssl"'
+ENV_CURL='BSSL_A="$$PWD/build/bearssl/libbearssl.a"'
 sed "s|\$(Q)\(.*scripts/build-curl.sh\)|\$(Q)$ENV_CURL \1|" "$BODY" > "$BODY.tmp"
 mv "$BODY.tmp" "$BODY"
 take bin/curl build/curl/.built build/curl/curl-bin

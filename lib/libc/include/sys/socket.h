@@ -18,6 +18,7 @@
 #define SOCK_NONBLOCK 04000
 #define SOCK_CLOEXEC  02000000
 #define SOL_SOCKET  1
+#define SOL_TCP     6
 #define SO_REUSEADDR 2
 #define SO_TYPE     3
 #define SO_BROADCAST 6

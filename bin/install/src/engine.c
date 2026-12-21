@@ -28,6 +28,30 @@ const char *const inst_step_names[INST_STEPS] = {
 #define IMG_LOG "/tmp/nirmala-install.log"
 
 static char pkg_meta[256], pkg_repo[256];
+static inst_status status_cb;
+static void *status_ctx;
+
+void inst_set_status(inst_status cb, void *ctx)
+{
+    status_cb = cb;
+    status_ctx = ctx;
+}
+
+static void status_line(char *line)
+{
+    char *p = line;
+    size_t n;
+
+    while (*p == ' ' || *p == '\t')
+        p++;
+    n = strlen(p);
+    while (n && (p[n - 1] == ' ' || p[n - 1] == '\t'))
+        p[--n] = 0;
+    if (!n || (*p >= '0' && *p <= '9') || strstr(p, "Dload") || strstr(p, "Xferd"))
+        return;
+    if (status_cb)
+        status_cb(p, status_ctx);
+}
 
 void inst_set_packages(const char *meta, const char *repo_url)
 {
@@ -45,7 +69,9 @@ const char *inst_get_packages(void)
 static int fetch_image(char *err, size_t errsz)
 {
     char list[sizeof(pkg_meta)], *argv[40], *q;
-    int st = 0, n = 0;
+    int st = 0, n = 0, pfd[2], logfd, len = 0;
+    char buf[512], ln[256];
+    ssize_t r;
     pid_t pid;
 
     snprintf(list, sizeof(list), "%s", pkg_meta);
@@ -64,19 +90,27 @@ static int fetch_image(char *err, size_t errsz)
             *q++ = 0;
     }
     argv[n] = NULL;
+    if (pipe(pfd) < 0) {
+        snprintf(err, errsz, "Cannot start the package manager.");
+        return -1;
+    }
+    logfd = open(IMG_LOG, O_WRONLY | O_CREAT | O_TRUNC, 0600);
     pid = fork();
     if (pid < 0) {
+        close(pfd[0]);
+        close(pfd[1]);
+        if (logfd >= 0)
+            close(logfd);
         snprintf(err, errsz, "Cannot start the package manager.");
         return -1;
     }
     if (pid == 0) {
-        int log = open(IMG_LOG, O_WRONLY | O_CREAT | O_TRUNC, 0600);
-
-        if (log >= 0) {
-            dup2(log, 1);
-            dup2(log, 2);
-            close(log);
-        }
+        dup2(pfd[1], 1);
+        dup2(pfd[1], 2);
+        close(pfd[0]);
+        close(pfd[1]);
+        if (logfd >= 0)
+            close(logfd);
         close(0);
         open("/dev/null", O_RDONLY);
         setenv("NIRPKG_NOCACHE", "1", 1);
@@ -85,6 +119,26 @@ static int fetch_image(char *err, size_t errsz)
         execv("/usr/bin/pkg", argv);
         _exit(127);
     }
+    close(pfd[1]);
+    while ((r = read(pfd[0], buf, sizeof(buf))) > 0) {
+        ssize_t i;
+
+        if (logfd >= 0)
+            write(logfd, buf, (size_t)r);
+        for (i = 0; i < r; i++) {
+            if (buf[i] == '\n' || buf[i] == '\r') {
+                ln[len] = 0;
+                if (len)
+                    status_line(ln);
+                len = 0;
+            } else if (len < (int)sizeof(ln) - 1) {
+                ln[len++] = buf[i];
+            }
+        }
+    }
+    close(pfd[0]);
+    if (logfd >= 0)
+        close(logfd);
     if (waitpid(pid, &st, 0) < 0 || !WIFEXITED(st) || WEXITSTATUS(st) != 0) {
         snprintf(err, errsz, "Cannot download the packages (see %s). Check the network and the repository.", IMG_LOG);
         return -1;
