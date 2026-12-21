@@ -3,7 +3,7 @@ pkgver=0.5.12
 pkgrel=1
 pkgdesc="The dash shell built from source"
 depends="devel"
-source="http://archive.ubuntu.com/ubuntu/pool/main/d/dash/dash_0.5.12.orig.tar.gz dist/dash-nirmala-0.5.12.tar.gz"
+source="dist/dash-0.5.12.tar.gz dist/dash-nirmala-0.5.12.tar.gz"
 sha256="6a474ac46e8b0b32916c4c60df694c82058d3297d8b385b74508030ca4a8f28a 2582e8fbd37b063f621b1e1aedd7f10cf6638a8569f8c9ae57ab7d7fa08db49d"
 
 pcc() {

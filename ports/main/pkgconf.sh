@@ -3,7 +3,7 @@ pkgver=2.3.0
 pkgrel=1
 pkgdesc="pkgconf (lite) pkg-config implementation built from source"
 depends="devel"
-source="https://github.com/pkgconf/pkgconf/archive/refs/tags/pkgconf-2.3.0.tar.gz"
+source="dist/pkgconf-2.3.0.tar.gz"
 sha256="0ee103cd390c3ee0e77a7a1c71dcb79a50a426fa2a648f6d07f2678c23adc5e3"
 
 pcc() {

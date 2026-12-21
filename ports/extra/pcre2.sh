@@ -3,7 +3,7 @@ pkgver=10.44
 pkgrel=1
 pkgdesc="PCRE2 library (static, 8-bit) and pcre2grep built from source"
 depends="devel"
-source="https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.44/pcre2-10.44.tar.gz"
+source="dist/pcre2-10.44.tar.gz"
 sha256="86b9cb0aa3bcb7994faa88018292bc704cdbb708e785f7c74352ff6ea7d3175b"
 
 pcc() {

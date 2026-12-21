@@ -3,7 +3,7 @@ pkgver=1.1.3
 pkgrel=1
 pkgdesc="X Display Manager Control Protocol library"
 depends="devel xorgproto"
-source="http://archive.ubuntu.com/ubuntu/pool/main/libx/libxdmcp/libxdmcp_1.1.3.orig.tar.gz"
+source="dist/libxdmcp-1.1.3.tar.gz"
 sha256="2ef9653d32e09d1bf1b837d0e0311024979653fe755ad3aaada8db1aa6ea180c"
 
 pcc() {

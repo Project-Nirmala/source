@@ -3,7 +3,7 @@ pkgver=2.47.1
 pkgrel=1
 pkgdesc="git (local repositories, no network transports) built from source"
 depends="devel zlib"
-source="https://github.com/git/git/archive/refs/tags/v2.47.1.tar.gz dist/git-nirmala-2.47.1.tar.gz"
+source="dist/git-2.47.1.tar.gz dist/git-nirmala-2.47.1.tar.gz"
 sha256="30654cc6c0142fa68050cc7b0ee6a2a65944288b907821781112efaf24293b23 bcb3693739c9b6d764f5bf323dbb7129e15acfc925bc148280d1957387190920"
 
 pcc() {

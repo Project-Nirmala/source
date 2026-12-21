@@ -3,7 +3,7 @@ pkgver=050325
 pkgrel=1
 pkgdesc="Traditional vi and ex (Heirloom ex-vi) with a built-in ANSI termcap"
 depends="devel"
-source="https://github.com/n-t-roff/heirloom-ex-vi/archive/3f1e9786d249d18012600ae21175eb3521579402.tar.gz"
+source="dist/vi-050325.tar.gz"
 sha256="abfe5736f8204d59451b629b7ac10c1143090a2f9b06001edc458394faa4c65d"
 
 pcc() {

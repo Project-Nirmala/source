@@ -3,7 +3,7 @@ pkgver=1.7.18
 pkgrel=1
 pkgdesc="cJSON library (static) built from source"
 depends="devel"
-source="https://github.com/DaveGamble/cJSON/archive/refs/tags/v1.7.18.tar.gz"
+source="dist/cjson-1.7.18.tar.gz"
 sha256="3aa806844a03442c00769b83e99970be70fbef03735ff898f4811dd03b9f5ee5"
 
 pcc() {

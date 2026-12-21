@@ -3,7 +3,7 @@ pkgver=0.9.10
 pkgrel=1
 pkgdesc="X Render extension library"
 depends="devel xorgproto libx11"
-source="http://archive.ubuntu.com/ubuntu/pool/main/libx/libxrender/libxrender_0.9.10.orig.tar.gz"
+source="dist/libxrender-0.9.10.tar.gz"
 sha256="770527cce42500790433df84ec3521e8bf095dfe5079454a92236494ab296adf"
 
 pcc() {

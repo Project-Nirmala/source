@@ -59,16 +59,13 @@ $(INITRD): $(ROOTBINS) $(ROOTETC)
 	$(LOG) "TAR" "$@"
 	@for a in $(ALIASES); do cp -f "$(BUILD)/rootfs/$${a#*:}" "$(BUILD)/rootfs/$${a%%:*}"; done
 	@chmod 600 "$(BUILD)/rootfs/etc/passwd" 2>/dev/null || true
+	@chmod 1777 "$(BUILD)/rootfs/tmp" "$(BUILD)/rootfs/var/tmp"
 	$(Q)tar --format=ustar --sort=name --owner=0 --group=0 --numeric-owner \
 		-cf $@ -C $(BUILD)/rootfs $(TARDIRS)
 
 $(LIMINE)/limine:
 	$(LOG) "LIMINE" "$(LIMINE)"
-	@test -d $(LIMINE) || { rm -rf $(LIMINE).tmp && mkdir -p $(LIMINE).tmp && \
-		curl -fL -o $(LIMINE).tmp/limine.tar.gz \
-		https://codeload.github.com/Limine-Bootloader/Limine/tar.gz/refs/heads/$(LIMINE_BRANCH) && \
-		tar xzf $(LIMINE).tmp/limine.tar.gz -C $(LIMINE).tmp --strip-components=1 && \
-		rm $(LIMINE).tmp/limine.tar.gz && mv $(LIMINE).tmp $(LIMINE); }
+	@test -f $(LIMINE)/limine.c || { echo "vendored limine missing in $(LIMINE)" >&2; exit 1; }
 	$(Q)cd $(LIMINE) && $(MAKE)
 
 limine: $(LIMINE)/limine
@@ -82,7 +79,6 @@ $(ISO): $(KERNEL) $(INITRD) boot/limine.conf $(AUTOCONF) $(LIMINE)/limine
 	$(Q)cp $(KERNEL) $(BUILD)/iso/boot/nirmala
 	$(Q)cp $(INITRD) $(BUILD)/iso/boot/initrd.tar
 	$(Q)sed -e 's/^timeout:.*/timeout: $(BOOT_TIMEOUT)/' \
-		-e 's|^\([[:space:]]*cmdline:.*\)|\1 cols=$(COLS) rows=$(ROWS)|' \
 		-e 's|@CMDLINE@|$(CMDLINE)|' \
 		boot/limine.conf > $(BUILD)/iso/boot/limine/limine.conf
 	$(Q)cp $(LIMINE)/limine-bios.sys $(LIMINE)/limine-bios-cd.bin \
@@ -109,13 +105,17 @@ run: $(ISO) $(DISKDEP)
 
 run-gui: $(ISO) $(DISKDEP)
 	$(LOG) "QEMU" "$(ISO)"
-	$(Q)$(QEMU) -M q35 -m $(QEMU_MEM) -cdrom $(ISO) $(QEMUCON) $(QEMUDISK) $(QEMUNET) -no-reboot -no-shutdown
+	$(Q)$(QEMU) -M q35 -m $(QEMU_MEM) -smp $(QEMU_SMP) -cdrom $(ISO) $(QEMUCON) $(QEMUDISK) $(QEMUNET) -no-reboot -no-shutdown
 
 debug: $(ISO) $(DISKDEP)
 	$(LOG) "DEBUG" "$(ISO)"
 	$(Q)$(QEMU) $(QEMUFLAGS) -s -S -d int,cpu_reset
 
 test: $(KERNEL) $(INITRD)
+	$(LOG) "TEST" "mkroot_test"
+	$(Q)$(HOSTCC) $(HOSTFLAGS) -idirafter lib/libc/include -DLEMON_HOST_TEST tests/mkroot_test.c bin/install/src/mkroot.c \
+		sys/fs/lemon_core.c lib/libdisk/gpt.c -o $(BUILD)/mkroot_test
+	$(Q)$(BUILD)/mkroot_test
 	$(LOG) "TEST" "lemon_test"
 	$(Q)$(HOSTCC) $(HOSTFLAGS) -DLEMON_HOST_TEST tests/lemon_test.c sys/fs/lemon_core.c -o $(BUILD)/lemon_test
 	$(Q)$(BUILD)/lemon_test
@@ -129,6 +129,6 @@ build/rootfs/usr/share/limine/BOOTX64.EFI: $(LIMINE)/limine
 
 repo: iso
 	$(LOG) "REPO" "$(BUILD)/repo"
-	$(Q)scripts/mkrepo.sh . $(BUILD) $(BUILD)/repo
+	$(Q)scripts/repo/mkrepo.sh . $(BUILD) $(BUILD)/repo
 
 .PHONY: repo

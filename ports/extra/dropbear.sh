@@ -3,7 +3,7 @@ pkgver=2025.88
 pkgrel=1
 pkgdesc="Dropbear SSH server, client (dbclient) and dropbearkey built from source"
 depends="devel"
-source="https://github.com/mkj/dropbear/archive/refs/tags/DROPBEAR_2025.88.tar.gz"
+source="dist/dropbear-2025.88.tar.gz"
 sha256="93ebe1294ee3203d3bf548c78d51bde9494d3f24de64eaec380a2620f0431f20"
 
 pcc() {

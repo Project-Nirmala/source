@@ -3,7 +3,7 @@ pkgver=1.3.4
 pkgrel=1
 pkgdesc="X11 miscellaneous extension library"
 depends="devel xorgproto libx11"
-source="http://archive.ubuntu.com/ubuntu/pool/main/libx/libxext/libxext_1.3.4.orig.tar.gz"
+source="dist/libxext-1.3.4.tar.gz"
 sha256="8ef0789f282826661ff40a8eef22430378516ac580167da35cc948be9041aac1"
 
 pcc() {

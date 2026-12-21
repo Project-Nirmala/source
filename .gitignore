@@ -1,5 +1,5 @@
-build/
-limine/
+/build/
+limine/limine
 disk.img
 config.h
 config.mk

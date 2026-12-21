@@ -3,7 +3,7 @@ pkgver=1.10.0
 pkgrel=1
 pkgdesc="lz4 compressor and liblz4 (static) built from source"
 depends="devel"
-source="https://github.com/lz4/lz4/releases/download/v1.10.0/lz4-1.10.0.tar.gz"
+source="dist/lz4-1.10.0.tar.gz"
 sha256="537512904744b35e232912055ccf8ec66d768639ff3abe5788d90d792ec5f48b"
 
 pcc() {

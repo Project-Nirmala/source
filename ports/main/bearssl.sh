@@ -3,7 +3,7 @@ pkgver=0.6
 pkgrel=1
 pkgdesc="BearSSL TLS library (static) built from source"
 depends="devel"
-source="https://github.com/unkaktus/bearssl/archive/6a1dab03beac9a324fdaed36ffdeb5081ac64b9a.tar.gz dist/bearssl-nirmala-6a1dab0.tar.gz"
+source="dist/bearssl-0.6.tar.gz dist/bearssl-nirmala-6a1dab0.tar.gz"
 sha256="36b94932abd0acbd6100174afbd2ce9df89d92efc56767d9eae8ac5d770d5b8b 66121035351529e012d30b34b1e1dba13cb5a6901d98d221b35ac1927c6af0e5"
 
 pcc() {

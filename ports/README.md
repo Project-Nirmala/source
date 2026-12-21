@@ -58,7 +58,7 @@ repositories and list the sha256 of every build script in `APPINDEX`
 
 ## Base system repository
 
-`make repo` runs `scripts/mkrepo.sh`, which splits the built root filesystem into
+`make repo` runs `scripts/repo/mkrepo.sh`, which splits the built root filesystem into
 binary packages (`nirmala-libc`, `nirmala-core`, `sbase-bin`, `dash-bin`, `curl-bin`, `pkg`,
 `limine`, `nirmala-kernel`, ...) plus a meta package `base`, and writes
 `build/repo/{APPINDEX,base/*.sh,dist/*.tar.gz}`. Serve that directory over HTTP(S)
@@ -77,7 +77,7 @@ optional ports (`tree`, `lua`, `xxhash`, `brotli`, `cjson`, `pcre2`, `expat`, `d
 
 ## Repository
 
-`make repo` (scripts/mkrepo.sh) builds the binary packages and merges this directory into
+`make repo` (scripts/repo/mkrepo.sh) builds the binary packages and merges this directory into
 `build/repo`: `main/`, `extra/` and `dist/` are copied and the entries of this `APPINDEX` are appended
 to the generated one, so `build/repo` is a single repository holding both. Host `build/repo` and point
 `APPINDEX_URL` at its `APPINDEX`. A port name that clashes with a base package aborts the merge.

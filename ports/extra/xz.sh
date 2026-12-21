@@ -3,7 +3,7 @@ pkgver=5.8.1
 pkgrel=1
 pkgdesc="xz, unxz, xzcat and liblzma (static) built from source"
 depends="devel"
-source="https://github.com/tukaani-project/xz/releases/download/v5.8.1/xz-5.8.1.tar.gz"
+source="dist/xz-5.8.1.tar.gz"
 sha256="507825b599356c10dca1cd720c9d0d0c9d5400b9de300af00e4d1ea150795543"
 
 pcc() {

@@ -3,7 +3,7 @@ pkgver=1.3.1
 pkgrel=1
 pkgdesc="zlib compression library (static) built from source"
 depends="devel"
-source="https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz"
+source="dist/zlib-1.3.1.tar.gz"
 sha256="9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23"
 
 pcc() {
