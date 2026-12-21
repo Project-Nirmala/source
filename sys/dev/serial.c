@@ -18,21 +18,31 @@ void serial_init(void)
     outb(COM1 + 4, 0x0B);
 }
 
+#define TX_FIFO 16
+
+/*
+ * "THR empty" means the whole transmit FIFO is free, so poll once and then
+ * write a FIFO's worth: each port access is a costly exit under a VM.
+ */
+static void serial_raw_putc(char c)
+{
+    static unsigned room;
+
+    if (!room) {
+        while ((inb(COM1 + 5) & 0x20) == 0)
+            ;
+        room = TX_FIFO;
+    }
+    room--;
+    outb(COM1, (uint8_t)c);
+}
+
 void serial_putc(char c)
 {
     if (c == '\n')
         serial_putc('\r');
-    while ((inb(COM1 + 5) & 0x20) == 0)
-        ;
-    outb(COM1, (uint8_t)c);
+    serial_raw_putc(c);
     fbcon_putc(c);
-}
-
-static void serial_raw_putc(char c)
-{
-    while ((inb(COM1 + 5) & 0x20) == 0)
-        ;
-    outb(COM1, (uint8_t)c);
 }
 
 static int probe_state;

@@ -15,6 +15,7 @@ void *kmalloc(size_t n) { return malloc(n); }
 void kfree(void *p) { free(p); }
 void kprintf(const char *f, ...) { (void)f; }
 void panic(const char *f, ...) { (void)f; abort(); }
+void cpu_sfence(void) { }
 
 #define W 640
 #define H 400
@@ -22,7 +23,7 @@ void panic(const char *f, ...) { (void)f; abort(); }
 #define BG 0x00000000u
 static int fails;
 #define T(c, msg) do { if (!(c)) { printf("FAIL: %s (line %d)\n", msg, __LINE__); fails++; } } while (0)
-static void puts_(const char *s) { while (*s) fbcon_putc(*s++); }
+static void puts_(const char *s) { while (*s) fbcon_putc(*s++); fbcon_sync(); }
 
 static int cell_matches(int col, int row, char c, uint32_t fg, uint32_t bg)
 {
@@ -87,10 +88,49 @@ int main(void)
 
     puts_("\x1b[2J\x1b[H");
     for (int i = 0; i < 82; i++) fbcon_putc('a' + i % 26);
+    fbcon_sync();
     T(cell_matches(79, 0, 'a' + 79 % 26, FG, BG) && cell_matches(0, 1, 'a' + 80 % 26, FG, BG) && cell_matches(1, 1, 'a' + 81 % 26, FG, BG), "text wraps at the right edge");
 
     puts_("junk\x1b[?1049h");
     T(cell_blank(0, 0) && cell_blank(0, 1), "ESC[?1049h clears the screen");
+    puts_("full-screen app\x1b[?1049l\x1b[20;1H");
+    T(cell_matches(0, 0, 'a', FG, BG) && cell_matches(2, 1, 'j', FG, BG) && cell_matches(5, 1, 'k', FG, BG), "ESC[?1049l restores the old screen");
+
+    /* scroll region: only rows 2..4 move */
+    puts_("\x1b[2J\x1b[HT\x1b[2;1Ha\r\nb\r\nc\x1b[5;1HB\x1b[2;4r\x1b[4;1H\n\x1b[r\x1b[20;1H");
+    T(cell_matches(0, 0, 'T', FG, BG) && cell_matches(0, 1, 'b', FG, BG) && cell_matches(0, 2, 'c', FG, BG) &&
+      cell_blank(0, 3) && cell_matches(0, 4, 'B', FG, BG), "scroll region leaves other rows alone");
+
+    /* cursor: underline at the current cell only, and it follows movement */
+    puts_("\x1b[2J\x1b[10;10H");
+    T(screen[(9 * 16 + 15) * W + 9 * 8] == 0x00FFFFFFu, "cursor drawn");
+    puts_("\x1b[11;10H");
+    T(screen[(9 * 16 + 15) * W + 9 * 8] == BG && screen[(10 * 16 + 15) * W + 9 * 8] == 0x00FFFFFFu, "cursor moves");
+
+    fbcon_set_pointer(3, 3, true);
+    T(screen[(3 * 16) * W + 3 * 8] != BG, "pointer drawn");
+    fbcon_set_pointer(4, 3, true);
+    T(screen[(3 * 16) * W + 3 * 8] == BG && screen[(3 * 16) * W + 4 * 8] != BG, "pointer moves");
+    fbcon_set_pointer(4, 3, false);
+    fbcon_set_selection(0, 1);
+    T(screen[0] != BG, "selection drawn");
+    puts_("x");
+    T(screen[0] == BG && !fbcon_selection_active(), "output drops the selection");
+
+    /* once the timer runs, bursts are coalesced until the next ticks */
+    fbcon_tick();
+    puts_("\x1b[2J\x1b[H");
+    fbcon_putc('Q');
+    fbcon_flush();
+    T(cell_blank(0, 0), "repaint deferred right after a paint");
+    fbcon_tick();
+    fbcon_tick();
+    T(cell_matches(0, 0, 'Q', FG, BG), "timer tick paints pending output");
+
+    fbcon_gfx(true);
+    memset(screen, 0x5A, W * H * 4);
+    fbcon_gfx(false);
+    T(cell_matches(0, 0, 'Q', FG, BG) && cell_blank(20, 20), "console restored after graphics mode");
 
     puts_("\x1b[2J\x1b[HNirmalaSYS Starting!\r\n[ok] disk: none\r\n");
     dump(3, 36);

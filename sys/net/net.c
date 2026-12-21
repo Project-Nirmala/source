@@ -20,9 +20,10 @@
 #define MSS    1400
 #define RXSZ   16384
 #define DQ     8
-#define NSOCK  32
+#define NSOCK  64
+#define BACKLOG_MAX 16
 
-enum { T_CLOSED, T_SYN, T_EST, T_RST };
+enum { T_CLOSED, T_SYN, T_EST, T_RST, T_LISTEN, T_SYNRCVD };
 enum { S_STREAM = 1, S_DGRAM = 2, S_ICMP = 3 };
 
 struct eth { uint8_t dst[6], src[6]; uint16_t type; };
@@ -67,6 +68,9 @@ struct sock {
     int      so_reuse, so_keepalive, so_broadcast, nodelay;
     uint64_t syn_at;
     uint32_t rcvtmo, sndtmo;
+    struct sock *parent;        /* listener, until accept() takes us */
+    int      backlog, incoming; /* incoming: created by a listener */
+    uint32_t order;             /* accept queue position */
 };
 
 static struct sock socks[NSOCK];
@@ -76,6 +80,7 @@ static int nic, configured;
 static uint16_t ip_id, next_port = 49152;
 static struct { uint32_t ip; uint8_t mac[6]; int ok; } arpc[8];
 static int arp_next;
+static uint32_t accept_seq;
 
 static struct { int active; uint32_t xid, ip, server, mask, gw, dns; int got_offer, got_ack; } dh;
 
@@ -105,7 +110,9 @@ static uint32_t pseudo(uint32_t src, uint32_t dst, uint8_t proto, uint16_t len)
     return (src >> 16) + (src & 0xFFFF) + (dst >> 16) + (dst & 0xFFFF) + proto + len;
 }
 
-#define WAIT(cond, ticks, rv)                                           \
+#define WAIT(cond, ticks, rv) WAIT_(cond, ticks, rv, curproc->pending_sig)
+
+#define WAIT_(cond, ticks, rv, intr)                                    \
     do {                                                                \
         uint64_t _e = pit_ticks() + (uint64_t)(ticks);                  \
         int _k;                                                         \
@@ -119,7 +126,7 @@ static uint32_t pseudo(uint32_t src, uint32_t dst, uint8_t proto, uint16_t len)
             }                                                           \
             if (cond)                                                   \
                 break;                                                  \
-            if (curproc->pending_sig) { (rv) = -EINTR; break; }         \
+            if (intr) { (rv) = -EINTR; break; }                         \
             if (pit_ticks() >= _e) { (rv) = -ETIMEDOUT; break; }        \
             proc_sleep_ticks(1);                                        \
         }                                                               \
@@ -433,6 +440,66 @@ static void tcp_rst(uint32_t src, const struct tcph *in, size_t plen)
     ip_send(P_TCP, src, seg, 20);
 }
 
+/* Release a connection that no file descriptor refers to yet. */
+static void sock_drop(struct sock *s)
+{
+    if (s->rx)
+        kfree(s->rx);
+    memset(s, 0, sizeof(*s));
+}
+
+static void synack_send(struct sock *s)
+{
+    s->snd_nxt = s->snd_una;
+    tcp_out(s, TF_SYN | TF_ACK, NULL, 0, 1);
+    s->snd_nxt = s->snd_una + 1;
+    s->syn_at = pit_ticks() + 100;
+}
+
+static struct sock *find_listener(uint16_t port)
+{
+    int i;
+
+    for (i = 0; i < NSOCK; i++)
+        if (socks[i].used && socks[i].state == T_LISTEN && socks[i].lport == port &&
+            (!socks[i].laddr || socks[i].laddr == my_ip))
+            return &socks[i];
+    return NULL;
+}
+
+static void syn_input(struct sock *l, uint32_t src, const struct tcph *t)
+{
+    struct sock *s;
+    int i, queued = 0;
+
+    for (i = 0; i < NSOCK; i++)
+        if (socks[i].used && socks[i].parent == l)
+            queued++;
+    /* Queue full or out of memory: stay quiet, the peer retries its SYN. */
+    if (queued >= l->backlog || !(s = sock_alloc()))
+        return;
+    s->rx = kmalloc(RXSZ);
+    if (!s->rx) {
+        sock_drop(s);
+        return;
+    }
+    s->type = S_STREAM;
+    s->state = T_SYNRCVD;
+    s->parent = l;
+    s->incoming = 1;
+    s->lport = l->lport;
+    s->raddr = src;
+    s->rport = htons(t->sport);
+    s->rcv_nxt = htonl(t->seq) + 1;
+    s->snd_una = (uint32_t)pit_ticks() * 64000u + 0x1000u;
+    s->so_reuse = l->so_reuse;
+    s->so_keepalive = l->so_keepalive;
+    s->nodelay = l->nodelay;
+    s->rcvtmo = l->rcvtmo;
+    s->sndtmo = l->sndtmo;
+    synack_send(s);
+}
+
 static void tcp_input(uint32_t src, const uint8_t *d, size_t len)
 {
     const struct tcph *t = (const struct tcph *)d;
@@ -455,16 +522,27 @@ static void tcp_input(uint32_t src, const uint8_t *d, size_t len)
     ack = htonl(t->ack);
     for (i = 0; i < NSOCK; i++)
         if (socks[i].used && socks[i].type == S_STREAM && socks[i].state != T_CLOSED &&
+            socks[i].state != T_LISTEN && socks[i].state != T_RST &&
             socks[i].lport == htons(t->dport) && socks[i].rport == htons(t->sport) && socks[i].raddr == src) {
             s = &socks[i];
             break;
         }
     if (!s) {
+        struct sock *l = find_listener(htons(t->dport));
+
+        if (l && (t->flags & (TF_SYN | TF_ACK | TF_RST)) == TF_SYN) {
+            syn_input(l, src, t);
+            return;
+        }
         if (!(t->flags & TF_RST))
             tcp_rst(src, t, plen);
         return;
     }
     if (t->flags & TF_RST) {
+        if (s->parent) {
+            sock_drop(s);
+            return;
+        }
         s->err = s->state == T_SYN ? ECONNREFUSED : ECONNRESET;
         s->state = T_RST;
         return;
@@ -477,6 +555,19 @@ static void tcp_input(uint32_t src, const uint8_t *d, size_t len)
             tcp_out(s, TF_ACK, NULL, 0, 0);
         }
         return;
+    }
+    if (s->state == T_SYNRCVD) {
+        if (t->flags & TF_SYN) {        /* our SYN-ACK got lost */
+            if (seq + 1 == s->rcv_nxt)
+                synack_send(s);
+            return;
+        }
+        if (!(t->flags & TF_ACK) || ack != s->snd_nxt)
+            return;
+        s->snd_una = ack;
+        s->state = T_EST;
+        s->order = ++accept_seq;
+        /* fall through: this segment may already carry data */
     }
     if ((t->flags & TF_ACK) && seq_ge(ack, s->snd_una) && seq_ge(s->snd_nxt, ack))
         s->snd_una = ack;
@@ -595,7 +686,7 @@ static void ip_input(const uint8_t *p, size_t len)
         return;
     if (h->proto == P_UDP)
         udp_input(src, p + hl, tl - hl);
-    else if (h->proto == P_TCP)
+    else if (h->proto == P_TCP && dst == my_ip)
         tcp_input(src, p + hl, tl - hl);
     else if (h->proto == P_ICMP && my_ip)
         icmp_input(src, p + hl, tl - hl);
@@ -621,8 +712,16 @@ static void rx_frame(const uint8_t *f, size_t len)
         return;
     if (htons(e->type) == ETH_ARP)
         arp_input(f + sizeof(*e), len - sizeof(*e));
-    else if (htons(e->type) == ETH_IP)
+    else if (htons(e->type) == ETH_IP) {
+        const struct ip4 *h = (const struct ip4 *)(f + sizeof(*e));
+
+        if (my_ip && len >= sizeof(*e) + sizeof(*h) && htonl(h->dst) == my_ip && h->src) {
+            uint32_t src = htonl(h->src);
+
+            arp_put((src & my_mask) == (my_ip & my_mask) ? src : my_gw, e->src);
+        }
         ip_input(f + sizeof(*e), len - sizeof(*e));
+    }
 }
 
 void net_poll(void)
@@ -716,7 +815,11 @@ static int tcp_xmit(struct sock *s, uint8_t flags, const void *data, size_t len,
         if (syn) {
             WAIT(s->state != T_SYN, tmo, r);
         } else {
-            WAIT(s->err || seq_ge(s->snd_una, s->snd_nxt), tmo, r);
+            /*
+             * Not interruptible: returning EINTR here would make the caller
+             * send the same bytes again under new sequence numbers.
+             */
+            WAIT_(s->err || seq_ge(s->snd_una, s->snd_nxt), tmo, r, 0);
         }
         if (r == -EINTR)
             return r;
@@ -744,6 +847,15 @@ static void syn_send(struct sock *s)
 
 static void sock_tick(struct sock *s)
 {
+    if (s->state == T_SYNRCVD) {
+        if (pit_ticks() >= s->syn_at) {
+            if (++s->syn_tries >= 5)
+                sock_drop(s);
+            else
+                synack_send(s);
+        }
+        return;
+    }
     if (!s->async || s->state != T_SYN || pit_ticks() < s->syn_at)
         return;
     if (s->syn_tries >= 5) {
@@ -752,6 +864,70 @@ static void sock_tick(struct sock *s)
         return;
     }
     syn_send(s);
+}
+
+/* Retransmit or expire half-open children; return the oldest ready one. */
+static struct sock *accept_peek(struct sock *l)
+{
+    struct sock *best = NULL;
+    int i;
+
+    for (i = 0; i < NSOCK; i++) {
+        struct sock *c = &socks[i];
+
+        if (!c->used || c->parent != l)
+            continue;
+        if (c->state == T_SYNRCVD)
+            sock_tick(c);
+        else if (!best || (int32_t)(c->order - best->order) < 0)
+            best = c;
+    }
+    return best;
+}
+
+int sock_listen(struct sock *s, int backlog)
+{
+    int i;
+
+    if (s->type != S_STREAM)
+        return -EOPNOTSUPP;
+    if (s->state != T_CLOSED && s->state != T_LISTEN)
+        return -EINVAL;
+    if (!s->lport)
+        s->lport = port_alloc();
+    for (i = 0; i < NSOCK; i++)
+        if (&socks[i] != s && socks[i].used && socks[i].state == T_LISTEN && socks[i].lport == s->lport)
+            return -EADDRINUSE;
+    s->backlog = backlog < 1 ? 1 : backlog > BACKLOG_MAX ? BACKLOG_MAX : backlog;
+    s->state = T_LISTEN;
+    return 0;
+}
+
+int sock_accept(struct sock *l, struct sock **out)
+{
+    uint64_t end;
+
+    if (l->type != S_STREAM)
+        return -EOPNOTSUPP;
+    end = l->rcvtmo ? pit_ticks() + ms_ticks(l->rcvtmo) : 0;
+    for (;;) {
+        struct sock *c;
+
+        if (!l->used || l->state != T_LISTEN)
+            return -EINVAL;
+        net_poll();
+        c = accept_peek(l);
+        if (c) {
+            c->parent = NULL;
+            *out = c;
+            return 0;
+        }
+        if (l->nonblock || (end && pit_ticks() >= end))
+            return -EAGAIN;
+        if (curproc->pending_sig)
+            return -EINTR;
+        proc_sleep_ticks(1);
+    }
 }
 
 void sock_set_nonblock(struct sock *s, int on)
@@ -779,6 +955,8 @@ int sock_poll(struct sock *s, int events)
         return r;
     }
     switch (s->state) {
+    case T_LISTEN:
+        return accept_peek(s) ? events & POLLIN : 0;
     case T_SYN:
         return 0;
     case T_RST:
@@ -806,7 +984,7 @@ int sock_name(struct sock *s, int peer, uint32_t *addr, uint16_t *port)
         *port = s->rport;
         return 0;
     }
-    *addr = s->lport ? my_ip : 0;
+    *addr = s->state == T_LISTEN || !s->lport ? s->laddr : my_ip;
     *port = s->lport;
     return 0;
 }
@@ -851,6 +1029,7 @@ int sock_getopt(struct sock *s, int level, int opt, int *val)
         case 9:  *val = s->so_keepalive; return 0;
         case 13: *val = 0; return 0;
         case 20: *val = (int)s->rcvtmo; return 0;
+        case 30: *val = s->state == T_LISTEN; return 0;
         case 21: *val = (int)s->sndtmo; return 0;
         default: return -ENOPROTOOPT;
         }
@@ -893,6 +1072,12 @@ void sock_free(struct sock *s)
 {
     int i;
 
+    if (s->state == T_LISTEN)
+        for (i = 0; i < NSOCK; i++)
+            if (socks[i].used && socks[i].parent == s) {
+                tcp_out(&socks[i], TF_RST | TF_ACK, NULL, 0, 0);
+                sock_drop(&socks[i]);
+            }
     if (s->type == S_STREAM && s->state == T_EST && !s->wr_shut)
         tcp_xmit(s, TF_FIN | TF_ACK, NULL, 0, 0, 2, 30);
     s->state = T_CLOSED;
@@ -903,13 +1088,21 @@ void sock_free(struct sock *s)
     memset(s, 0, sizeof(*s));
 }
 
-int sock_bind(struct sock *s, uint16_t port)
+int sock_bind(struct sock *s, uint32_t addr, uint16_t port)
 {
     int i;
 
+    if (s->state != T_CLOSED)
+        return -EINVAL;
+    /* No loopback yet: 127.x is accepted but nothing can reach it. */
+    if (addr && addr != my_ip && (addr >> 24) != 127)
+        return -EADDRNOTAVAIL;
+
     for (i = 0; i < NSOCK; i++)
-        if (socks[i].used && &socks[i] != s && socks[i].type == s->type && socks[i].lport == port && port)
+        if (socks[i].used && &socks[i] != s && socks[i].type == s->type && socks[i].lport == port && port &&
+            !(s->so_reuse && socks[i].incoming))
             return -EADDRINUSE;
+    s->laddr = addr;
     s->lport = port ? port : port_alloc();
     return 0;
 }
@@ -1058,7 +1251,9 @@ long sock_recv(struct sock *s, void *buf, size_t n, uint32_t *addr, uint16_t *po
         if (s->rx_n == 0 && !s->eof && !s->err)
             return -EAGAIN;
     } else {
-        WAIT(s->rx_n > 0 || s->eof || s->err, s->rcvtmo ? ms_ticks(s->rcvtmo) : 6000, r);
+        do {
+            WAIT(s->rx_n > 0 || s->eof || s->err, s->rcvtmo ? ms_ticks(s->rcvtmo) : 6000, r);
+        } while (r == -ETIMEDOUT && !s->rcvtmo);
         if (r == -ETIMEDOUT && s->rcvtmo)
             r = -EAGAIN;
         if (r < 0)

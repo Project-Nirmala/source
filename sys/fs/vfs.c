@@ -183,7 +183,8 @@ int vfs_chattr(struct vnode *vn, int32_t mode, int64_t uid, int64_t gid)
 {
     uint32_t cu = cred_uid();
 
-    if (!vn->fs || !vn->fs->setattr)
+    /* Device nodes with no filesystem (ptys, devfs) live only in memory. */
+    if (vn->fs ? !vn->fs->setattr : vn->type != VCHR)
         return -EPERM;
     if (cu != 0) {
         if (uid != -1 && (uint32_t)uid != vn->uid)
@@ -193,7 +194,15 @@ int vfs_chattr(struct vnode *vn, int32_t mode, int64_t uid, int64_t gid)
         if (gid != -1 && (uint32_t)gid != cred_gid())
             return -EPERM;
     }
-    return vn->fs->setattr(vn, (uint32_t)mode, (uint32_t)uid, (uint32_t)gid);
+    if (vn->fs)
+        return vn->fs->setattr(vn, (uint32_t)mode, (uint32_t)uid, (uint32_t)gid);
+    if (mode != -1)
+        vn->mode = (vn->mode & ~07777u) | ((uint32_t)mode & 07777u);
+    if (uid != -1)
+        vn->uid = (uint32_t)uid;
+    if (gid != -1)
+        vn->gid = (uint32_t)gid;
+    return 0;
 }
 
 static int step(struct vnode *dir, const char *name, struct vnode **out)

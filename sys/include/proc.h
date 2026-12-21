@@ -33,6 +33,7 @@ struct proc {
     char        name[16];
     void       *wchan;
     int         pending_sig;
+    bool        chld_pending;   /* SIGCHLD waiting for a free, unmasked slot */
     uint64_t    sig_handler[32];
     uint64_t    sig_restorer;
     uint64_t    sig_mask;
@@ -123,4 +124,5 @@ extern void isr_return(void);
 extern void syscall_entry(void);
 void syscall_dispatch(struct trapframe *tf);
 
+void sig_promote_chld(struct proc *p);
 #endif

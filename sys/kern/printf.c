@@ -1,5 +1,6 @@
 #include <kern.h>
 #include <serial.h>
+#include <fbcon.h>
 
 static void putc_(char c)
 {
@@ -10,6 +11,7 @@ void kputs(const char *s)
 {
     while (*s)
         putc_(*s++);
+    fbcon_sync();
 }
 
 static void put_num(uint64_t v, unsigned base, bool neg, bool upper,
@@ -131,4 +133,5 @@ void kprintf(const char *fmt, ...)
     va_start(ap, fmt);
     kvprintf(fmt, ap);
     va_end(ap);
+    fbcon_sync();       /* kernel messages reach the screen at once */
 }

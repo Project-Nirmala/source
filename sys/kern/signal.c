@@ -22,14 +22,29 @@ struct sigframe {
     uint64_t mask;
 };
 
+/*
+ * pending_sig holds one signal and makes blocking calls return early, so
+ * SIGCHLD only moves into it when it is free, unmasked and has a handler.
+ */
+void sig_promote_chld(struct proc *p)
+{
+    if (!p->chld_pending || p->pending_sig || (p->sig_mask >> 17) & 1)
+        return;
+    p->chld_pending = false;
+    if (p->sig_handler[17] > 1)
+        p->pending_sig = 17;
+}
+
 int sig_deliver(struct trapframe *tf)
 {
     struct proc *p = curproc;
     struct sigframe f;
     uint64_t base;
-    int sig = p->pending_sig;
+    int sig;
     uint64_t h;
 
+    sig_promote_chld(p);
+    sig = p->pending_sig;
     if (!sig)
         return 0;
     if (sig != SIGKILL_N && sig != SIGSTOP_N && (p->sig_mask >> sig) & 1)

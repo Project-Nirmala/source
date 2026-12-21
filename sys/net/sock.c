@@ -150,34 +150,15 @@ static long get_addr(uint64_t uva, uint64_t len, uint32_t *addr, uint16_t *port)
     return 0;
 }
 
-long sys_socket(uint64_t domain, uint64_t type, uint64_t proto)
+/* Wrap a sock in a file descriptor. Frees the sock on failure. */
+static long sock_install(struct sock *s, uint64_t tflags)
 {
-    struct sock *s;
-    struct vnode *vn;
+    struct vnode *vn = kzalloc(sizeof(*vn));
     struct file *f;
-    long r;
     int fd;
 
-    uint64_t tflags = type & (SOCK_NONBLOCK_FLAG | SOCK_CLOEXEC_FLAG);
-
-    (void)proto;
-    if (domain == 1)
-        return unix_socket(type);
-    if (domain != 2)
-        return -EAFNOSUPPORT;
-    if ((type & ~(uint64_t)(0xF | SOCK_NONBLOCK_FLAG | SOCK_CLOEXEC_FLAG)) != 0)
-        return -EINVAL;
-    if ((type & 0xF) < 1 || (type & 0xF) > 3)
-        return -EPROTONOSUPPORT;
-    r = net_up();
-    if (r < 0)
-        return r;
-    s = sock_new((int)(type & 0xF));
-    vn = kzalloc(sizeof(*vn));
-    if (!s || !vn) {
-        if (s)
-            sock_free(s);
-        kfree(vn);
+    if (!vn) {
+        sock_free(s);
         return -ENOMEM;
     }
     vn->type = VCHR;
@@ -203,6 +184,29 @@ long sys_socket(uint64_t domain, uint64_t type, uint64_t proto)
     else if (tflags & SOCK_CLOEXEC_FLAG)
         curproc->fdflags[fd] = FD_CLOEXEC;
     return fd;
+}
+
+long sys_socket(uint64_t domain, uint64_t type, uint64_t proto)
+{
+    struct sock *s;
+    long r;
+
+    (void)proto;
+    if (domain == 1)
+        return unix_socket(type);
+    if (domain != 2)
+        return -EAFNOSUPPORT;
+    if ((type & ~(uint64_t)(0xF | SOCK_NONBLOCK_FLAG | SOCK_CLOEXEC_FLAG)) != 0)
+        return -EINVAL;
+    if ((type & 0xF) < 1 || (type & 0xF) > 3)
+        return -EPROTONOSUPPORT;
+    r = net_up();
+    if (r < 0)
+        return r;
+    s = sock_new((int)(type & 0xF));
+    if (!s)
+        return -ENOMEM;
+    return sock_install(s, type & (SOCK_NONBLOCK_FLAG | SOCK_CLOEXEC_FLAG));
 }
 
 long sys_connect(uint64_t fd, uint64_t addr_uva, uint64_t len)
@@ -240,7 +244,7 @@ long sys_bind(uint64_t fd, uint64_t addr_uva, uint64_t len)
         return r;
     if (p && p < 1024 && curproc->uid != 0)
         return -EACCES;
-    return sock_bind(s, p);
+    return sock_bind(s, a, p);
 }
 
 long sys_sendto(uint64_t fd, uint64_t buf, uint64_t n, uint64_t flags, uint64_t addr_uva, uint64_t alen)
@@ -453,7 +457,10 @@ long sys_listen(uint64_t fd, uint64_t backlog)
 
     if (uv)
         return unix_listen(uv, backlog);
-    return fd_get((int)fd) ? -EOPNOTSUPP : -EBADF;
+    long e = 0;
+    struct sock *s = get_sock_err(fd, &e);
+
+    return s ? sock_listen(s, (int)backlog) : e;
 }
 
 long sys_accept4(uint64_t fd, uint64_t addr_uva, uint64_t len_uva, uint64_t flags)
@@ -462,7 +469,27 @@ long sys_accept4(uint64_t fd, uint64_t addr_uva, uint64_t len_uva, uint64_t flag
 
     if (uv)
         return unix_accept(uv, addr_uva, len_uva, flags);
-    return fd_get((int)fd) ? -EOPNOTSUPP : -EBADF;
+    long e = 0;
+    struct sock *s = get_sock_err(fd, &e), *c;
+    uint32_t a;
+    uint16_t p;
+
+    if (!s)
+        return e;
+    if (flags & ~(uint64_t)(SOCK_NONBLOCK_FLAG | SOCK_CLOEXEC_FLAG))
+        return -EINVAL;
+    e = sock_accept(s, &c);
+    if (e < 0)
+        return e;
+    if (addr_uva) {
+        sock_name(c, 1, &a, &p);
+        e = put_addr(addr_uva, len_uva, a, p);
+        if (e < 0) {
+            sock_free(c);
+            return e;
+        }
+    }
+    return sock_install(c, flags);
 }
 
 long sys_socketpair(uint64_t domain, uint64_t type, uint64_t proto, uint64_t sv_uva)

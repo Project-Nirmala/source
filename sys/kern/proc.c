@@ -315,6 +315,8 @@ void sched_tick(struct trapframe *tf)
             struct proc *p = ptab[i];
             if (p && p->alarm_tick && now >= p->alarm_tick && p->state != P_ZOMBIE) {
                 p->alarm_tick = 0;
+                if (p->pending_sig == 17)
+                    p->chld_pending = true;
                 p->pending_sig = 14;
                 if (p->state == P_SLEEPING) {
                     p->wchan = NULL;
@@ -336,7 +338,7 @@ void sched_tick(struct trapframe *tf)
         else
             curproc->stime++;
     }
-    if ((tf->cs & 3) && curproc->pending_sig)
+    if ((tf->cs & 3) && (curproc->pending_sig || curproc->chld_pending))
         sig_deliver(tf);
     if (curproc == c->idle) {
         schedule();
@@ -420,6 +422,8 @@ int proc_signal_pgrp(int pgid, int sig)
         struct proc *p = ptab[i];
 
         if (p && p->state != P_ZOMBIE && (p->pgid ? p->pgid : p->pid) == pgid) {
+            if (p->pending_sig == 17)
+                p->chld_pending = true;
             p->pending_sig = sig;
             if (p->state == P_SLEEPING) {
                 p->wchan = NULL;
@@ -438,6 +442,8 @@ int proc_signal(int pid, int sig)
 
     if (!p || p->pid == 0 || p->state == P_ZOMBIE)
         return -1;
+    if (p->pending_sig == 17)
+        p->chld_pending = true;
     p->pending_sig = sig;
     if (p->state == P_SLEEPING) {
         p->wchan = NULL;
@@ -471,8 +477,15 @@ static _Noreturn void exit_common(int wstatus)
 
     parent = find_pid(p->ppid);
     if (parent) {
-        if (!parent->pending_sig)
-            parent->pending_sig = 17;
+        if (parent->sig_handler[17] > 1) {
+            parent->chld_pending = true;
+            sig_promote_chld(parent);
+            if (parent->pending_sig == 17 && parent->state == P_SLEEPING) {
+                parent->wchan = NULL;
+                parent->state = P_RUNNABLE;
+                smp_kick();
+            }
+        }
         proc_wakeup(parent);
     }
     if (wake_init && (parent = find_pid(1)) != NULL)

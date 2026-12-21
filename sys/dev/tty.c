@@ -320,6 +320,7 @@ long tty_ioctl_on(struct tty *t, uint64_t req, uint64_t arg)
 void tty_input(uint8_t c)
 {
     tty_receive(&console_tty, c);
+    fbcon_flush();
 }
 
 long tty_read(void *buf, size_t n)
@@ -334,6 +335,7 @@ long tty_write(const void *buf, size_t n)
 
     for (i = 0; i < n; i++)
         serial_putc(p[i]);
+    fbcon_flush();
     return (long)n;
 }
 

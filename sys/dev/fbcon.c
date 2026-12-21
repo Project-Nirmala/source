@@ -4,9 +4,15 @@
 #include <kern.h>
 
 #define EARLY_SIZE 4096
+#define FLUSH_TICKS 2           /* repaint at most every 20 ms at HZ=100 */
+
+/* shown[] holds what is on the glass: char, colours and overlay bits. */
+#define K_SEL     (1u << 16)
+#define K_PTR     (1u << 17)
+#define K_CUR     (1u << 18)
+#define K_INVALID 0xFFFFFFFFu
 
 static uint32_t *fb;
-static uint32_t *shadow;
 static uint64_t fb_pa, fb_len;
 static bool gfx;
 static uint32_t  stride;
@@ -14,7 +20,7 @@ static uint32_t  width, height;
 static int       cw = FONT_WIDTH, ch = FONT_HEIGHT, scale = 1;
 static int       cols, rows, cx, cy, saved_cx, saved_cy;
 static uint8_t   rshift, gshift, bshift, rsize, gsize, bsize;
-static bool      ready, cursor_on = true, cursor_drawn, reverse, bold;
+static bool      ready, cursor_on = true, reverse, bold;
 static uint32_t  fg_idx = 7, bg_idx = 0;
 static int       smtop, smbot = -1;
 
@@ -28,11 +34,17 @@ static size_t   early_len;
 #define SEL_COLOR 15
 #define PTR_COLOR 14
 
-static uint8_t *cells;
+static uint8_t  *cells;         /* characters (also read by fbcon_text_copy) */
+static uint8_t  *attrs;         /* fg | bg << 4, one per cell */
+static uint32_t *shown;
+
+static int      dirty_top, dirty_bot = -1;
+static int      cur_row_shown;
+static bool     timer_live;
+static unsigned ticks_since_paint;
 
 static struct {
-    uint32_t *pix;
-    uint8_t  *cells;
+    uint8_t  *cells, *attrs;
     int      cx, cy, top, bot;
     uint32_t fg, bg;
     bool     bold, reverse, on;
@@ -40,12 +52,12 @@ static struct {
 
 static struct {
     int  col, row;
-    bool visible, drawn;
+    bool visible;
 } ptr_ov;
 
 static struct {
     int  start, end;
-    bool active, drawn;
+    bool active;
 } sel_ov;
 
 static const uint8_t palette[16][3] = {
@@ -64,131 +76,156 @@ static uint32_t pack(uint32_t idx)
            (uint32_t)(c[2] >> (8 - bsize)) << bshift;
 }
 
-static uint32_t cur_fg(void)
+static uint8_t cur_attr(void)
 {
-    uint32_t i = fg_idx;
+    uint32_t fg = fg_idx, bg = bg_idx;
 
-    if (bold && i < 8)
-        i += 8;
-    return pack(reverse ? bg_idx : i);
+    if (bold && fg < 8)
+        fg += 8;
+    return (uint8_t)(reverse ? bg | fg << 4 : fg | bg << 4);
 }
 
-static uint32_t cur_bg(void)
+static void damage(int top, int bot)
 {
-    return pack(reverse ? (bold && fg_idx < 8 ? fg_idx + 8 : fg_idx) : bg_idx);
+    if (dirty_bot < dirty_top) {
+        dirty_top = top;
+        dirty_bot = bot;
+        return;
+    }
+    if (top < dirty_top)
+        dirty_top = top;
+    if (bot > dirty_bot)
+        dirty_bot = bot;
 }
 
-static void blit(uint32_t y0, uint32_t y1)
+/* Forget what is on the screen so the next paint redraws every cell. */
+static void invalidate(void)
 {
-    memcpy(fb + (size_t)y0 * stride, shadow + (size_t)y0 * stride,
-           (size_t)(y1 - y0) * stride * 4);
+    memset(shown, 0xFF, (size_t)cols * rows * sizeof(*shown));
+    damage(0, rows - 1);
+}
+
+static void set_cells(size_t at, size_t n, uint8_t c)
+{
+    memset(cells + at, c, n);
+    memset(attrs + at, cur_attr(), n);
 }
 
 static void fill_cells(int x0, int y0, int x1, int y1)
 {
-    uint32_t bg = cur_bg(), y, x, xs, xe;
+    int y;
 
     if (x0 >= x1 || y0 >= y1)
         return;
-    if (cells)
-        for (y = (uint32_t)y0; y < (uint32_t)y1; y++)
-            memset(cells + (size_t)y * cols + x0, ' ', (size_t)(x1 - x0));
-    xs = (uint32_t)x0 * cw;
-    xe = (uint32_t)x1 * cw;
-    for (y = (uint32_t)y0 * ch; y < (uint32_t)y1 * ch; y++) {
-        uint32_t *srow = shadow + (size_t)y * stride;
-        uint32_t *frow = fb + (size_t)y * stride;
-
-        for (x = xs; x < xe; x++)
-            srow[x] = frow[x] = bg;
-    }
+    for (y = y0; y < y1; y++)
+        set_cells((size_t)y * cols + x0, (size_t)(x1 - x0), ' ');
+    damage(y0, y1 - 1);
 }
 
-static void draw_glyph(int col, int row, char c)
+static void put_cell(int col, int row, char c)
 {
-    const uint8_t *g = font8x16[(uint8_t)c >= 0x20 && (uint8_t)c < 0x7F ? (uint8_t)c - 0x20 : '?' - 0x20];
-    uint32_t fgc = cur_fg(), bgc = cur_bg(), y, x, sy, sx;
+    uint8_t u = (uint8_t)c >= 0x20 && (uint8_t)c < 0x7F ? (uint8_t)c : '?';
 
-    if (cells)
-        cells[(size_t)row * cols + col] = (uint8_t)c >= 0x20 && (uint8_t)c < 0x7F ? (uint8_t)c : '?';
+    set_cells((size_t)row * cols + col, 1, u);
+    damage(row, row);
+}
+
+static void paint_cell(int col, int row, uint32_t key)
+{
+    const uint8_t *g = font8x16[(key & 0xFF) - 0x20];
+    uint32_t fgc = pack(key >> 8), bgc = pack(key >> 12);
+    uint32_t mask = 0, cmask = pack(15), line[FONT_WIDTH * 8];
+    uint32_t y, x, sx, sy;
+
+    if (key & K_SEL)
+        mask ^= pack(SEL_COLOR);
+    if (key & K_PTR)
+        mask ^= pack(PTR_COLOR);
     for (y = 0; y < FONT_HEIGHT; y++) {
         uint8_t bits = g[y];
 
-        for (sy = 0; sy < (uint32_t)scale; sy++) {
-            size_t off = (size_t)((uint32_t)row * ch + y * scale + sy) * stride + (uint32_t)col * cw;
-            uint32_t *sp = shadow + off, *fp = fb + off;
+        for (x = 0; x < FONT_WIDTH; x++) {
+            uint32_t v = ((bits & (0x80 >> x)) ? fgc : bgc) ^ mask;
 
-            for (x = 0; x < FONT_WIDTH; x++)
-                for (sx = 0; sx < (uint32_t)scale; sx++)
-                    sp[x * scale + sx] = fp[x * scale + sx] = (bits & (0x80 >> x)) ? fgc : bgc;
+            for (sx = 0; sx < (uint32_t)scale; sx++)
+                line[x * scale + sx] = v;
+        }
+        for (sy = 0; sy < (uint32_t)scale; sy++) {
+            uint32_t py = y * scale + sy;
+            uint32_t *out = fb + (size_t)((uint32_t)row * ch + py) * stride + (uint32_t)col * cw;
+
+            if ((key & K_CUR) && py >= (uint32_t)(ch - 2 * scale)) {
+                for (x = 0; x < (uint32_t)cw; x++)
+                    out[x] = line[x] ^ cmask;
+            } else {
+                memcpy(out, line, (size_t)cw * 4);
+            }
         }
     }
 }
 
-static void toggle_cursor(void)
+/* Bring the screen up to date with cells[], now. */
+void fbcon_sync(void)
 {
-    int col = cx < cols ? cx : cols - 1;
-    uint32_t y, x, mask = pack(15);
+    int col, row, curcol;
 
-    for (y = (uint32_t)(cy + 1) * ch - 2 * scale; y < (uint32_t)(cy + 1) * ch; y++) {
-        size_t off = (size_t)y * stride + (uint32_t)col * cw;
-        uint32_t *sp = shadow + off, *fp = fb + off;
+    if (!ready || gfx)
+        return;
+    curcol = cx < cols ? cx : cols - 1;
+    /* The cursor may have moved without any cell changing. */
+    damage(cur_row_shown, cur_row_shown);
+    damage(cy, cy);
+    for (row = dirty_top; row <= dirty_bot; row++) {
+        for (col = 0; col < cols; col++) {
+            size_t i = (size_t)row * cols + col;
+            uint32_t key = cells[i] | (uint32_t)attrs[i] << 8;
 
-        for (x = 0; x < (uint32_t)cw; x++)
-            sp[x] = fp[x] = sp[x] ^ mask;
+            if (sel_ov.active && (int)i >= sel_ov.start && (int)i <= sel_ov.end)
+                key |= K_SEL;
+            if (ptr_ov.visible && col == ptr_ov.col && row == ptr_ov.row)
+                key |= K_PTR;
+            if (cursor_on && col == curcol && row == cy)
+                key |= K_CUR;
+            if (shown[i] != key) {
+                paint_cell(col, row, key);
+                shown[i] = key;
+            }
+        }
     }
-    cursor_drawn = !cursor_drawn;
+    cur_row_shown = cy;
+    dirty_top = 0;
+    dirty_bot = -1;
+    ticks_since_paint = 0;
+    /*
+     * fb is mapped Write-Combining: writes may sit in the WC buffer
+     * instead of hitting memory right away. sfence drains it so what we
+     * just drew is actually visible before this call returns.
+     */
+    cpu_sfence();
+}
+
+/*
+ * Repaint unless we did so very recently, in which case fbcon_tick() picks
+ * it up. Until the timer is known to run, always repaint.
+ */
+void fbcon_flush(void)
+{
+    if (!timer_live || ticks_since_paint >= FLUSH_TICKS)
+        fbcon_sync();
+}
+
+void fbcon_tick(void)
+{
+    timer_live = true;
+    if (ticks_since_paint < FLUSH_TICKS)
+        ticks_since_paint++;
+    if (dirty_bot >= dirty_top)
+        fbcon_flush();
 }
 
 static int clamp_int(int v, int lo, int hi)
 {
     return v < lo ? lo : v > hi ? hi : v;
-}
-
-static void xor_cell(int col, int row, uint32_t mask)
-{
-    uint32_t y, x;
-
-    for (y = (uint32_t)row * ch; y < (uint32_t)(row + 1) * ch; y++) {
-        size_t off = (size_t)y * stride + (uint32_t)col * cw;
-        uint32_t *sp = shadow + off, *fp = fb + off;
-
-        for (x = 0; x < (uint32_t)cw; x++)
-            sp[x] = fp[x] = sp[x] ^ mask;
-    }
-}
-
-static void xor_selection(void)
-{
-    uint32_t mask = pack(SEL_COLOR);
-    int i;
-
-    for (i = sel_ov.start; i <= sel_ov.end; i++)
-        xor_cell(i % cols, i / cols, mask);
-}
-
-static void overlays_remove(void)
-{
-    if (ptr_ov.drawn) {
-        xor_cell(ptr_ov.col, ptr_ov.row, pack(PTR_COLOR));
-        ptr_ov.drawn = false;
-    }
-    if (sel_ov.drawn) {
-        xor_selection();
-        sel_ov.drawn = false;
-    }
-}
-
-static void overlays_apply(void)
-{
-    if (sel_ov.active && !sel_ov.drawn) {
-        xor_selection();
-        sel_ov.drawn = true;
-    }
-    if (ptr_ov.visible && !ptr_ov.drawn) {
-        xor_cell(ptr_ov.col, ptr_ov.row, pack(PTR_COLOR));
-        ptr_ov.drawn = true;
-    }
 }
 
 static int reg_bot(void)
@@ -198,20 +235,13 @@ static int reg_bot(void)
 
 static void scroll_region(int top, int bot)
 {
-    uint32_t y0 = (uint32_t)top * ch, y1 = (uint32_t)(bot + 1) * ch;
-    uint32_t bg = cur_bg(), y, x;
+    size_t from = (size_t)(top + 1) * cols, to = (size_t)top * cols;
+    size_t n = (size_t)(bot - top) * cols;
 
-    if (cells) {
-        memmove(cells + (size_t)top * cols, cells + (size_t)(top + 1) * cols,
-                (size_t)(bot - top) * cols);
-        memset(cells + (size_t)bot * cols, ' ', (size_t)cols);
-    }
-    memmove(shadow + (size_t)y0 * stride, shadow + (size_t)(y0 + ch) * stride,
-            (size_t)(y1 - y0 - ch) * stride * 4);
-    for (y = y1 - ch; y < y1; y++)
-        for (x = 0; x < width; x++)
-            shadow[(size_t)y * stride + x] = bg;
-    blit(y0, y1);
+    memmove(cells + to, cells + from, n);
+    memmove(attrs + to, attrs + from, n);
+    set_cells((size_t)bot * cols, (size_t)cols, ' ');
+    damage(top, bot);
 }
 
 static void newline(void)
@@ -249,6 +279,7 @@ static void erase_display(int mode)
         fill_cells(0, cy, (cx < cols ? cx : cols - 1) + 1, cy + 1);
     } else {
         fill_cells(0, 0, cols, rows);
+        invalidate();   /* also wipes anything drawn behind our back */
     }
 }
 
@@ -308,16 +339,16 @@ static void alt_enter(void)
         cx = cy = 0;
         return;
     }
-    if (!alt.pix)
-        alt.pix = kzalloc(fb_len);
+    if (!alt.attrs)
+        alt.attrs = kzalloc((size_t)cols * rows);
     if (!alt.cells)
         alt.cells = kzalloc((size_t)cols * rows);
-    if (!alt.pix || !alt.cells) {
+    if (!alt.attrs || !alt.cells) {
         erase_display(2);
         cx = cy = 0;
         return;
     }
-    memcpy(alt.pix, shadow, fb_len);
+    memcpy(alt.attrs, attrs, (size_t)cols * rows);
     memcpy(alt.cells, cells, (size_t)cols * rows);
     alt.cx = cx;
     alt.cy = cy;
@@ -341,9 +372,9 @@ static void alt_leave(void)
 {
     if (!alt.on)
         return;
-    memcpy(shadow, alt.pix, fb_len);
+    memcpy(attrs, alt.attrs, (size_t)cols * rows);
     memcpy(cells, alt.cells, (size_t)cols * rows);
-    blit(0, height);
+    invalidate();
     cx = alt.cx;
     cy = alt.cy;
     smtop = alt.top;
@@ -476,12 +507,13 @@ static void feed(char c)
             cx = 0;
             newline();
         }
-        draw_glyph(cx, cy, c);
+        put_cell(cx, cy, c);
         cx++;
         break;
     }
 }
 
+/* Updates the cells only; callers follow up with fbcon_flush() or _sync(). */
 void fbcon_putc(char c)
 {
     if (gfx)
@@ -491,20 +523,11 @@ void fbcon_putc(char c)
             early[early_len++] = c;
         return;
     }
-    if (cursor_drawn)
-        toggle_cursor();
-    overlays_remove();
-    sel_ov.active = false;
+    if (sel_ov.active) {
+        sel_ov.active = false;
+        damage(0, rows - 1);
+    }
     feed(c);
-    overlays_apply();
-    if (cursor_on)
-        toggle_cursor();
-    /*
-     * fb is mapped Write-Combining: writes may sit in the WC buffer
-     * instead of hitting memory right away. sfence drains it so what we
-     * just drew is actually visible before this call returns.
-     */
-    cpu_sfence();
 }
 
 void fbcon_init(struct limine_framebuffer_response *resp)
@@ -524,9 +547,6 @@ void fbcon_init(struct limine_framebuffer_response *resp)
     fb = vmm_map_mmio_wc(pa, bytes);
     fb_pa = pa;
     fb_len = bytes;
-    shadow = kzalloc(bytes);
-    if (!shadow)
-        return;
     stride = (uint32_t)(f->pitch / 4);
     width = (uint32_t)f->width;
     height = (uint32_t)f->height;
@@ -553,7 +573,18 @@ void fbcon_init(struct limine_framebuffer_response *resp)
     rows = (int)(height / ch);
     cx = cy = 0;
     cells = kzalloc((size_t)cols * rows);
+    attrs = kzalloc((size_t)cols * rows);
+    shown = kzalloc((size_t)cols * rows * sizeof(*shown));
+    if (!cells || !attrs || !shown) {
+        kfree(cells);
+        kfree(attrs);
+        kfree(shown);
+        cells = NULL;
+        return;
+    }
+    memset(fb, 0, bytes);   /* including the margins no cell covers */
     fill_cells(0, 0, cols, rows);
+    invalidate();
     ready = true;
 
     n = early_len;
@@ -561,6 +592,7 @@ void fbcon_init(struct limine_framebuffer_response *resp)
     early_len = 0;
     for (i = 0; i < n; i++)
         fbcon_putc(saved[i]);
+    fbcon_sync();
 }
 
 int fbcon_cols(void)
@@ -605,27 +637,23 @@ size_t fbcon_text_copy(unsigned start, void *dst, size_t len)
 
 void fbcon_set_pointer(int col, int row, bool visible)
 {
-    if (gfx)
+    if (gfx || !fbcon_text_ready())
         return;
-    if (!fbcon_text_ready())
-        return;
-    overlays_remove();
+    damage(ptr_ov.row, ptr_ov.row);
     ptr_ov.col = clamp_int(col, 0, cols - 1);
     ptr_ov.row = clamp_int(row, 0, rows - 1);
     ptr_ov.visible = visible;
-    overlays_apply();
-    cpu_sfence();
+    damage(ptr_ov.row, ptr_ov.row);
+    fbcon_sync();
 }
 
 void fbcon_set_selection(int start, int end)
 {
-    if (gfx)
-        return;
-    int last = cols * rows - 1;
+    int last;
 
-    if (!fbcon_text_ready())
+    if (gfx || !fbcon_text_ready())
         return;
-    overlays_remove();
+    last = cols * rows - 1;
     if (start < 0 || end < start || start > last) {
         sel_ov.active = false;
     } else {
@@ -633,8 +661,8 @@ void fbcon_set_selection(int start, int end)
         sel_ov.end = end > last ? last : end;
         sel_ov.active = true;
     }
-    overlays_apply();
-    cpu_sfence();
+    damage(0, rows - 1);
+    fbcon_sync();
 }
 
 bool fbcon_fbinfo(struct fbcon_fbinfo *o)
@@ -665,12 +693,9 @@ void fbcon_gfx(bool on)
         return;
     }
     gfx = false;
-    cursor_drawn = false;
-    memcpy(fb, shadow, fb_len);
-    overlays_apply();
-    if (cursor_on)
-        toggle_cursor();
-    cpu_sfence();
+    memset(fb, 0, fb_len);
+    invalidate();
+    fbcon_sync();
 }
 
 bool fbcon_gfx_active(void)

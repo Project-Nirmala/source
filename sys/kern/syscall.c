@@ -1095,6 +1095,6 @@ void syscall_dispatch(struct trapframe *tf)
     default:              r = -ENOSYS; break;
     }
     tf->rax = (uint64_t)r;
-    if (curproc->pending_sig)
+    if (curproc->pending_sig || curproc->chld_pending)
         sig_deliver(tf);
 }

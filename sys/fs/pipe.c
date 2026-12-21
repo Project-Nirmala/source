@@ -14,6 +14,7 @@ struct pipe {
     size_t       count;
     int          readers;
     int          writers;
+    bool         rd_nonblock, wr_nonblock;
     struct vnode rd;
     struct vnode wr;
 };
@@ -30,6 +31,8 @@ static long pipe_read(struct vnode *vn, uint64_t off, void *buf, size_t n)
             break;
         if (p->writers == 0)
             return 0;
+        if (p->rd_nonblock)
+            return -EAGAIN;
         if (curproc->pending_sig)
             return -EINTR;
         proc_wait_on(p);
@@ -54,6 +57,8 @@ static long pipe_write(struct vnode *vn, uint64_t off, const void *buf, size_t n
         if (p->readers == 0)
             return done ? (long)done : -EPIPE;
         if (p->count == PIPE_SIZE) {
+            if (p->wr_nonblock)
+                return done ? (long)done : -EAGAIN;
             if (curproc->pending_sig)
                 return done ? (long)done : -EINTR;
             proc_wait_on(p);
@@ -100,11 +105,22 @@ static int pipe_poll(struct vnode *vn, int events)
     return r;
 }
 
+static void pipe_setfl(struct vnode *vn, int flags)
+{
+    struct pipe *p = vn->priv;
+
+    if (vn == &p->rd)
+        p->rd_nonblock = (flags & O_NONBLOCK) != 0;
+    else
+        p->wr_nonblock = (flags & O_NONBLOCK) != 0;
+}
+
 static const struct vnops pipe_ops = {
     .read = pipe_read,
     .write = pipe_write,
     .release = pipe_release,
     .poll = pipe_poll,
+    .setfl = pipe_setfl,
 };
 
 int pipe_create(struct file **rd, struct file **wr)

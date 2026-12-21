@@ -14,6 +14,9 @@ struct limine_framebuffer_response;
 
 void fbcon_init(struct limine_framebuffer_response *resp);
 void fbcon_putc(char c);
+void fbcon_flush(void);
+void fbcon_sync(void);
+void fbcon_tick(void);
 int fbcon_cols(void);
 int fbcon_rows(void);
 bool fbcon_text_ready(void);
