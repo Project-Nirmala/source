@@ -561,6 +561,9 @@ int symlink(const char *target, const char *path)
 
 int mknod(const char *path, mode_t mode, dev_t dev)
 {
+    (void)path;
+    (void)mode;
+    (void)dev;
     errno = ENOSYS;
     return -1;
 }
@@ -579,6 +582,7 @@ int fstatat(int dirfd, const char *path, struct stat *st, int flags)
 
 int utimensat(int dirfd, const char *path, const struct timespec times[2], int flags)
 {
+    (void)flags;
     struct utimbuf u;
 
     char buf[1024];
@@ -667,6 +671,7 @@ int fchown(int fd, uid_t uid, gid_t gid)
 
 int fchownat(int dirfd, const char *path, uid_t uid, gid_t gid, int flags)
 {
+    (void)flags;
     char buf[1024];
     const char *p = atpath(dirfd, path, buf, sizeof(buf));
 
@@ -677,6 +682,7 @@ int fchownat(int dirfd, const char *path, uid_t uid, gid_t gid, int flags)
 
 int faccessat(int dirfd, const char *path, int mode, int flags)
 {
+    (void)flags;
     char buf[1024];
     const char *p = atpath(dirfd, path, buf, sizeof(buf));
 
@@ -798,6 +804,8 @@ __attribute__((weak)) int setegid(gid_t gid)
 
 __attribute__((weak)) int setgroups(size_t n, const gid_t *list)
 {
+    (void)n;
+    (void)list;
     if (geteuid() != 0) {
         errno = EPERM;
         return -1;
@@ -807,6 +815,7 @@ __attribute__((weak)) int setgroups(size_t n, const gid_t *list)
 
 __attribute__((weak)) int nice(int inc)
 {
+    (void)inc;
     return 0;
 }
 

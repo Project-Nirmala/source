@@ -32,7 +32,9 @@
 #define SIGPOLL 29
 #define SIGSYS  31
 #define SIGWINCH 28
+#ifndef NSIG
 #define NSIG    32
+#endif
 
 #define SIG_BLOCK   0
 #define SIG_UNBLOCK 1

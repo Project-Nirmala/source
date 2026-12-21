@@ -201,24 +201,31 @@ unsigned sleep(unsigned sec)
 
 int chroot(const char *path)
 {
+    (void)path;
     errno = ENOSYS;
     return -1;
 }
 
 int clock_settime(int clock, const struct timespec *ts)
 {
+    (void)clock;
+    (void)ts;
     errno = ENOSYS;
     return -1;
 }
 
 int mkfifo(const char *path, mode_t mode)
 {
+    (void)path;
+    (void)mode;
     errno = ENOSYS;
     return -1;
 }
 
 int fchmodat(int dirfd, const char *path, mode_t mode, int flags)
 {
+    (void)dirfd;
+    (void)flags;
     return chmod(path, mode);
 }
 
@@ -365,11 +372,16 @@ struct group *getgrgid(gid_t gid)
 
 int getpriority(int which, int who)
 {
+    (void)which;
+    (void)who;
     return 0;
 }
 
 int setpriority(int which, int who, int prio)
 {
+    (void)which;
+    (void)who;
+    (void)prio;
     errno = ENOSYS;
     return -1;
 }

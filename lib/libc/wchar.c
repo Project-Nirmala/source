@@ -46,6 +46,7 @@ wint_t putwchar(wchar_t wc)
 
 size_t mbrtowc(wchar_t *pwc, const char *s, size_t n, mbstate_t *ps)
 {
+    (void)ps;
     int r;
 
     if (!s)
@@ -60,6 +61,7 @@ size_t mbrtowc(wchar_t *pwc, const char *s, size_t n, mbstate_t *ps)
 
 size_t wcrtomb(char *s, wchar_t wc, mbstate_t *ps)
 {
+    (void)ps;
     int r;
 
     if (!s)
