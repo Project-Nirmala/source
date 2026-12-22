@@ -166,11 +166,19 @@ run_build(const char *runsh, const char *name)
 }
 
 static void
+flatten(char *s)
+{
+	for (; *s; s++)
+		if (*s == '\n' || *s == '\r')
+			*s = ' ';
+}
+
+static void
 build_one(const char *spec, int force)
 {
 	struct entry e;
 	struct recipe r;
-	char *script, *ver, *bin, *meta, *c, *env, *tag, *name = xstrdup(spec), sum[65];
+	char *script, *ver, *bin, *meta, *env, *tag, *name = xstrdup(spec), sum[65];
 	char *pkgdir, *srcdir, *ok, *seen;
 	int resumed = 0;
 
@@ -235,10 +243,11 @@ build_one(const char *spec, int force)
 		if (run_sh("tar -c -C \"$1\" -f - . | gzip -c > \"$2\"", pkgdir, part, "") || rename(part, bin))
 			die("cannot create %s", bin);
 	}
-	for (c = r.depends; *c; c++)
-		if (*c == '\n' || *c == '\r')
-			*c = ' ';
-	meta = xasprintf("pkg=%s\nver=%s\nrepo=%s\nscript=%s\ndepends=%s\n", name, ver, e.repo, script, r.depends);
+	flatten(r.depends);
+	flatten(r.provides);
+	flatten(r.conflicts);
+	meta = xasprintf("pkg=%s\nver=%s\nrepo=%s\nscript=%s\ndepends=%s\nprovides=%s\nconflicts=%s\n", name, ver, e.repo,
+			 script, r.depends, r.provides, r.conflicts);
 	spit(xasprintf("%s.meta", bin), meta);
 	printf("%s %s %s\n", name, ver, bin);
 	fflush(stdout);

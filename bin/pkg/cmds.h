@@ -16,6 +16,7 @@ int cmd_image(int argc, char **argv);
 void adopt_live(void);
 void build_pkg(const char *spec, char **name, char **ver, char **art);
 void drop_artifact(const char *art);
+int dep_blocks_removal(const char *owner, const struct strv *removing);
 void resolve_plan(int missing_only, int n, char **specs, struct strv *out);
 
 #endif

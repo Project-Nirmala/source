@@ -7,7 +7,7 @@
 #include "cmds.h"
 
 static void
-remove_one(const char *pkg, int force)
+remove_one(const char *pkg, int force, const struct strv *removing)
 {
 	char *p = xasprintf("%s/installed", dbdir), *mp, *text, *line, *save = NULL;
 	struct strv entries = { 0 };
@@ -20,21 +20,10 @@ remove_one(const char *pkg, int force)
 		die("not installed: %s", pkg);
 	d = opendir(p);
 	while (d && (e = readdir(d))) {
-		char *dp, *deps;
-		struct strv dv = { 0 };
-
-		if (e->d_name[0] == '.' || !strcmp(e->d_name, pkg))
+		if (e->d_name[0] == '.' || sv_has(removing, e->d_name))
 			continue;
-		dp = xasprintf("%s/%s/depends", p, e->d_name);
-		deps = slurp(dp);
-		if (deps) {
-			sv_split(&dv, deps);
-			if (sv_has(&dv, pkg) && !force)
-				die("%s depends on %s", e->d_name, pkg);
-		}
-		sv_free(&dv);
-		free(deps);
-		free(dp);
+		if (!force && dep_blocks_removal(e->d_name, removing))
+			die("%s depends on %s", e->d_name, pkg);
 	}
 	if (d)
 		closedir(d);
@@ -70,7 +59,8 @@ remove_one(const char *pkg, int force)
 int
 cmd_delete(int argc, char **argv)
 {
-	int i = 1, force = 0;
+	struct strv removing = { 0 };
+	int i = 1, k, force = 0;
 
 	if (argc > 1 && !strcmp(argv[1], "-f")) {
 		force = 1;
@@ -80,7 +70,9 @@ cmd_delete(int argc, char **argv)
 		die("usage: pkg remove <pkg>...");
 	need_root();
 	lock_db();
+	for (k = i; k < argc; k++)
+		sv_add(&removing, argv[k]);
 	for (; i < argc; i++)
-		remove_one(argv[i], force);
+		remove_one(argv[i], force, &removing);
 	return 0;
 }

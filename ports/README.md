@@ -17,6 +17,15 @@ repository.
 Serve the directory over HTTP (`python3 -m http.server 8080`) and point
 `APPINDEX_URL` in `/etc/nirpkg.conf` at it.
 
+## Dependencies
+
+`depends` entries may carry a constraint: `zlib>=1.3`, `libx11=1.8.7`, `lua<5.5`
+(`>=`, `<=`, `=`, `>`, `<`; a version without `-rel` ignores the release).
+`provides` names what a package stands in for (`dash`, or `dash=0.5.12` to
+satisfy versioned dependencies). `conflicts` lists packages that cannot be
+installed together with it. Cycles, missing packages and unmet constraints stop
+the install before anything is built.
+
 ## Build options
 
 A build script can ask the person installing it questions by defining
@@ -72,7 +81,8 @@ extracts the kernel and boot loader; the image is written to the boot partition.
 
 `main/` holds the ports the base system and the toolchain depend on (`dash`, `gzip`, `awk`, `bsdtools`,
 `sbase`, `bearssl`, `curl`, `zlib`, `git`) the compression family (`bzip2`, `zstd`, `lz4`) and build tools (`samurai`, `pkgconf`, `yacc`, `m4`) and `opendoas`. `extra/` holds
-optional ports (`tree`, `lua`, `xxhash`, `brotli`, `cjson`, `pcre2`, `expat`, `dwm`, `dmenu`, `st`). Both are listed in the same
+optional ports (`tree`, `lua`, `xxhash`, `brotli`, `cjson`, `pcre2`, `expat`, `dwm`, `dmenu`, `st`). `extra/gnu/` is the GNU
+collection (`gmake`). Both are listed in the same
 `APPINDEX`; the directory only groups the build scripts.
 
 ## Repository

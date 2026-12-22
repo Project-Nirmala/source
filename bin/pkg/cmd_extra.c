@@ -193,7 +193,8 @@ cmd_repo(int argc, char **argv)
 
 static void
 record(const char *dbroot, const char *name, const char *manifest, const char *ver,
-       const char *depends, const char *script, const char *repo)
+       const char *depends, const char *provides,
+       const char *conflicts, const char *script, const char *repo)
 {
 	char *dir = xasprintf("%s/installed/%s", dbroot, name);
 
@@ -201,6 +202,8 @@ record(const char *dbroot, const char *name, const char *manifest, const char *v
 	spit(xasprintf("%s/manifest", dir), manifest);
 	spit(xasprintf("%s/version", dir), xasprintf("%s\n", ver));
 	spit(xasprintf("%s/depends", dir), xasprintf("%s\n", depends));
+	spit(xasprintf("%s/provides", dir), xasprintf("%s\n", provides));
+	spit(xasprintf("%s/conflicts", dir), xasprintf("%s\n", conflicts));
 	spit(xasprintf("%s/repo", dir), xasprintf("%s\n", repo));
 	copy_file(script, xasprintf("%s/build", dir));
 	free(dir);
@@ -257,6 +260,7 @@ cmd_image(int argc, char **argv)
 			body = t;
 		}
 		record(xasprintf("%s%s", tree, DBDIR), name, body, ver, meta_value(meta, "depends"),
+		       meta_value(meta, "provides"), meta_value(meta, "conflicts"),
 		       meta_value(meta, "script"), meta_value(meta, "repo"));
 		drop_artifact(art);
 		rm_rf(stage);
@@ -294,7 +298,7 @@ adopt_one(const char *name, const char *section)
 			return;
 	script = fetch_script(name, &e);
 	if (!recipe_load(script, &r) && recipe_version(&r))
-		record(dbdir, name, section, recipe_version(&r), r.depends, script, e.repo);
+		record(dbdir, name, section, recipe_version(&r), r.depends, r.provides, r.conflicts, script, e.repo);
 }
 
 void
