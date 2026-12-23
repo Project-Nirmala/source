@@ -22,7 +22,7 @@ pkg_of() {
     etc/nirpkg.conf|usr/bin/pkg|usr/bin/pkgparallel|usr/libexec/pkg/*) echo nirpkg ;;
     etc/ssl/*) echo ca-certificates ;;
     usr/share/limine/*) echo limine ;;
-    lib/ld-nirmala.so.1|lib/libc.so|usr/include/*|usr/lib/crt0.o|usr/lib/libc.a|usr/lib/user.ld) echo nirmala-libc ;;
+    lib/ld-nirmala.so.1|lib/libc.so|usr/include/*|usr/lib/crt0.o|usr/lib/libc.a|usr/lib/libm.a|usr/lib/user.ld) echo nirmala-libc ;;
     lib/libdyn.so|bin/dyntest|bin/selftest|bin/utest|bin/ttydemo|bin/ptytest|usr/share/examples/*) echo nirmala-tests ;;
     usr/lib/nircc/*|bin/cc|bin/nircc|bin/niras|bin/nirld|bin/ld|bin/nirmake|bin/make) echo nircc-toolchain ;;
     bin/dash|bin/sh) echo dash-bin ;;

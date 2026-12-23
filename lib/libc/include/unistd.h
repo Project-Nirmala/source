@@ -81,6 +81,7 @@ int     linkat(int fd1, const char *p1, int fd2, const char *p2, int flags);
 int     chown(const char *path, uid_t uid, gid_t gid);
 int     gethostname(char *name, size_t size);
 int     sethostname(const char *name, size_t size);
+int     getpagesize(void);
 int     setkeymap(const char *name);
 
 extern char *optarg;

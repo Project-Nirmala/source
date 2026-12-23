@@ -21,6 +21,9 @@
 
 static char hostname[65] = "nirmala";
 
+long sys_sysctl(uint64_t name, uint64_t namelen, uint64_t oldp, uint64_t oldlenp,
+                uint64_t newp, uint64_t newlen, char *host);
+
 static void free_strv(char **v)
 {
     int i;
@@ -1061,6 +1064,7 @@ void syscall_dispatch(struct trapframe *tf)
     case SYS_alarm:       r = sys_alarm(tf->rdi); break;
     case SYS_times:       r = sys_times(tf->rdi); break;
     case SYS_uname:       r = sys_uname(tf->rdi); break;
+    case SYS___sysctl:    r = sys_sysctl(tf->rdi, tf->rsi, tf->rdx, tf->r10, tf->r8, tf->r9, hostname); break;
     case SYS_truncate:    r = sys_truncate(tf->rdi, (int64_t)tf->rsi); break;
     case SYS_ftruncate:   r = sys_ftruncate(tf->rdi, (int64_t)tf->rsi); break;
     case SYS_rename:      r = sys_rename(tf->rdi, tf->rsi); break;

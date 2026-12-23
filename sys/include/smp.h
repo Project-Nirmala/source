@@ -23,6 +23,7 @@ bool bkl_frame_needs_lock(const struct trapframe *tf);
 void bkl_release_frame(const struct trapframe *tf);
 
 void smp_init(void);
+int  smp_cpu_count(void);
 void smp_kick(void);           /* wake idle CPUs: a process became runnable */
 void smp_tick_others(void);    /* BSP: forward the timer tick to the APs */
 void smp_halt_others(void);    /* panic: stop every other CPU */

@@ -1,3 +1,4 @@
+#include <smbios.h>
 #include <limine.h>
 #include <kern.h>
 #include <cpu.h>
@@ -84,6 +85,12 @@ void kmain(void)
     kprintf("[ok] vmm: kernel page tables active (CR3=%lx)\n", kernel_pml4);
 
     kheap_init();
+    if (smbios_req.response) {
+        uint64_t a = (uint64_t)(uintptr_t)smbios_req.response->entry_32;
+        uint64_t b = (uint64_t)(uintptr_t)smbios_req.response->entry_64;
+        smbios_init(a >= hhdm_offset ? a - hhdm_offset : a,
+                    b >= hhdm_offset ? b - hhdm_offset : b);
+    }
     kheap_selftest();
     fbcon_init(framebuffer_req.response);
     kprintf("[ok] kheap\n");

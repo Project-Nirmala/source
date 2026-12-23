@@ -4,7 +4,7 @@ LC_ALL=C
 export LC_ALL
 
 PROGS="sbin/init bin/login bin/ls bin/cat bin/echo bin/mkdir bin/rmdir bin/rm bin/cp bin/mv bin/touch bin/wc bin/head bin/tail bin/sort bin/uniq bin/grep bin/tee bin/uname bin/sleep bin/true bin/false bin/pwd bin/ptytest bin/fbtest bin/lsblk bin/dd bin/sync bin/gpt bin/fat bin/ping bin/ar bin/clear bin/resize bin/df bin/kill bin/test bin/date bin/reboot bin/id bin/chmod bin/chown bin/loadkeys bin/ttydemo bin/utest bin/selftest bin/swapon bin/mkswap bin/unixtest"
-MPROGS="bin/nirmake bin/nirld bin/nircc bin/niras bin/install"
+MPROGS="bin/sysctl bin/nirmake bin/nirld bin/nircc bin/niras bin/install"
 ARCH=amd64
 
 SBASE_REPLACE="ls cat echo mkdir rmdir rm cp mv touch wc head tail sort uniq grep tee uname sleep true false pwd kill test date dd sync chmod chown"
@@ -97,6 +97,7 @@ for p in $MPROGS; do
 			continue
 		fi
 		case $p in
+		bin/sysctl) x=' -Wno-error -Ibin/sysctl/compat' ;;
 		bin/nircc) x=' -Wno-error -DNIRCC_GCC_COMPAT' ;;
 		bin/niras|bin/nirld) x=' -Wno-error' ;;
 		*) x= ;;

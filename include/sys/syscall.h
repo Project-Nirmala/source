@@ -99,5 +99,6 @@
 #define SYS_netinfo     400
 #define SYS_netset      401
 #define SYS_setkeymap   402
+#define SYS___sysctl    403
 
 #endif

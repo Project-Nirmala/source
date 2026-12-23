@@ -407,3 +407,8 @@ int linkat(int fd1, const char *p1, int fd2, const char *p2, int flags)
     }
     return link(p1, p2);
 }
+
+int getpagesize(void)
+{
+    return 4096;
+}

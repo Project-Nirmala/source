@@ -1,6 +1,6 @@
 pkgname=links
 pkgver=2.8
-pkgrel=1
+pkgrel=2
 pkgdesc="Links, a text-mode (terminal only, no SSL) web, ftp and gopher browser"
 depends="devel zlib bzip2"
 source="https://github.com/wcizmowski/links/archive/fc907dd7d0af86aaa9952e5e5f650f78bdf9e9c1.tar.gz"
@@ -82,6 +82,24 @@ build() {
 #define HAVE_INET_NTOP 1
 #define HAVE_INET_PTON 1
 #define HAVE_STRERROR 1
+#define HAVE_RAISE 1
+#define HAVE_STRTOL 1
+#define HAVE_STRTOUL 1
+#define HAVE_STRTOD 1
+#define HAVE_MEMCPY 1
+#define HAVE_MEMMOVE 1
+#define HAVE_MEMSET 1
+#define HAVE_MEMCMP 1
+#define HAVE_STRLEN 1
+#define HAVE_STRCMP 1
+#define HAVE_STRNCMP 1
+#define HAVE_STRCHR 1
+#define HAVE_STRSTR 1
+#define HAVE_STRCPY 1
+#define HAVE_STRRCHR 1
+#define HAVE_MEMCHR 1
+#define HAVE_STRCSPN 1
+#define HAVE_STRDUP 1
 EOF
     DEFS="-DHAVE_CONFIG_H -O2 -D_DEFAULT_SOURCE -D_XOPEN_SOURCE=700"
     SRCS=

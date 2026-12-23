@@ -5,7 +5,7 @@ include build/rules.mk
 
 ALIASES = bin/sh:bin/dash bin/ksh:bin/oksh bin/ranlib:bin/ar bin/gunzip:bin/gzip bin/zcat:bin/gzip bin/make:bin/nirmake bin/ld:bin/nirld bin/[:bin/test bin/poweroff:bin/reboot bin/halt:bin/reboot bin/swapoff:bin/swapon
 ROOTETC = $(ROOTCOPY) build/rootfs/usr/share/doc/LICENSE \
-          build/rootfs/usr/lib/crt0.o build/rootfs/usr/lib/libc.a \
+          build/rootfs/usr/lib/crt0.o build/rootfs/usr/lib/libc.a build/rootfs/usr/lib/libm.a \
           build/rootfs/usr/share/examples/hello/hello.o build/rootfs/usr/include/.installed \
           build/rootfs/usr/share/limine/BOOTX64.EFI \
           build/rootfs/usr/lib/nircc/include/.installed
@@ -35,6 +35,11 @@ build/rootfs/usr/lib/libc.a: $(LIBC_A)
 	$(LOG) "CP" "$@"
 	@mkdir -p build/rootfs/usr/lib/
 	$(Q)cp $(LIBC_A) $@
+
+build/rootfs/usr/lib/libm.a:
+	$(LOG) "AR" "$@"
+	@mkdir -p build/rootfs/usr/lib/
+	$(Q)printf '!<arch>\n' > $@
 
 build/rootfs/usr/share/examples/hello/hello.o: rootfs/usr/share/examples/hello/hello.c $(AUTOCONF)
 	$(LOG) "CC" "$@"

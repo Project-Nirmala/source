@@ -10,6 +10,10 @@ volatile struct limine_rsdp_request rsdp_req = {
     .id = LIMINE_RSDP_REQUEST_ID, .revision = 0, .response = 0
 };
 
+volatile struct limine_smbios_request smbios_req = {
+    .id = LIMINE_SMBIOS_REQUEST_ID, .revision = 0, .response = 0
+};
+
 volatile struct limine_executable_address_request exec_req = {
     .id = LIMINE_EXECUTABLE_ADDRESS_REQUEST_ID, .revision = 0, .response = 0
 };

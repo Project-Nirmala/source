@@ -207,3 +207,8 @@ void smp_init(void)
         devfs_add_blob("ncpu", ncpu_blob, 3);
     }
 }
+
+int smp_cpu_count(void)
+{
+    return (int)ncpus;
+}
