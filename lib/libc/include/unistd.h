@@ -70,6 +70,11 @@ int     execlp(const char *file, const char *arg0, ...);
 #define _SC_NPROCESSORS_CONF 83
 #define _SC_NPROCESSORS_ONLN 84
 #define _SC_LOGIN_NAME_MAX 71
+
+#define _POSIX_VDISABLE 0
+#define _CS_PATH 1
+size_t confstr(int name, char *buf, size_t len);
+int pause(void);
 long    sysconf(int name);
 int     symlinkat(const char *target, int dirfd, const char *path);
 int     linkat(int fd1, const char *p1, int fd2, const char *p2, int flags);

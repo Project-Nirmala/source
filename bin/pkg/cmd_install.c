@@ -82,7 +82,7 @@ int
 cmd_install(int argc, char **argv)
 {
 	int yes = env_on("NIRPKG_NOCONFIRM"), upgrade = 0, force = 0, i = 1, n;
-	struct strv todo = { 0 }, stale = { 0 };
+	struct strv todo = { 0 };
 	size_t k;
 
 	for (; i < argc && argv[i][0] == '-' && argv[i][1]; i++) {
@@ -111,12 +111,11 @@ cmd_install(int argc, char **argv)
 	}
 	adopt_live();
 	if (upgrade) {
-		upgrade_plan(&stale);
-		if (!stale.n) {
+		upgrade_plan(&todo);
+		if (!todo.n) {
 			msg("everything is up to date");
 			return 0;
 		}
-		resolve_plan(1, (int)stale.n, stale.v, &todo);
 	} else
 		resolve_plan(1, argc - i, argv + i, &todo);
 	{

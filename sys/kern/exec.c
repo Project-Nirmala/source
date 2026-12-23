@@ -204,7 +204,6 @@ void exec_commit(struct proc *p, const struct exec_image *img, struct trapframe 
         }
         p->fdflags[i] = 0;
     }
-    p->sig_mask = 0;
     fpu_reset(proc_fpu(p));
     fpu_restore(proc_fpu(p));
     vmm_switch(img->pml4);

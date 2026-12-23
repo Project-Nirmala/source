@@ -300,7 +300,7 @@ static long mouse_read(struct vnode *vn, uint64_t off, void *buf, size_t n)
     if (!want)
         return -EINVAL;
     while (!ms.count) {
-        if (curproc->pending_sig)
+        if (sig_ready(curproc))
             return -EINTR;
         proc_wait_on(&ms);
     }

@@ -11,6 +11,7 @@ typedef unsigned int wint_t;
 
 #define WEOF ((wint_t)-1)
 
+wint_t btowc(int c);
 size_t  wcslen(const wchar_t *s);
 size_t  wcsnlen(const wchar_t *s, size_t n);
 int     wcscmp(const wchar_t *a, const wchar_t *b);

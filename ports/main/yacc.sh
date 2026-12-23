@@ -3,7 +3,7 @@ pkgver=6.6
 pkgrel=1
 pkgdesc="OpenBSD yacc (oyacc) built from source"
 depends="devel"
-source="dist/yacc-6.6.tar.gz"
+source="https://github.com/ibara/yacc/archive/refs/tags/oyacc-6.6.tar.gz"
 sha256="0e5aac29c393ee451da7cbcd8448017b86c0bacd19e5094efdc8ea65eb9f859d"
 
 pcc() {

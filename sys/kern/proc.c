@@ -240,6 +240,8 @@ long proc_fork(const struct trapframe *tf)
     c->cmask = par->cmask;
     memcpy(c->fdflags, par->fdflags, sizeof(c->fdflags));
     memcpy(c->sig_handler, par->sig_handler, sizeof(c->sig_handler));
+    memcpy(c->sig_sa_mask, par->sig_sa_mask, sizeof(c->sig_sa_mask));
+    memcpy(c->sig_sa_flags, par->sig_sa_flags, sizeof(c->sig_sa_flags));
     c->sig_restorer = par->sig_restorer;
     c->sig_mask = par->sig_mask;
     c->pgid = par->pgid ? par->pgid : par->pid;
@@ -315,14 +317,7 @@ void sched_tick(struct trapframe *tf)
             struct proc *p = ptab[i];
             if (p && p->alarm_tick && now >= p->alarm_tick && p->state != P_ZOMBIE) {
                 p->alarm_tick = 0;
-                if (p->pending_sig == 17)
-                    p->chld_pending = true;
-                p->pending_sig = 14;
-                if (p->state == P_SLEEPING) {
-                    p->wchan = NULL;
-                    p->state = P_RUNNABLE;
-                    woke = true;
-                }
+                sig_post(p, 14);
             }
             if (p && p->state == P_SLEEPING && now >= p->wake_tick) {
                 p->state = P_RUNNABLE;
@@ -338,8 +333,8 @@ void sched_tick(struct trapframe *tf)
         else
             curproc->stime++;
     }
-    if ((tf->cs & 3) && (curproc->pending_sig || curproc->chld_pending))
-        sig_deliver(tf);
+    if ((tf->cs & 3) && curproc->sig_pending)
+        sig_deliver(tf, -1);
     if (curproc == c->idle) {
         schedule();
     } else if ((tf->cs & 3) && ++curproc->slice >= SLICE_TICKS) {
@@ -364,17 +359,23 @@ void proc_yield(void)
 
 void proc_sleep_ticks(uint64_t ticks)
 {
+    if (sig_stop_pending(curproc))
+        return;
     curproc->wake_tick = pit_ticks() + (ticks ? ticks : 1);
     curproc->state = P_SLEEPING;
     schedule();
+    sig_stop_pending(curproc);
 }
 
 void proc_wait_on(void *chan)
 {
+    if (sig_stop_pending(curproc))
+        return;
     curproc->wchan = chan;
     curproc->wake_tick = ~0UL;
     curproc->state = P_SLEEPING;
     schedule();
+    sig_stop_pending(curproc);
 }
 
 void proc_wakeup(void *chan)
@@ -422,14 +423,7 @@ int proc_signal_pgrp(int pgid, int sig)
         struct proc *p = ptab[i];
 
         if (p && p->state != P_ZOMBIE && (p->pgid ? p->pgid : p->pid) == pgid) {
-            if (p->pending_sig == 17)
-                p->chld_pending = true;
-            p->pending_sig = sig;
-            if (p->state == P_SLEEPING) {
-                p->wchan = NULL;
-                p->state = P_RUNNABLE;
-                smp_kick();
-            }
+            sig_post(p, sig);
             n++;
         }
     }
@@ -442,13 +436,53 @@ int proc_signal(int pid, int sig)
 
     if (!p || p->pid == 0 || p->state == P_ZOMBIE)
         return -1;
-    if (p->pending_sig == 17)
-        p->chld_pending = true;
-    p->pending_sig = sig;
-    if (p->state == P_SLEEPING) {
-        p->wchan = NULL;
-        p->state = P_RUNNABLE;
-        smp_kick();
+    sig_post(p, sig);
+    return 0;
+}
+
+static int pgrp_of(const struct proc *p)
+{
+    return p->pgid ? p->pgid : p->pid;
+}
+
+/* POSIX: no member has a parent in another group of the same session. */
+bool proc_pgrp_orphaned(int pgid)
+{
+    int i;
+
+    for (i = 1; i < MAXPROC; i++) {
+        struct proc *p = ptab[i], *par;
+
+        if (!p || p->state == P_ZOMBIE || pgrp_of(p) != pgid || p->ppid <= 1)
+            continue;
+        par = find_pid(p->ppid);
+        if (par && par->state != P_ZOMBIE && par->sid == p->sid && pgrp_of(par) != pgid)
+            return false;
+    }
+    return true;
+}
+
+/*
+ * May the current process read a terminal whose foreground group is fg_pgrp?
+ * 0: yes. 1: it is a background job of that session (SIGTTIN). -EIO: it is
+ * in the background and cannot be stopped.
+ */
+int proc_tty_access(int fg_pgrp)
+{
+    struct proc *me = curproc;
+    int i;
+
+    if (fg_pgrp <= 0 || pgrp_of(me) == fg_pgrp)
+        return 0;
+    for (i = 1; i < MAXPROC; i++) {
+        struct proc *p = ptab[i];
+
+        if (p && p->state != P_ZOMBIE && pgrp_of(p) == fg_pgrp && p->sid == me->sid) {
+            if ((me->sig_mask >> 21) & 1 || me->sig_handler[21] == 1 ||
+                proc_pgrp_orphaned(pgrp_of(me)))
+                return -EIO;
+            return 1;
+        }
     }
     return 0;
 }
@@ -475,17 +509,19 @@ static _Noreturn void exit_common(int wstatus)
     p->wstatus = wstatus;
     p->state = P_ZOMBIE;
 
+    /* stopped jobs that just lost their last outside parent must not hang */
+    for (i = 1; i < MAXPROC; i++) {
+        struct proc *q = ptab[i];
+
+        if (q && q->state == P_STOPPED && proc_pgrp_orphaned(pgrp_of(q))) {
+            sig_post(q, 1);
+            sig_post(q, 18);
+        }
+    }
+
     parent = find_pid(p->ppid);
     if (parent) {
-        if (parent->sig_handler[17] > 1) {
-            parent->chld_pending = true;
-            sig_promote_chld(parent);
-            if (parent->pending_sig == 17 && parent->state == P_SLEEPING) {
-                parent->wchan = NULL;
-                parent->state = P_RUNNABLE;
-                smp_kick();
-            }
-        }
+        sig_post(parent, 17);
         proc_wakeup(parent);
     }
     if (wake_init && (parent = find_pid(1)) != NULL)
@@ -529,12 +565,22 @@ long proc_wait(int pid, int options, int *wstatus)
                 free_proc(p);
                 return cpid;
             }
+            if (p->stop_report && (options & WUNTRACED)) {
+                p->stop_report = false;
+                *wstatus = (p->stop_sig << 8) | 0x7F;
+                return p->pid;
+            }
+            if (p->cont_report && (options & WCONTINUED)) {
+                p->cont_report = false;
+                *wstatus = 0xFFFF;
+                return p->pid;
+            }
         }
         if (!has_child)
             return -ECHILD;
         if (options & WNOHANG)
             return 0;
-        if (me->pending_sig && me->pending_sig != 17)
+        if (sig_ready(me))
             return -EINTR;
         proc_wait_on(me);
     }

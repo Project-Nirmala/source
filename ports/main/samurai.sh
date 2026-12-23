@@ -3,7 +3,7 @@ pkgver=1.2
 pkgrel=1
 pkgdesc="samurai, a ninja-compatible build tool, built from source"
 depends="devel"
-source="dist/samurai-1.2.tar.gz"
+source="https://github.com/michaelforney/samurai/releases/download/1.2/samurai-1.2.tar.gz"
 sha256="3b8cf51548dfc49b7efe035e191ff5e1963ebc4fe8f6064a5eefc5343eaf78a5"
 
 pcc() {

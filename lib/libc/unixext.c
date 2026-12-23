@@ -5,6 +5,7 @@
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
+#include <wctype.h>
 
 clock_t clock(void)
 {
@@ -59,4 +60,33 @@ int getgrouplist(const char *user, gid_t gid, gid_t *groups, int *ngroups)
     groups[0] = gid;
     *ngroups = 1;
     return 1;
+}
+
+static int (*const classes[])(wint_t) = {
+    iswalnum, iswalpha, iswdigit, iswlower, iswprint, iswpunct, iswspace, iswupper
+};
+
+wctype_t wctype(const char *name)
+{
+    static const char *const names[] = {
+        "alnum", "alpha", "digit", "lower", "print", "punct", "space", "upper"
+    };
+    size_t i;
+
+    for (i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+        if (!strcmp(name, names[i]))
+            return (wctype_t)(i + 1);
+    return 0;
+}
+
+int iswctype(wint_t c, wctype_t type)
+{
+    if (!type || type > sizeof(classes) / sizeof(classes[0]))
+        return 0;
+    return classes[type - 1](c);
+}
+
+wint_t btowc(int c)
+{
+    return c >= 0 && c < 0x80 ? (wint_t)c : WEOF;
 }

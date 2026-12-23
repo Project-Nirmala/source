@@ -59,8 +59,12 @@ nvme)
 	;;
 esac
 hostcc=${HOSTCC:-gcc}
-cols=$(tput cols 2>/dev/null || echo 80)
-rows=$(tput lines 2>/dev/null || echo 24)
+
+if tar --version 2>/dev/null | grep -q "GNU tar"; then
+	tarflags="--format=ustar --sort=name --owner=0 --group=0 --numeric-owner"
+else
+	tarflags="--format=ustar --uid 0 --gid 0 --uname root --gname root"
+fi
 
 nodisk=$(pick "${NODISK:-}" "$(cfg NODISK)" "")
 
@@ -79,8 +83,7 @@ nodisk=$(pick "${NODISK:-}" "$(cfg NODISK)" "")
 	printf 'DISK = %s\n' "$disk"
 	printf 'DISKSIZE = %s\n' "$disksize"
 	printf 'HOSTCC = %s\n' "$hostcc"
-	printf 'COLS = %s\n' "$cols"
-	printf 'ROWS = %s\n' "$rows"
+	printf 'TARFLAGS = %s\n' "$tarflags"
 	if [ "${V:-}" = 1 ]; then
 		cat <<'EOF'
 Q =

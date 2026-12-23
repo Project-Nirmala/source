@@ -36,8 +36,8 @@ for f in config.h config.mk; do
 	[ -f "$f" ] || step CP "$f" cp "config.def.${f#config.}" "$f"
 done
 
-sh scripts/build/genconf.sh
-sh scripts/build/genrules.sh
+sh scripts/genconf.sh
+sh scripts/genrules.sh
 
 if "$MAKE_CMD" --version 2>/dev/null | grep -q "GNU Make"; then
 	exec "$MAKE_CMD" --no-print-directory -f mk/main.mk "$GOAL"

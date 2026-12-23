@@ -885,12 +885,12 @@ fetch_script(const char *spec, struct entry *e)
 int
 recipe_load(const char *script, struct recipe *r)
 {
-	char *argv[6], *out, *p, **slot[11];
+	char *argv[6], *out, *p, **slot[9];
 	int i;
 
 	argv[0] = SH;
 	argv[1] = "-c";
-	argv[2] = ". \"$1\" >/dev/null 2>&1; for v in pkgname pkgver pkgrel pkgdesc depends source sha256 choices resume provides conflicts; do "
+	argv[2] = ". \"$1\" >/dev/null 2>&1; for v in pkgname pkgver pkgrel pkgdesc depends source sha256 choices resume; do "
 		  "eval \"printf '%s\\001' \\\"\\${$v:-}\\\"\"; done";
 	argv[3] = "pkg";
 	argv[4] = (char *)script;
@@ -906,10 +906,8 @@ recipe_load(const char *script, struct recipe *r)
 	slot[6] = &r->sha256;
 	slot[7] = &r->choices;
 	slot[8] = &r->resume;
-	slot[9] = &r->provides;
-	slot[10] = &r->conflicts;
 	p = out;
-	for (i = 0; i < 11; i++) {
+	for (i = 0; i < 9; i++) {
 		char *e = strchr(p, '\001');
 
 		if (!e) {

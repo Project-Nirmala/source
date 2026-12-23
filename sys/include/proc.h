@@ -10,8 +10,10 @@
 #define MAXPROC     64
 #define SLICE_TICKS 5
 #define WNOHANG     1
+#define WUNTRACED   2
+#define WCONTINUED  8
 
-enum pstate { P_UNUSED, P_RUNNABLE, P_SLEEPING, P_ZOMBIE };
+enum pstate { P_UNUSED, P_RUNNABLE, P_SLEEPING, P_STOPPED, P_ZOMBIE };
 
 struct proc {
     int         pid;
@@ -32,9 +34,15 @@ struct proc {
     int         wstatus;
     char        name[16];
     void       *wchan;
-    int         pending_sig;
-    bool        chld_pending;   /* SIGCHLD waiting for a free, unmasked slot */
+    uint64_t    sig_pending;    /* bit n set: signal n is waiting */
+    uint64_t    sig_saved_mask; /* mask to put back after sigsuspend/ppoll */
+    bool        sig_restore_mask;
+    int         stop_sig;       /* what stopped us, for WUNTRACED */
+    bool        stop_report;    /* stop not yet collected by the parent */
+    bool        cont_report;    /* same for SIGCONT and WCONTINUED */
     uint64_t    sig_handler[32];
+    uint64_t    sig_sa_mask[32];
+    uint64_t    sig_sa_flags[32];
     uint64_t    sig_restorer;
     uint64_t    sig_mask;
     int         pgid;
@@ -97,7 +105,16 @@ long proc_fork(const struct trapframe *tf);
 struct proc *proc_find(int pid);
 struct proc *proc_slot(int slot);
 int proc_signal_pgrp(int pgid, int sig);
-int sig_deliver(struct trapframe *tf);
+int sig_deliver(struct trapframe *tf, long restart_nr);
+void sig_post(struct proc *p, int sig);
+bool sig_ready(struct proc *p);
+bool sig_stop_pending(struct proc *p);
+bool proc_pgrp_orphaned(int pgid);
+int  proc_tty_access(int fg_pgrp);
+void sig_suspend_mask(struct proc *p, uint64_t mask);
+long sys_sigsuspend(uint64_t mask_uva, uint64_t size);
+long sys_sigpending(uint64_t set_uva, uint64_t size);
+long sys_pause(void);
 long sys_sigaction(uint64_t sig, uint64_t act, uint64_t old, uint64_t size);
 long sys_sigprocmask(uint64_t how, uint64_t set, uint64_t old, uint64_t size);
 long sys_sigreturn(struct trapframe *tf);
@@ -124,5 +141,4 @@ extern void isr_return(void);
 extern void syscall_entry(void);
 void syscall_dispatch(struct trapframe *tf);
 
-void sig_promote_chld(struct proc *p);
 #endif

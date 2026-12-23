@@ -3,7 +3,7 @@ pkgver=8.11.1
 pkgrel=1
 pkgdesc="curl (http, https, file) with BearSSL built from source"
 depends="devel bearssl"
-source="dist/curl-8.11.1.tar.gz dist/curl-nirmala-8.11.1.tar.gz"
+source="https://github.com/curl/curl/releases/download/curl-8_11_1/curl-8.11.1.tar.gz dist/curl-nirmala-8.11.1.tar.gz"
 sha256="a889ac9dbba3644271bd9d1302b5c22a088893719b72be3487bc3d401e5c4e80 49c966b0c7bc41fa8fa63ab33641c400ae934739ce7e9d85c554b5348c79dc9f"
 
 pcc() {

@@ -3,7 +3,7 @@ pkgver=1.0
 pkgrel=1
 pkgdesc="gzip, gunzip and zcat built from source against zlib"
 depends="devel"
-source="dist/gzip-1.0.tar.gz dist/gzip-nirmala-1.0.tar.gz"
+source="https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz dist/gzip-nirmala-1.0.tar.gz"
 sha256="9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23 19add0529725cd38ea653f5d0d64477b5b2e159980f9b23b3552df7945e44b3e"
 
 pcc() {

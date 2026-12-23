@@ -150,7 +150,6 @@ static long get_addr(uint64_t uva, uint64_t len, uint32_t *addr, uint16_t *port)
     return 0;
 }
 
-/* Wrap a sock in a file descriptor. Frees the sock on failure. */
 static long sock_install(struct sock *s, uint64_t tflags)
 {
     struct vnode *vn = kzalloc(sizeof(*vn));

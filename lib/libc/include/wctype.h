@@ -3,6 +3,11 @@
 
 #include <wchar.h>
 
+typedef unsigned long wctype_t;
+
+wctype_t wctype(const char *name);
+int     iswctype(wint_t c, wctype_t type);
+
 int     iswalpha(wint_t c);
 int     iswalnum(wint_t c);
 int     iswdigit(wint_t c);

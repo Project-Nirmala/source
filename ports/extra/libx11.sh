@@ -4,7 +4,7 @@ pkgrel=1
 resume=1
 pkgdesc="Xlib, the X11 client library"
 depends="devel xorgproto xtrans libxcb"
-source="dist/libx11-1.8.7.tar.gz dist/libx11-gen-nirmala-1.8.7.tar.gz"
+source="http://archive.ubuntu.com/ubuntu/pool/main/libx/libx11/libx11_1.8.7.orig.tar.gz dist/libx11-gen-nirmala-1.8.7.tar.gz"
 sha256="793ebebf569f12c864b77401798d38814b51790fce206e01a431e5feb982e20b 2093b66921e65bf287608aed7dd97bfead69076dedca973981d7b26199104945"
 
 build() {

@@ -10,12 +10,22 @@
 #include <sys/resource.h>
 #include <sys/ioctl.h>
 #include <termios.h>
+#include <paths.h>
+#include <sys/syscall.h>
 
 int sigemptyset(sigset_t *s) { *s = 0; return 0; }
 int sigfillset(sigset_t *s) { *s = ~0UL; return 0; }
-int sigaddset(sigset_t *s, int sig) { *s |= 1UL << sig; return 0; }
-int sigdelset(sigset_t *s, int sig) { *s &= ~(1UL << sig); return 0; }
-int sigismember(const sigset_t *s, int sig) { return (*s >> sig) & 1; }
+static int badsig(int sig)
+{
+    if (sig > 0 && sig < NSIG)
+        return 0;
+    errno = EINVAL;
+    return 1;
+}
+
+int sigaddset(sigset_t *s, int sig) { if (badsig(sig)) return -1; *s |= 1UL << sig; return 0; }
+int sigdelset(sigset_t *s, int sig) { if (badsig(sig)) return -1; *s &= ~(1UL << sig); return 0; }
+int sigismember(const sigset_t *s, int sig) { if (badsig(sig)) return -1; return (*s >> sig) & 1; }
 
 struct ksigaction {
     unsigned long handler;
@@ -51,7 +61,7 @@ int sigaction(int sig, const struct sigaction *act, struct sigaction *old)
 
     if (act) {
         k.handler = (unsigned long)act->sa_handler;
-        k.flags = 0;
+        k.flags = (unsigned)act->sa_flags;
         k.restorer = (unsigned long)__sigreturn_tramp;
         k.mask = act->sa_mask;
     }
@@ -60,7 +70,7 @@ int sigaction(int sig, const struct sigaction *act, struct sigaction *old)
     if (old) {
         old->sa_handler = (sighandler_t)o.handler;
         old->sa_mask = o.mask;
-        old->sa_flags = 0;
+        old->sa_flags = (int)o.flags;
     }
     return 0;
 }
@@ -71,7 +81,7 @@ sighandler_t signal(int sig, sighandler_t handler)
 
     a.sa_handler = handler;
     a.sa_mask = 0;
-    a.sa_flags = 0;
+    a.sa_flags = SA_RESTART;   /* BSD semantics, as glibc and musl do */
     if (sigaction(sig, &a, &o) < 0)
         return SIG_ERR;
     return o.sa_handler;
@@ -356,13 +366,44 @@ intmax_t strtoimax(const char *s, char **end, int base)
 
 int sigsuspend(const sigset_t *mask)
 {
-    sigset_t old;
+    return (int)sys4(SYS_rt_sigsuspend, (long)mask, 8, 0, 0);
+}
 
-    sigprocmask(SIG_SETMASK, mask, &old);
-    sched_yield();
-    sigprocmask(SIG_SETMASK, &old, NULL);
-    errno = EINTR;
-    return -1;
+int sigpending(sigset_t *set)
+{
+    return (int)sys4(SYS_rt_sigpending, (long)set, 8, 0, 0);
+}
+
+int pause(void)
+{
+    return (int)sys4(SYS_pause, 0, 0, 0, 0);
+}
+
+void siglongjmp(sigjmp_buf env, int val)
+{
+    if (env[8]) {
+        sigset_t m = (sigset_t)env[9];
+
+        sigprocmask(SIG_SETMASK, &m, NULL);
+    }
+    longjmp(env, val);
+}
+
+size_t confstr(int name, char *buf, size_t len)
+{
+    static const char path[] = _PATH_STDPATH;
+
+    if (name != _CS_PATH) {
+        errno = EINVAL;
+        return 0;
+    }
+    if (buf && len) {
+        size_t n = sizeof(path) < len ? sizeof(path) : len;
+
+        memcpy(buf, path, n - 1);
+        buf[n - 1] = 0;
+    }
+    return sizeof(path);
 }
 
 pid_t wait3(int *status, int options, void *usage)
@@ -382,6 +423,11 @@ uintmax_t strtoumax(const char *s, char **end, int base)
 long sysconf(int name)
 {
     switch (name) {
+    case _SC_ARG_MAX:
+        /* callers keep 4 KiB back; the rest cannot exceed the kernel's 4096 arguments */
+        return 12288;
+    case _SC_LOGIN_NAME_MAX:
+        return 256;
     case _SC_CLK_TCK:
         return 100;
     case _SC_OPEN_MAX:

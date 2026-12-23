@@ -3,12 +3,15 @@
 
 #include <sys/types.h>
 
-#define WNOHANG 1
+#define WNOHANG    1
+#define WCONTINUED 8
 
 #define WIFEXITED(s)   (((s) & 0x7F) == 0)
 #define WEXITSTATUS(s) (((s) >> 8) & 0xFF)
-#define WIFSIGNALED(s) (((s) & 0x7F) != 0)
+#define WIFSIGNALED(s) (((s) & 0x7F) != 0 && ((s) & 0x7F) != 0x7F)
+#define WIFCONTINUED(s) ((s) == 0xFFFF)
 #define WTERMSIG(s)    ((s) & 0x7F)
+#define WCOREDUMP(s)   ((s) & 0x80)
 
 pid_t waitpid(pid_t pid, int *status, int options);
 pid_t wait(int *status);

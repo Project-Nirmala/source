@@ -3,7 +3,7 @@ pkgver=5.4.7
 pkgrel=1
 pkgdesc="The Lua language and liblua (static) built from source"
 depends="devel"
-source="dist/lua-5.4.7.tar.gz"
+source="https://github.com/lua/lua/archive/refs/tags/v5.4.7.tar.gz"
 sha256="5c39111b3fc4c1c9e56671008955a1730f54a15b95e1f1bd0752b868b929d8e3"
 
 pcc() {

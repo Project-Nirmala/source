@@ -6,12 +6,12 @@ VER=0.5.12
 mkdir -p "$OUT/obj" "$OUT/libc"
 cd "$OUT"
 [ -d dash-$VER ] || {
-    cp "$SRC/ports/dist/dash-0.5.12.tar.gz" dash.tgz
+    cp "$SRC/vendor/dash-0.5.12.tar.gz" dash.tgz
     echo "6a474ac46e8b0b32916c4c60df694c82058d3297d8b385b74508030ca4a8f28a  dash.tgz" | sha256sum -c - >/dev/null
     tar xzf dash.tgz
 }
 [ -f dash-$VER/.nirmala-patched ] || {
-    (cd dash-$VER && patch -p1 < "$SRC/scripts/patches/dash-pwd-prompt.patch" >/dev/null)
+    (cd dash-$VER && patch -p1 < "$SRC/scripts/dash-pwd-prompt.patch" >/dev/null)
     touch dash-$VER/.nirmala-patched
 }
 cd dash-$VER

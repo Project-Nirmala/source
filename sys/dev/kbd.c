@@ -252,7 +252,7 @@ static long kbd_read(struct vnode *vn, uint64_t off, void *buf, size_t n)
     if (!n)
         return 0;
     while (!raw.count) {
-        if (curproc->pending_sig)
+        if (sig_ready(curproc))
             return -EINTR;
         proc_wait_on(&raw);
     }

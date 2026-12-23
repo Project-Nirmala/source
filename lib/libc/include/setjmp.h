@@ -1,12 +1,13 @@
 #ifndef _LIBC_SETJMP_H
 #define _LIBC_SETJMP_H
 
-typedef long jmp_buf[8];
+/* 8 saved registers, then the savemask flag and mask used by sigsetjmp */
+typedef long jmp_buf[10];
 
 int setjmp(jmp_buf env);
 void longjmp(jmp_buf env, int val);
 #define sigjmp_buf jmp_buf
-#define sigsetjmp(e, m) setjmp(e)
-#define siglongjmp(e, v) longjmp(e, v)
+int sigsetjmp(sigjmp_buf env, int savemask);
+void siglongjmp(sigjmp_buf env, int val);
 
 #endif

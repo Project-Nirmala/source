@@ -3,7 +3,7 @@ pkgver=668
 pkgrel=1
 pkgdesc="less pager built from source with a built-in ANSI termcap"
 depends="devel"
-source="dist/less-668.tar.gz"
+source="https://archive.ubuntu.com/ubuntu/pool/main/l/less/less_668.orig.tar.gz"
 sha256="2819f55564d86d542abbecafd82ff61e819a3eec967faa36cd3e68f1596a44b8"
 
 pcc() {

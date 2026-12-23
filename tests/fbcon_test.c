@@ -96,12 +96,10 @@ int main(void)
     puts_("full-screen app\x1b[?1049l\x1b[20;1H");
     T(cell_matches(0, 0, 'a', FG, BG) && cell_matches(2, 1, 'j', FG, BG) && cell_matches(5, 1, 'k', FG, BG), "ESC[?1049l restores the old screen");
 
-    /* scroll region: only rows 2..4 move */
     puts_("\x1b[2J\x1b[HT\x1b[2;1Ha\r\nb\r\nc\x1b[5;1HB\x1b[2;4r\x1b[4;1H\n\x1b[r\x1b[20;1H");
     T(cell_matches(0, 0, 'T', FG, BG) && cell_matches(0, 1, 'b', FG, BG) && cell_matches(0, 2, 'c', FG, BG) &&
       cell_blank(0, 3) && cell_matches(0, 4, 'B', FG, BG), "scroll region leaves other rows alone");
 
-    /* cursor: underline at the current cell only, and it follows movement */
     puts_("\x1b[2J\x1b[10;10H");
     T(screen[(9 * 16 + 15) * W + 9 * 8] == 0x00FFFFFFu, "cursor drawn");
     puts_("\x1b[11;10H");
@@ -117,7 +115,6 @@ int main(void)
     puts_("x");
     T(screen[0] == BG && !fbcon_selection_active(), "output drops the selection");
 
-    /* once the timer runs, bursts are coalesced until the next ticks */
     fbcon_tick();
     puts_("\x1b[2J\x1b[H");
     fbcon_putc('Q');

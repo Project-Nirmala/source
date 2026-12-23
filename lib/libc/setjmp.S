@@ -13,6 +13,21 @@ movq (%rsp), %rdx
 movq %rdx, 56(%rdi)
 xorl %eax, %eax
 ret
+/* must not have its own frame: setjmp has to record our caller's */
+.globl sigsetjmp
+sigsetjmp:
+movslq %esi, %rax
+movq %rax, 64(%rdi)
+testl %esi, %esi
+jz setjmp
+pushq %rdi
+leaq 72(%rdi), %rdx
+xorl %esi, %esi
+xorl %edi, %edi
+call sigprocmask
+popq %rdi
+xorl %esi, %esi
+jmp setjmp
 .globl longjmp
 longjmp:
 movl %esi, %eax

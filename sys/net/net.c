@@ -68,9 +68,9 @@ struct sock {
     int      so_reuse, so_keepalive, so_broadcast, nodelay;
     uint64_t syn_at;
     uint32_t rcvtmo, sndtmo;
-    struct sock *parent;        /* listener, until accept() takes us */
-    int      backlog, incoming; /* incoming: created by a listener */
-    uint32_t order;             /* accept queue position */
+    struct sock *parent;
+    int      backlog, incoming;
+    uint32_t order;
 };
 
 static struct sock socks[NSOCK];
@@ -110,7 +110,7 @@ static uint32_t pseudo(uint32_t src, uint32_t dst, uint8_t proto, uint16_t len)
     return (src >> 16) + (src & 0xFFFF) + (dst >> 16) + (dst & 0xFFFF) + proto + len;
 }
 
-#define WAIT(cond, ticks, rv) WAIT_(cond, ticks, rv, curproc->pending_sig)
+#define WAIT(cond, ticks, rv) WAIT_(cond, ticks, rv, sig_ready(curproc))
 
 #define WAIT_(cond, ticks, rv, intr)                                    \
     do {                                                                \
@@ -440,7 +440,6 @@ static void tcp_rst(uint32_t src, const struct tcph *in, size_t plen)
     ip_send(P_TCP, src, seg, 20);
 }
 
-/* Release a connection that no file descriptor refers to yet. */
 static void sock_drop(struct sock *s)
 {
     if (s->rx)
@@ -475,7 +474,6 @@ static void syn_input(struct sock *l, uint32_t src, const struct tcph *t)
     for (i = 0; i < NSOCK; i++)
         if (socks[i].used && socks[i].parent == l)
             queued++;
-    /* Queue full or out of memory: stay quiet, the peer retries its SYN. */
     if (queued >= l->backlog || !(s = sock_alloc()))
         return;
     s->rx = kmalloc(RXSZ);
@@ -557,7 +555,7 @@ static void tcp_input(uint32_t src, const uint8_t *d, size_t len)
         return;
     }
     if (s->state == T_SYNRCVD) {
-        if (t->flags & TF_SYN) {        /* our SYN-ACK got lost */
+        if (t->flags & TF_SYN) {
             if (seq + 1 == s->rcv_nxt)
                 synack_send(s);
             return;
@@ -567,7 +565,6 @@ static void tcp_input(uint32_t src, const uint8_t *d, size_t len)
         s->snd_una = ack;
         s->state = T_EST;
         s->order = ++accept_seq;
-        /* fall through: this segment may already carry data */
     }
     if ((t->flags & TF_ACK) && seq_ge(ack, s->snd_una) && seq_ge(s->snd_nxt, ack))
         s->snd_una = ack;
@@ -815,10 +812,6 @@ static int tcp_xmit(struct sock *s, uint8_t flags, const void *data, size_t len,
         if (syn) {
             WAIT(s->state != T_SYN, tmo, r);
         } else {
-            /*
-             * Not interruptible: returning EINTR here would make the caller
-             * send the same bytes again under new sequence numbers.
-             */
             WAIT_(s->err || seq_ge(s->snd_una, s->snd_nxt), tmo, r, 0);
         }
         if (r == -EINTR)
@@ -866,7 +859,6 @@ static void sock_tick(struct sock *s)
     syn_send(s);
 }
 
-/* Retransmit or expire half-open children; return the oldest ready one. */
 static struct sock *accept_peek(struct sock *l)
 {
     struct sock *best = NULL;
@@ -924,7 +916,7 @@ int sock_accept(struct sock *l, struct sock **out)
         }
         if (l->nonblock || (end && pit_ticks() >= end))
             return -EAGAIN;
-        if (curproc->pending_sig)
+        if (sig_ready(curproc))
             return -EINTR;
         proc_sleep_ticks(1);
     }
@@ -1094,7 +1086,6 @@ int sock_bind(struct sock *s, uint32_t addr, uint16_t port)
 
     if (s->state != T_CLOSED)
         return -EINVAL;
-    /* No loopback yet: 127.x is accepted but nothing can reach it. */
     if (addr && addr != my_ip && (addr >> 24) != 127)
         return -EADDRNOTAVAIL;
 

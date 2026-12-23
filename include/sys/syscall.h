@@ -86,6 +86,10 @@
 #define SYS_rt_sigaction 13
 #define SYS_rt_sigprocmask 14
 #define SYS_rt_sigreturn 15
+#define SYS_pause        34
+#define SYS_rt_sigpending 127
+#define SYS_rt_sigsuspend 130
+#define SYS_ppoll        271
 #define SYS_setpgid     109
 #define SYS_getpgrp     111
 #define SYS_getpgid     121

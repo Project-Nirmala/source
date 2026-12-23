@@ -3,7 +3,7 @@ pkgver=6.8.2
 pkgrel=1
 pkgdesc="OpenDoas, a portable doas, built from source (nopass rules only)"
 depends="devel yacc"
-source="dist/opendoas-6.8.2.tar.gz"
+source="https://github.com/Duncaen/OpenDoas/archive/refs/tags/v6.8.2.tar.gz"
 sha256="6da058a0e70b7543bc60624389b0b00b686189ec933828c522bf8b2600495a67"
 
 pcc() {

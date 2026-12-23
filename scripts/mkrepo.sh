@@ -87,12 +87,6 @@ deps_of() {
     esac
 }
 
-provides_of() {
-    case $1 in
-    *-bin) echo "${1%-bin}" ;;
-    esac
-}
-
 cd "$ROOTFS"
 find . \( -type f -o -type l \) | sort > "$STAGE/files"
 while IFS= read -r f; do
@@ -117,7 +111,6 @@ pkgver=$VER
 pkgrel=$REL
 pkgdesc="$(desc_of "$p")"
 depends="$(deps_of "$p")"
-provides="$(provides_of "$p")"
 source="$tarball"
 sha256="$sum"
 
@@ -132,7 +125,6 @@ pkgver=$VER
 pkgrel=$REL
 pkgdesc="$(desc_of "$p")"
 depends="$(deps_of "$p")"
-provides="$(provides_of "$p")"
 source=""
 sha256=""
 

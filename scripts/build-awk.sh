@@ -7,7 +7,7 @@ SUM=b59f2ec3f40e7446d2ca3793c829800834faf95d929eafb623c5331238eb8c9e
 if [ ! -f "$OUT/src/.pin-$PIN" ]; then
     rm -rf "$OUT/src"
     mkdir -p "$OUT/src"
-    cp "$SRC/ports/dist/awk-20261106.tar.gz" "$OUT/awk.tgz"
+    cp "$SRC/vendor/awk-72e9b56.tar.gz" "$OUT/awk.tgz"
     echo "$SUM  $OUT/awk.tgz" | sha256sum -c - >/dev/null
     tar xzf "$OUT/awk.tgz" -C "$OUT/src" --strip-components=1
     touch "$OUT/src/.pin-$PIN"

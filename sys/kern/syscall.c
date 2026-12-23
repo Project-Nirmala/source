@@ -471,22 +471,56 @@ static long sys_sysinfo(uint64_t uva)
     return copy_to_user(uva, &si, sizeof(si));
 }
 
-static long sys_nanosleep(uint64_t req)
+static long sys_nanosleep(uint64_t req, uint64_t rem)
 {
     struct { int64_t sec; int64_t nsec; } ts;
-    uint64_t ms, ticks;
+    uint64_t ticks, deadline, now, left, hz = pit_hz();
     int r = copy_from_user(&ts, req, sizeof(ts));
 
     if (r < 0)
         return r;
     if (ts.sec < 0 || ts.nsec < 0 || ts.nsec >= 1000000000L)
         return -EINVAL;
-    if (ts.sec > 3600)
-        ts.sec = 3600;
-    ms = (uint64_t)ts.sec * 1000 + (uint64_t)ts.nsec / 1000000;
-    ticks = (ms * pit_hz() + 999) / 1000;
-    proc_sleep_ticks(ticks);
-    return curproc->pending_sig ? -EINTR : 0;
+    if (ts.sec > 100000000L)
+        ts.sec = 100000000L;
+    ticks = (uint64_t)ts.sec * hz + ((uint64_t)ts.nsec * hz + 999999999UL) / 1000000000UL;
+    deadline = pit_ticks() + ticks;
+    if (!ticks)
+        proc_yield();
+    while ((now = pit_ticks()) < deadline) {
+        if (sig_ready(curproc)) {
+            left = deadline - now;
+            ts.sec = (int64_t)(left / hz);
+            ts.nsec = (int64_t)((left % hz) * (1000000000UL / hz));
+            if (rem && copy_to_user(rem, &ts, sizeof(ts)) < 0)
+                return -EFAULT;
+            return -EINTR;
+        }
+        proc_sleep_ticks(deadline - now);
+    }
+    return 0;
+}
+
+long sys_poll(uint64_t, uint64_t, int);
+
+/* poll with a signal mask swapped in atomically */
+static long sys_ppoll(uint64_t fds, uint64_t nfds, int timeout_ms, uint64_t mask_uva)
+{
+    uint64_t m;
+    long r;
+
+    if (mask_uva) {
+        if (copy_from_user(&m, mask_uva, sizeof(m)) < 0)
+            return -EFAULT;
+        sig_suspend_mask(curproc, m);
+    }
+    r = sys_poll(fds, nfds, timeout_ms);
+    /* keep the temporary mask only if a handler has to run under it */
+    if (mask_uva && r != -EINTR) {
+        curproc->sig_mask = curproc->sig_saved_mask;
+        curproc->sig_restore_mask = false;
+    }
+    return r;
 }
 
 static long sys_execve(struct trapframe *tf, uint64_t path_uva, uint64_t argv_uva, uint64_t envp_uva)
@@ -756,6 +790,12 @@ static long sys_kill(int64_t pid, int64_t sig)
 
     if (sig < 0 || sig > 31)
         return -EPERM;
+    if (pid == 0) {
+        if (sig == 0)
+            return 0;
+        pid = -(curproc->pgid ? curproc->pgid : curproc->pid);
+        return proc_signal_pgrp((int)-pid, (int)sig) < 0 ? -ESRCH : 0;
+    }
     if (pid < -1) {
         if (sig == 0)
             return 0;
@@ -984,7 +1024,7 @@ long sys_socketpair(uint64_t, uint64_t, uint64_t, uint64_t);
 
 void syscall_dispatch(struct trapframe *tf)
 {
-    long r;
+    long r, nr = (long)tf->rax;
 
     bkl_lock();
     switch (tf->rax) {
@@ -1009,6 +1049,10 @@ void syscall_dispatch(struct trapframe *tf)
     case SYS_kill:        r = sys_kill((int64_t)tf->rdi, (int64_t)tf->rsi); break;
     case SYS_rt_sigaction: r = sys_sigaction(tf->rdi, tf->rsi, tf->rdx, tf->r10); break;
     case SYS_rt_sigprocmask: r = sys_sigprocmask(tf->rdi, tf->rsi, tf->rdx, tf->r10); break;
+    case SYS_rt_sigsuspend: r = sys_sigsuspend(tf->rdi, tf->rsi); break;
+    case SYS_rt_sigpending: r = sys_sigpending(tf->rdi, tf->rsi); break;
+    case SYS_pause:       r = sys_pause(); break;
+    case SYS_ppoll:       r = sys_ppoll(tf->rdi, tf->rsi, (int)tf->rdx, tf->r10); break;
     case SYS_rt_sigreturn: r = sys_sigreturn(tf); break;
     case SYS_setpgid:     r = sys_setpgid((int64_t)tf->rdi, (int64_t)tf->rsi); break;
     case SYS_getpgrp:     r = sys_getpgid(0); break;
@@ -1073,7 +1117,7 @@ void syscall_dispatch(struct trapframe *tf)
     case SYS_getcwd:      r = sys_getcwd(tf->rdi, tf->rsi); break;
     case SYS_getdents64:  r = sys_getdents64(tf->rdi, tf->rsi, tf->rdx); break;
     case SYS_sched_yield: proc_yield(); r = 0; break;
-    case SYS_nanosleep:   r = sys_nanosleep(tf->rdi); break;
+    case SYS_nanosleep:   r = sys_nanosleep(tf->rdi, tf->rsi); break;
     case SYS_socket:      r = sys_socket(tf->rdi, tf->rsi, tf->rdx); break;
     case SYS_connect:     r = sys_connect(tf->rdi, tf->rsi, tf->rdx); break;
     case SYS_bind:        r = sys_bind(tf->rdi, tf->rsi, tf->rdx); break;
@@ -1095,6 +1139,6 @@ void syscall_dispatch(struct trapframe *tf)
     default:              r = -ENOSYS; break;
     }
     tf->rax = (uint64_t)r;
-    if (curproc->pending_sig || curproc->chld_pending)
-        sig_deliver(tf);
+    if (curproc->sig_pending || curproc->sig_restore_mask)
+        sig_deliver(tf, r == -EINTR ? nr : -1);
 }

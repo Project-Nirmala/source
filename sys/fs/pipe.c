@@ -33,7 +33,7 @@ static long pipe_read(struct vnode *vn, uint64_t off, void *buf, size_t n)
             return 0;
         if (p->rd_nonblock)
             return -EAGAIN;
-        if (curproc->pending_sig)
+        if (sig_ready(curproc))
             return -EINTR;
         proc_wait_on(p);
     }
@@ -59,7 +59,7 @@ static long pipe_write(struct vnode *vn, uint64_t off, const void *buf, size_t n
         if (p->count == PIPE_SIZE) {
             if (p->wr_nonblock)
                 return done ? (long)done : -EAGAIN;
-            if (curproc->pending_sig)
+            if (sig_ready(curproc))
                 return done ? (long)done : -EINTR;
             proc_wait_on(p);
             continue;

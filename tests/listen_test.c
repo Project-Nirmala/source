@@ -1,4 +1,3 @@
-/* TCP server smoke test, shaped like an SSH daemon: select, accept, fork. */
 #include <errno.h>
 #include <netdb.h>
 #include <signal.h>

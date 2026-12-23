@@ -3,7 +3,7 @@ pkgver=1.0.8
 pkgrel=1
 pkgdesc="bzip2 compressor and libbz2 (static) built from source"
 depends="devel"
-source="dist/bzip2-1.0.8.tar.gz"
+source="http://archive.ubuntu.com/ubuntu/pool/main/b/bzip2/bzip2_1.0.8.orig.tar.gz"
 sha256="ab5a03176ee106d3f0fa90e381da478ddae405918153cca248e682cd0c4a2269"
 
 pcc() {

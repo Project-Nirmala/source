@@ -105,8 +105,13 @@ int main(int argc, char **argv)
             return 0;
         setsid();
     }
-    signal(SIGTERM, on_signal);
-    signal(SIGINT, on_signal);
+    {
+        /* no SA_RESTART: the blocking mouse read must return so we can stop */
+        struct sigaction sa = { .sa_handler = on_signal };
+
+        sigaction(SIGTERM, &sa, 0);
+        sigaction(SIGINT, &sa, 0);
+    }
     console_show_pointer(ptr.col, ptr.row);
     absolute = mouse_absolute();
     while (!stop) {

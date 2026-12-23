@@ -194,9 +194,12 @@ FILE *fmemopen(void *buf, size_t size, const char *mode)
 
 unsigned sleep(unsigned sec)
 {
-    while (sec--)
-        usleep(1000000);
-    return 0;
+    struct timespec req = { .tv_sec = sec }, rem = { 0 };
+
+    if (nanosleep(&req, &rem) == 0)
+        return 0;
+    /* interrupted: report the unslept time, rounded up */
+    return (unsigned)rem.tv_sec + (rem.tv_nsec > 0);
 }
 
 int chroot(const char *path)

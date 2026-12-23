@@ -145,7 +145,7 @@ done
 ENV='LIBC_A="$$PWD/$(LIBC_A)" CRT0="$$PWD/$(CRT0)"'
 
 stamp() {
-	add 'build/%s/.built: scripts/build/build-%s.sh %s\n\t$(LOG) "BUILD" "build/%s"\n\t@mkdir -p build/%s\n\t$(Q)%s scripts/build/build-%s.sh . build/%s %s >/dev/null\n\t@touch $@\n\n' "$1" "$1" "$LDEPS $2" "$1" "$1" "$ENV" "$1" "$1" "$3"
+	add 'build/%s/.built: scripts/build-%s.sh %s\n\t$(LOG) "BUILD" "build/%s"\n\t@mkdir -p build/%s\n\t$(Q)%s scripts/build-%s.sh . build/%s %s >/dev/null\n\t@touch $@\n\n' "$1" "$1" "$LDEPS $2" "$1" "$1" "$ENV" "$1" "$1" "$3"
 }
 
 take() {
@@ -163,12 +163,12 @@ take bin/awk build/awk/.built build/awk/awk
 stamp gzip bin/gzip/gzip.c
 take bin/gzip build/gzip/.built build/gzip/gzip
 stamp bearssl
-stamp curl "scripts/patches/curl/curl_config.h build/bearssl/.built" '"$$PWD/build/bearssl/bearssl"'
+stamp curl "scripts/curl/curl_config.h build/bearssl/.built" '"$$PWD/build/bearssl/bearssl"'
 ENV_CURL='BSSL_A="$$PWD/build/bearssl/libbearssl.a"'
-sed "s|\$(Q)\(.*scripts/build/build-curl.sh\)|\$(Q)$ENV_CURL \1|" "$BODY" > "$BODY.tmp"
+sed "s|\$(Q)\(.*scripts/build-curl.sh\)|\$(Q)$ENV_CURL \1|" "$BODY" > "$BODY.tmp"
 mv "$BODY.tmp" "$BODY"
 take bin/curl build/curl/.built build/curl/curl-bin
-stamp bsdtools scripts/patches/bsd-compat/bsd.h
+stamp bsdtools scripts/bsd-compat/bsd.h
 take bin/diff build/bsdtools/.built build/bsdtools/diff.bin
 take bin/patch build/bsdtools/.built build/bsdtools/patch.bin
 if [ -n "$SBASE" ]; then
@@ -179,7 +179,7 @@ if [ -n "$SBASE" ]; then
 fi
 
 DYNDEPS="lib/ld/ld.c $(echo tests/dyn/*.c)"
-add 'build/dyn/.built: scripts/build/build-dynlibs.sh %s $(LIBC_OBJ) $(CRT0) $(AUTOCONF)\n\t$(LOG) "BUILD" "build/dyn"\n\t@mkdir -p build/dyn\n\t$(Q)scripts/build/build-dynlibs.sh . build/dyn "$$PWD/$(AUTOCONF)" "$$PWD/$(CRT0)" >/dev/null\n\t@touch $@\n\n' "$DYNDEPS"
+add 'build/dyn/.built: scripts/build-dynlibs.sh %s $(LIBC_OBJ) $(CRT0) $(AUTOCONF)\n\t$(LOG) "BUILD" "build/dyn"\n\t@mkdir -p build/dyn\n\t$(Q)scripts/build-dynlibs.sh . build/dyn "$$PWD/$(AUTOCONF)" "$$PWD/$(CRT0)" >/dev/null\n\t@touch $@\n\n' "$DYNDEPS"
 for f in lib/ld-nirmala.so.1 lib/libc.so lib/libdyn.so bin/dyntest; do
 	take "$f" build/dyn/.built "build/dyn/${f##*/}"
 done
@@ -208,8 +208,8 @@ done
 TARDIRS=$( { for p in $ROOTBINS; do g=${p#build/rootfs/}; echo "${g%%/*}"; done; for f in $RFILES; do g=${f#rootfs/}; echo "${g%%/*}"; done; } | sort -u | tr '\n' ' ')
 
 {
-	printf 'KHDRS =%s\n' "$(find include sys -name '*.h' | sort | tr '\n' ' ' | sed 's/^/ /')"
-	printf 'UHDRS =%s\n' "$(find include lib/libc/include lib/libdisk sys/include -name '*.h' | sort | tr '\n' ' ' | sed 's/^/ /')"
+	printf 'KHDRS = %s\n' "$(find include sys -name '*.h' | sort | tr '\n' ' ')"
+	printf 'UHDRS = %s\n' "$(find include lib/libc/include lib/libdisk sys/include -name '*.h' | sort | tr '\n' ' ')"
 	printf 'OBJS =%s\n' "$KOBJS"
 	printf 'LIBC_OBJ =%s\n' "$LIBC_OBJ"
 	printf 'ROOTBINS =%s\n' "$ROOTBINS"

@@ -9,6 +9,8 @@
 
 #define SIGINT   2
 #define SIGQUIT  3
+#define SIGTSTP  20
+#define SIGTTIN  21
 #define SIGWINCH 28
 
 struct tty console_tty;
@@ -107,6 +109,7 @@ void tty_reset(struct tty *t, bool is_pty)
     t->t.c_cc[VERASE] = 0x7F;
     t->t.c_cc[VKILL]  = 0x15;
     t->t.c_cc[VEOF]   = 0x04;
+    t->t.c_cc[VSUSP]  = 0x1A;
     t->t.c_cc[VTIME]  = 0;
     t->t.c_cc[VMIN]   = 1;
 }
@@ -144,7 +147,7 @@ void tty_receive(struct tty *t, uint8_t c)
     if (c == '\r' && (t->t.c_iflag & ICRNL))
         c = '\n';
 
-    if ((lf & ISIG) && (c == t->t.c_cc[VINTR] || c == t->t.c_cc[VQUIT])) {
+    if ((lf & ISIG) && c && (c == t->t.c_cc[VINTR] || c == t->t.c_cc[VQUIT])) {
         bool quit = c == t->t.c_cc[VQUIT];
 
         if (lf & ECHO) {
@@ -156,6 +159,18 @@ void tty_receive(struct tty *t, uint8_t c)
         if (t->fg_pgrp > 0)
             proc_signal_pgrp(t->fg_pgrp, quit ? SIGQUIT : SIGINT);
         proc_wakeup(t);
+        return;
+    }
+
+    if ((lf & ISIG) && c && c == t->t.c_cc[VSUSP]) {
+        if (lf & ECHO) {
+            emit(t, '^');
+            emit(t, 'Z');
+            emit(t, '\n');
+        }
+        t->line_len = 0;
+        if (t->fg_pgrp > 0)
+            proc_signal_pgrp(t->fg_pgrp, SIGTSTP);
         return;
     }
 
@@ -204,8 +219,18 @@ long tty_read_on(struct tty *t, void *buf, size_t n)
         return 0;
 
     for (;;) {
-        if (curproc->pending_sig)
+        int access;
+
+        sig_stop_pending(curproc);
+        if (sig_ready(curproc))
             return -EINTR;
+        access = proc_tty_access(t->fg_pgrp);
+        if (access < 0)
+            return access;
+        if (access) {
+            proc_signal_pgrp(curproc->pgid ? curproc->pgid : curproc->pid, SIGTTIN);
+            continue;
+        }
         if (t->q_count > 0)
             break;
         if (t->eof_pending) {

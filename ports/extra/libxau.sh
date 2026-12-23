@@ -3,7 +3,7 @@ pkgver=1.0.11
 pkgrel=1
 pkgdesc="X11 authorization library"
 depends="devel xorgproto"
-source="dist/libxau-1.0.11.tar.gz"
+source="http://archive.ubuntu.com/ubuntu/pool/main/libx/libxau/libxau_1.0.11.orig.tar.gz"
 sha256="3a321aaceb803577a4776a5efe78836eb095a9e44bbc7a465d29463e1a14f189"
 
 pcc() {

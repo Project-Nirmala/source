@@ -3,7 +3,7 @@ pkgver=0.1
 pkgrel=1
 pkgdesc="Portable Unix tools (sbase) built from source"
 depends="devel"
-source="dist/sbase-0.1.tar.gz dist/sbase-nirmala-b30fb56.tar.gz"
+source="https://github.com/michaelforney/sbase/archive/b30fb56804bfed69b45ef0e944d2e029e4d26258.tar.gz dist/sbase-nirmala-b30fb56.tar.gz"
 sha256="053b27edf5e6864de31513446cbe46d9252ea74c4ffece41a54a121929c5506c 0fb63cdeeb33e4c0403c98f353bcdd82739ade4f22e46198858f1528045fdc88"
 
 pcc() {

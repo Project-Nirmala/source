@@ -3,7 +3,7 @@ pkgver=1.17.0
 pkgrel=1
 pkgdesc="X protocol C binding"
 depends="devel xorgproto libxau libxdmcp"
-source="dist/libxcb-1.17.0.tar.gz dist/libxcb-gen-nirmala-1.17.0.tar.gz"
+source="http://archive.ubuntu.com/ubuntu/pool/main/libx/libxcb/libxcb_1.17.0.orig.tar.gz dist/libxcb-gen-nirmala-1.17.0.tar.gz"
 sha256="2c69287424c9e2128cb47ffe92171e10417041ec2963bceafb65cb3fcf8f0b85 39721ab9fed8aa137638f583c4bd7adde28bf24bba8e89018793b54234fd853c"
 
 pcc() {

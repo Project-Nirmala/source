@@ -183,7 +183,6 @@ int vfs_chattr(struct vnode *vn, int32_t mode, int64_t uid, int64_t gid)
 {
     uint32_t cu = cred_uid();
 
-    /* Device nodes with no filesystem (ptys, devfs) live only in memory. */
     if (vn->fs ? !vn->fs->setattr : vn->type != VCHR)
         return -EPERM;
     if (cu != 0) {

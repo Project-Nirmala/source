@@ -7,7 +7,7 @@ SUM=36b94932abd0acbd6100174afbd2ce9df89d92efc56767d9eae8ac5d770d5b8b
 if [ ! -f "$OUT/bearssl/.pin-$REV" ]; then
     rm -rf "$OUT/bearssl"
     mkdir -p "$OUT/bearssl"
-    cp "$SRC/ports/dist/bearssl-0.6.tar.gz" "$OUT/bearssl.tgz"
+    cp "$SRC/vendor/bearssl-6a1dab0.tar.gz" "$OUT/bearssl.tgz"
     echo "$SUM  $OUT/bearssl.tgz" | sha256sum -c - >/dev/null
     tar xzf "$OUT/bearssl.tgz" -C "$OUT/bearssl" --strip-components=1
     touch "$OUT/bearssl/.pin-$REV"

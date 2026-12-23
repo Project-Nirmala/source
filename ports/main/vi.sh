@@ -3,7 +3,7 @@ pkgver=050325
 pkgrel=1
 pkgdesc="Traditional vi and ex (Heirloom ex-vi) with a built-in ANSI termcap"
 depends="devel"
-source="dist/vi-050325.tar.gz"
+source="https://github.com/n-t-roff/heirloom-ex-vi/archive/3f1e9786d249d18012600ae21175eb3521579402.tar.gz"
 sha256="abfe5736f8204d59451b629b7ac10c1143090a2f9b06001edc458394faa4c65d"
 
 pcc() {
@@ -78,16 +78,16 @@ int tgetflag(char *id)
     int i;
 
     for (i = 0; flags[i]; i++)
-        if (strcmp(flags[i], id) == 0)
+        if (strncmp(flags[i], id, 2) == 0)
             return 1;
     return 0;
 }
 
 int tgetnum(char *id)
 {
-    if (strcmp(id, "co") == 0)
+    if (strncmp(id, "co", 2) == 0)
         return 80;
-    if (strcmp(id, "li") == 0)
+    if (strncmp(id, "li", 2) == 0)
         return 24;
     return -1;
 }
@@ -97,7 +97,7 @@ char *tgetstr(char *id, char **area)
     int i;
 
     for (i = 0; strs[i].id; i++)
-        if (strcmp(strs[i].id, id) == 0)
+        if (strncmp(strs[i].id, id, 2) == 0)
             return (char *)strs[i].val;
     return NULL;
 }
@@ -138,7 +138,7 @@ void *poolsbrk(long n)
     return NULL;
 }
 EOT
-    DEFS="-O2 -std=gnu99 -D_DEFAULT_SOURCE -DLISPCODE -DCHDIR -DFASTTAG -DVMUNIX -DBIT8 -DUXRE -I./libuxre -I. -DPRESERVEDIR=\"/var/preserve\" -DLIBEXECDIR=\"/usr/libexec\""
+    DEFS="-O2 -std=gnu99 -include stddef.h -include stdint.h -D_DEFAULT_SOURCE -DLISPCODE -DCHDIR -DFASTTAG -DVMUNIX -DBIT8 -DUXRE -I./libuxre -I. -DPRESERVEDIR=\"/var/preserve\" -DLIBEXECDIR=\"/usr/libexec\""
     SRCS=
     OBJS=
     for f in ex ex_addr ex_cmds ex_cmds2 ex_cmdsub ex_data ex_extern ex_get ex_io ex_put ex_re ex_set ex_subr \

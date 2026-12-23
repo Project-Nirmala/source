@@ -1,4 +1,5 @@
 #include <stdlib.h>
+#include <signal.h>
 #include <string.h>
 #include <unistd.h>
 #include <errno.h>
@@ -31,25 +32,60 @@ void exit(int status)
 
 void abort(void)
 {
+    sigset_t m;
+
+    /* a caught SIGABRT runs its handler once, then we die by the signal */
+    sigemptyset(&m);
+    sigaddset(&m, SIGABRT);
+    sigprocmask(SIG_UNBLOCK, &m, 0);
+    raise(SIGABRT);
+    signal(SIGABRT, SIG_DFL);
+    sigprocmask(SIG_UNBLOCK, &m, 0);
+    raise(SIGABRT);
     _exit(134);
 }
 
 int system(const char *cmd)
 {
     pid_t pid;
-    int status = 0;
+    int status = 0, saved;
+    struct sigaction ign, oldint, oldquit;
+    sigset_t chld, oldmask;
 
     if (!cmd)
         return 1;
+    ign.sa_handler = SIG_IGN;
+    ign.sa_flags = 0;
+    sigemptyset(&ign.sa_mask);
+    sigaction(SIGINT, &ign, &oldint);
+    sigaction(SIGQUIT, &ign, &oldquit);
+    sigemptyset(&chld);
+    sigaddset(&chld, SIGCHLD);
+    sigprocmask(SIG_BLOCK, &chld, &oldmask);
+
     pid = fork();
-    if (pid < 0)
-        return -1;
     if (pid == 0) {
+        sigaction(SIGINT, &oldint, 0);
+        sigaction(SIGQUIT, &oldquit, 0);
+        sigprocmask(SIG_SETMASK, &oldmask, 0);
         execl("/bin/sh", "sh", "-c", cmd, (char *)0);
         _exit(127);
     }
-    if (waitpid(pid, &status, 0) < 0)
-        return -1;
+    if (pid < 0) {
+        status = -1;
+    } else {
+        while (waitpid(pid, &status, 0) < 0) {
+            if (errno != EINTR) {
+                status = -1;
+                break;
+            }
+        }
+    }
+    saved = errno;
+    sigaction(SIGINT, &oldint, 0);
+    sigaction(SIGQUIT, &oldquit, 0);
+    sigprocmask(SIG_SETMASK, &oldmask, 0);
+    errno = saved;
     return status;
 }
 

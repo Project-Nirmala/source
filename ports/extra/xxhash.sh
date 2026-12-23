@@ -3,7 +3,7 @@ pkgver=0.8.3
 pkgrel=1
 pkgdesc="xxHash library (static) and xxhsum built from source"
 depends="devel"
-source="dist/xxhash-0.8.3.tar.gz"
+source="https://github.com/Cyan4973/xxHash/archive/refs/tags/v0.8.3.tar.gz"
 sha256="aae608dfe8213dfd05d909a57718ef82f30722c392344583d3f39050c7f29a80"
 
 pcc() {

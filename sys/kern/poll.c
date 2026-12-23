@@ -75,7 +75,7 @@ long sys_poll(uint64_t fds_uva, uint64_t nfds, int timeout)
         }
         if (ready || timeout == 0)
             break;
-        if (curproc->pending_sig) {
+        if (sig_ready(curproc)) {
             kfree(p);
             return -EINTR;
         }

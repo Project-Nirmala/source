@@ -4,6 +4,12 @@
 #include <fcntl.h>
 #include <errno.h>
 #include <dirent.h>
+#include <signal.h>
+#include <setjmp.h>
+#include <stdlib.h>
+#include <time.h>
+#include <sys/select.h>
+#include <sys/times.h>
 #include <sys/sysinfo.h>
 #include <sys/wait.h>
 
@@ -311,6 +317,295 @@ static void test_no_leak(void)
     check("600 fork/pipe/exit/wait cycles leak no more than 64 KiB", ok && delta <= 65536);
 }
 
+static volatile int hits[32];
+static volatile int usr2_seen_inside;
+
+static void count_sig(int sig) { hits[sig]++; }
+
+static void check_samask(int sig)
+{
+    int before = hits[SIGUSR2];
+
+    hits[sig]++;
+    raise(SIGUSR2);
+    usr2_seen_inside = hits[SIGUSR2] != before;
+}
+
+static void clobber_fpu(int sig)
+{
+    hits[sig]++;
+    __asm__ volatile("pxor %%xmm7, %%xmm7" ::: "xmm7");
+}
+
+static void handle(int sig, void (*fn)(int), int flags)
+{
+    struct sigaction sa = { .sa_handler = fn, .sa_flags = flags };
+
+    sigaction(sig, &sa, 0);
+    hits[sig] = 0;
+}
+
+static pid_t kill_later(int sig, unsigned usec)
+{
+    pid_t pid = fork();
+
+    if (pid == 0) {
+        usleep(usec);
+        kill(getppid(), sig);
+        _exit(0);
+    }
+    return pid;
+}
+
+static void reap(pid_t pid)
+{
+    while (waitpid(pid, 0, 0) < 0 && errno == EINTR)
+        ;
+}
+
+static int blocked(int sig)
+{
+    sigset_t cur;
+
+    sigprocmask(SIG_BLOCK, 0, &cur);
+    return sigismember(&cur, sig);
+}
+
+static void test_suspend(void)
+{
+    sigset_t block, none, pend;
+    struct tms tms;
+    clock_t t0, t1;
+    pid_t pid;
+    int r;
+
+    sigemptyset(&none);
+    sigemptyset(&block);
+    sigaddset(&block, SIGUSR1);
+    sigaddset(&block, SIGUSR2);
+    handle(SIGUSR1, count_sig, 0);
+    handle(SIGUSR2, count_sig, 0);
+    sigprocmask(SIG_BLOCK, &block, 0);
+
+    t0 = times(&tms);
+    pid = kill_later(SIGUSR1, 300000);
+    r = sigsuspend(&none);
+    t1 = times(&tms);
+    check("sigsuspend sleeps until a handler has run",
+          r == -1 && errno == EINTR && hits[SIGUSR1] == 1 && t1 - t0 >= 25);
+    check("sigsuspend puts the old mask back", blocked(SIGUSR1) && blocked(SIGUSR2));
+    reap(pid);
+
+    raise(SIGUSR1);
+    raise(SIGUSR2);
+    sigpending(&pend);
+    check("two blocked signals are both pending",
+          sigismember(&pend, SIGUSR1) && sigismember(&pend, SIGUSR2));
+    hits[SIGUSR1] = hits[SIGUSR2] = 0;
+    sigsuspend(&none);
+    check("an already pending signal ends sigsuspend", hits[SIGUSR1] + hits[SIGUSR2] >= 1);
+    sigprocmask(SIG_UNBLOCK, &block, 0);
+    check("no pending signal is lost", hits[SIGUSR1] == 1 && hits[SIGUSR2] == 1);
+
+    sigemptyset(&block);
+    sigaddset(&block, SIGCHLD);
+    handle(SIGCHLD, count_sig, 0);
+    sigprocmask(SIG_BLOCK, &block, 0);
+    pid = fork();
+    if (pid == 0)
+        _exit(0);
+    while (!hits[SIGCHLD])
+        sigsuspend(&none);
+    check("sigsuspend wakes for SIGCHLD", waitpid(pid, 0, WNOHANG) == pid);
+    sigprocmask(SIG_UNBLOCK, &block, 0);
+    signal(SIGCHLD, SIG_DFL);
+}
+
+static void test_sigaction(void)
+{
+    struct sigaction sa = { .sa_handler = check_samask };
+    struct timespec req = { .tv_sec = 0, .tv_nsec = 300000000 }, rem;
+    int p[2];
+    char c = 0;
+    pid_t pid, killer;
+    ssize_t n;
+
+    handle(SIGUSR2, count_sig, 0);
+    sigemptyset(&sa.sa_mask);
+    sigaddset(&sa.sa_mask, SIGUSR2);
+    sigaction(SIGUSR1, &sa, 0);
+    raise(SIGUSR1);
+    check("sa_mask holds a signal until the handler returns",
+          !usr2_seen_inside && hits[SIGUSR2] == 1);
+
+    signal(SIGUSR1, SIG_IGN);
+    pid = kill_later(SIGUSR1, 100000);
+    check("an ignored signal does not interrupt nanosleep", nanosleep(&req, &rem) == 0);
+    reap(pid);
+
+    handle(SIGUSR1, count_sig, 0);
+    pid = kill_later(SIGUSR1, 100000);
+    req.tv_sec = 5;
+    check("nanosleep reports the time left",
+          nanosleep(&req, &rem) < 0 && errno == EINTR && rem.tv_sec >= 3 && rem.tv_sec <= 5);
+    reap(pid);
+
+    handle(SIGALRM, count_sig, 0);
+    alarm(1);
+    check("sleep returns the unslept seconds", sleep(5) >= 3 && hits[SIGALRM] == 1);
+
+    for (int restart = 1; restart >= 0; restart--) {
+        handle(SIGUSR1, count_sig, restart ? SA_RESTART : 0);
+        pipe(p);
+        pid = fork();
+        if (pid == 0) {
+            usleep(100000);
+            kill(getppid(), SIGUSR1);
+            usleep(300000);
+            write(p[1], "x", 1);
+            _exit(0);
+        }
+        n = read(p[0], &c, 1);
+        if (restart)
+            check("SA_RESTART resumes a blocked read", n == 1 && c == 'x' && hits[SIGUSR1] == 1);
+        else
+            check("without SA_RESTART the read fails with EINTR", n < 0 && errno == EINTR);
+        reap(pid);
+        close(p[0]);
+        close(p[1]);
+    }
+
+    handle(SIGUSR1, count_sig, SA_RESETHAND);
+    raise(SIGUSR1);
+    sigaction(SIGUSR1, 0, &sa);
+    check("SA_RESETHAND restores the default", hits[SIGUSR1] == 1 && sa.sa_handler == SIG_DFL);
+
+    killer = fork();
+    if (killer == 0) {
+        setpgid(0, 0);
+        handle(SIGUSR1, count_sig, 0);
+        _exit(kill(0, SIGUSR1) == 0 && hits[SIGUSR1] == 1 ? 0 : 1);
+    }
+    check("kill(0) signals the caller's process group", collect(killer) == 0);
+}
+
+static sigjmp_buf jb;
+
+static void jump_out(int sig)
+{
+    siglongjmp(jb, sig);
+}
+
+static void test_libc_signals(void)
+{
+    struct timespec ts = { .tv_sec = 5 };
+    sigset_t block, none;
+    unsigned long long before = 0x1122334455667788ULL, after = 0;
+    pid_t pid;
+    int st;
+
+    handle(SIGUSR1, jump_out, 0);
+    if (!sigsetjmp(jb, 1))
+        raise(SIGUSR1);
+    check("siglongjmp restores the signal mask", !blocked(SIGUSR1));
+
+    handle(SIGUSR1, clobber_fpu, 0);
+    __asm__ volatile("movq %0, %%xmm7\n\t"
+                     "syscall\n\t"
+                     "movq %%xmm7, %1"
+                     : "+r"(before), "=r"(after)
+                     : "a"(62L), "D"((long)getpid()), "S"((long)SIGUSR1)
+                     : "rcx", "r11", "xmm7", "memory");
+    check("a handler does not disturb SSE registers", hits[SIGUSR1] == 1 && after == before);
+
+    handle(SIGUSR1, count_sig, 0);
+    sigemptyset(&none);
+    sigemptyset(&block);
+    sigaddset(&block, SIGUSR1);
+    sigprocmask(SIG_BLOCK, &block, 0);
+    pid = kill_later(SIGUSR1, 100000);
+    check("pselect unblocks and waits atomically",
+          pselect(0, 0, 0, 0, &ts, &none) < 0 && errno == EINTR && hits[SIGUSR1] == 1 &&
+          blocked(SIGUSR1));
+    sigprocmask(SIG_UNBLOCK, &block, 0);
+    reap(pid);
+
+    pid = fork();
+    if (pid == 0)
+        abort();
+    st = collect(pid);
+    check("abort dies by SIGABRT", WIFSIGNALED(st) && WTERMSIG(st) == SIGABRT);
+}
+
+static pid_t spawn_job(void (*body)(int), int fd)
+{
+    pid_t pid = fork();
+
+    if (pid == 0) {
+        setpgid(0, 0);
+        body(fd);
+        _exit(1);
+    }
+    setpgid(pid, pid);
+    return pid;
+}
+
+static void read_body(int fd)
+{
+    char c = 0;
+
+    _exit(read(fd, &c, 1) == 1 && c == 'x' ? 0 : 1);
+}
+
+static void sleep_body(int fd)
+{
+    struct timespec ts = { .tv_sec = 0, .tv_nsec = 400000000 };
+
+    (void)fd;
+    _exit(nanosleep(&ts, 0) == 0 ? 0 : 1);
+}
+
+static void test_job_control(void)
+{
+    int p[2], st;
+    pid_t pid;
+
+    pipe(p);
+    pid = spawn_job(read_body, p[0]);
+    usleep(100000);
+    kill(pid, SIGTSTP);
+    st = 0;
+    check("SIGTSTP stops a child and WUNTRACED reports it",
+          waitpid(pid, &st, WUNTRACED) == pid && WIFSTOPPED(st) && WSTOPSIG(st) == SIGTSTP &&
+          !WIFSIGNALED(st) && !WIFEXITED(st));
+    check("a stop is reported only once", waitpid(pid, &st, WUNTRACED | WNOHANG) == 0);
+    write(p[1], "x", 1);
+    usleep(100000);
+    check("a stopped process does not run", waitpid(pid, &st, WNOHANG) == 0);
+    kill(pid, SIGCONT);
+    check("WCONTINUED reports SIGCONT",
+          waitpid(pid, &st, WCONTINUED) == pid && WIFCONTINUED(st));
+    st = collect(pid);
+    check("a blocked read survives stop and continue", WIFEXITED(st) && WEXITSTATUS(st) == 0);
+    close(p[0]);
+    close(p[1]);
+
+    pid = spawn_job(sleep_body, -1);
+    usleep(100000);
+    kill(pid, SIGSTOP);
+    waitpid(pid, &st, WUNTRACED);
+    kill(pid, SIGCONT);
+    st = collect(pid);
+    check("nanosleep survives stop and continue", WIFEXITED(st) && WEXITSTATUS(st) == 0);
+
+    pid = spawn_job(sleep_body, -1);
+    kill(pid, SIGSTOP);
+    waitpid(pid, &st, WUNTRACED);
+    kill(pid, SIGKILL);
+    st = collect(pid);
+    check("SIGKILL ends a stopped process", WIFSIGNALED(st) && WTERMSIG(st) == SIGKILL);
+}
+
 int main(void)
 {
     test_fork_exit();
@@ -325,6 +620,10 @@ int main(void)
     test_shared_offset();
     test_reparent();
     test_dirs();
+    test_suspend();
+    test_sigaction();
+    test_libc_signals();
+    test_job_control();
     test_no_leak();
     printf("selftest: %d/%d passed\n", passed, total);
     return passed == total ? 0 : 1;

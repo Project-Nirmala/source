@@ -67,9 +67,12 @@ int          sigdelset(sigset_t *set, int sig);
 int          sigismember(const sigset_t *set, int sig);
 
 int sigsuspend(const sigset_t *mask);
+int sigpending(sigset_t *set);
 
 #define SA_RESTART  0x10000000
 #define SA_NOCLDSTOP 1
+#define SA_NODEFER   0x40000000
+#define SA_RESETHAND 0x80000000
 
 typedef void (*sig_t)(int);
 #endif

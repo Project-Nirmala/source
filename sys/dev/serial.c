@@ -20,10 +20,6 @@ void serial_init(void)
 
 #define TX_FIFO 16
 
-/*
- * "THR empty" means the whole transmit FIFO is free, so poll once and then
- * write a FIFO's worth: each port access is a costly exit under a VM.
- */
 static void serial_raw_putc(char c)
 {
     static unsigned room;

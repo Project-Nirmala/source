@@ -175,8 +175,6 @@ add_one(const char *artifact, int force)
 	}
 	put(dir, "version", ver);
 	put(dir, "depends", depends);
-	put(dir, "provides", meta_get(meta, "provides"));
-	put(dir, "conflicts", meta_get(meta, "conflicts"));
 	put(dir, "repo", repo);
 	free(body);
 	free(dir);

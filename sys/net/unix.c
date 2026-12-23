@@ -55,7 +55,7 @@ static long u_read(struct vnode *vn, uint64_t off, void *buf, size_t n)
             return 0;
         if (s->nonblock)
             return -EAGAIN;
-        if (curproc->pending_sig)
+        if (sig_ready(curproc))
             return -EINTR;
         proc_wait_on(s);
     }
@@ -86,7 +86,7 @@ static long u_write(struct vnode *vn, uint64_t off, const void *buf, size_t n)
         if (p->count == UBUF) {
             if (s->nonblock)
                 return done ? (long)done : -EAGAIN;
-            if (curproc->pending_sig)
+            if (sig_ready(curproc))
                 return done ? (long)done : -EINTR;
             proc_wait_on(s);
             continue;
@@ -447,7 +447,7 @@ long unix_accept(struct vnode *vn, uint64_t addr_uva, uint64_t len_uva, uint64_t
             break;
         if (l->nonblock)
             return -EAGAIN;
-        if (curproc->pending_sig)
+        if (sig_ready(curproc))
             return -EINTR;
         proc_wait_on(l);
     }

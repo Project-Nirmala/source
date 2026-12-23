@@ -183,10 +183,14 @@ __attribute__((weak)) char *nl_langinfo(nl_item item)
     }
 }
 
-__attribute__((weak)) int select(int nfds, fd_set *rd, fd_set *wr, fd_set *ex, struct timeval *tv)
+#include <sys/syscall.h>
+long __syscall6(long n, long a, long b, long c, long d, long e, long f);
+
+static int select_masked(int nfds, fd_set *rd, fd_set *wr, fd_set *ex,
+                         int timeout, const sigset_t *mask)
 {
     struct pollfd *p;
-    int i, n = 0, r, timeout = -1, ready = 0;
+    int i, n = 0, r, ready = 0;
 
     if (nfds < 0 || nfds > FD_SETSIZE) {
         errno = EINVAL;
@@ -210,9 +214,15 @@ __attribute__((weak)) int select(int nfds, fd_set *rd, fd_set *wr, fd_set *ex, s
             n++;
         }
     }
-    if (tv)
-        timeout = (int)(tv->tv_sec * 1000 + tv->tv_usec / 1000);
-    r = poll(p, (nfds_t)n, timeout);
+    if (mask) {
+        r = (int)__syscall6(SYS_ppoll, (long)p, n, timeout, (long)mask, 0, 0);
+        if (r < 0) {
+            errno = -r;
+            r = -1;
+        }
+    } else {
+        r = poll(p, (nfds_t)n, timeout);
+    }
     if (r < 0) {
         free(p);
         return -1;
@@ -235,6 +245,13 @@ __attribute__((weak)) int select(int nfds, fd_set *rd, fd_set *wr, fd_set *ex, s
     }
     free(p);
     return ready;
+}
+
+__attribute__((weak)) int select(int nfds, fd_set *rd, fd_set *wr, fd_set *ex, struct timeval *tv)
+{
+    int timeout = tv ? (int)(tv->tv_sec * 1000 + (tv->tv_usec + 999) / 1000) : -1;
+
+    return select_masked(nfds, rd, wr, ex, timeout, 0);
 }
 
 __attribute__((weak)) int lockf(int fd, int cmd, off_t len)
@@ -1452,23 +1469,9 @@ int fscanf(FILE *f, const char *fmt, ...)
 int pselect(int nfds, fd_set *rd, fd_set *wr, fd_set *ex,
             const struct timespec *ts, const sigset_t *mask)
 {
-    struct timeval tv, *ptv = 0;
-    sigset_t old;
-    int result, saved;
+    int timeout = ts ? (int)(ts->tv_sec * 1000 + (ts->tv_nsec + 999999) / 1000000) : -1;
 
-    if (ts) {
-        tv.tv_sec = ts->tv_sec;
-        tv.tv_usec = (ts->tv_nsec + 999) / 1000;
-        ptv = &tv;
-    }
-    if (mask && sigprocmask(SIG_SETMASK, mask, &old) < 0)
-        return -1;
-    result = select(nfds, rd, wr, ex, ptv);
-    saved = errno;
-    if (mask)
-        sigprocmask(SIG_SETMASK, &old, 0);
-    errno = saved;
-    return result;
+    return select_masked(nfds, rd, wr, ex, timeout, mask);
 }
 
 int tcsendbreak(int fd, int duration)

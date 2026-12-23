@@ -133,5 +133,5 @@ void kprintf(const char *fmt, ...)
     va_start(ap, fmt);
     kvprintf(fmt, ap);
     va_end(ap);
-    fbcon_sync();       /* kernel messages reach the screen at once */
+    fbcon_sync();
 }

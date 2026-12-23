@@ -3,7 +3,7 @@ pkgver=2.6.4
 pkgrel=1
 pkgdesc="Expat XML parser (static) and xmlwf built from source"
 depends="devel"
-source="dist/expat-2.6.4.tar.gz"
+source="https://github.com/libexpat/libexpat/releases/download/R_2_6_4/expat-2.6.4.tar.gz"
 sha256="fd03b7172b3bd7427a3e7a812063f74754f24542429b634e0db6511b53fb2278"
 
 pcc() {

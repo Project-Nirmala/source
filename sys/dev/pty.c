@@ -47,7 +47,7 @@ static long master_read(struct vnode *vn, uint64_t off, void *buf, size_t n)
     while (t->out_count == 0) {
         if (p->opened && p->slaves == 0)
             return -EIO;
-        if (curproc->pending_sig)
+        if (sig_ready(curproc))
             return -EINTR;
         proc_wait_on(t);
     }
@@ -70,7 +70,7 @@ static long master_write(struct vnode *vn, uint64_t off, const void *buf, size_t
     (void)off;
     for (i = 0; i < n; i++) {
         while (!(t->t.c_lflag & ICANON) && t->q_count == TTY_QSIZE) {
-            if (curproc->pending_sig)
+            if (sig_ready(curproc))
                 return i ? (long)i : -EINTR;
             proc_wait_on(t);
         }
@@ -153,7 +153,7 @@ static long slave_write(struct vnode *vn, uint64_t off, const void *buf, size_t 
             continue;
         }
         proc_wakeup(t);
-        if (curproc->pending_sig)
+        if (sig_ready(curproc))
             return done ? (long)done : -EINTR;
         proc_wait_on(t);
     }

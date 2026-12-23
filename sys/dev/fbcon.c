@@ -4,9 +4,8 @@
 #include <kern.h>
 
 #define EARLY_SIZE 4096
-#define FLUSH_TICKS 2           /* repaint at most every 20 ms at HZ=100 */
+#define FLUSH_TICKS 2
 
-/* shown[] holds what is on the glass: char, colours and overlay bits. */
 #define K_SEL     (1u << 16)
 #define K_PTR     (1u << 17)
 #define K_CUR     (1u << 18)
@@ -34,8 +33,8 @@ static size_t   early_len;
 #define SEL_COLOR 15
 #define PTR_COLOR 14
 
-static uint8_t  *cells;         /* characters (also read by fbcon_text_copy) */
-static uint8_t  *attrs;         /* fg | bg << 4, one per cell */
+static uint8_t  *cells;
+static uint8_t  *attrs;
 static uint32_t *shown;
 
 static int      dirty_top, dirty_bot = -1;
@@ -98,7 +97,6 @@ static void damage(int top, int bot)
         dirty_bot = bot;
 }
 
-/* Forget what is on the screen so the next paint redraws every cell. */
 static void invalidate(void)
 {
     memset(shown, 0xFF, (size_t)cols * rows * sizeof(*shown));
@@ -164,7 +162,6 @@ static void paint_cell(int col, int row, uint32_t key)
     }
 }
 
-/* Bring the screen up to date with cells[], now. */
 void fbcon_sync(void)
 {
     int col, row, curcol;
@@ -172,7 +169,6 @@ void fbcon_sync(void)
     if (!ready || gfx)
         return;
     curcol = cx < cols ? cx : cols - 1;
-    /* The cursor may have moved without any cell changing. */
     damage(cur_row_shown, cur_row_shown);
     damage(cy, cy);
     for (row = dirty_top; row <= dirty_bot; row++) {
@@ -204,10 +200,6 @@ void fbcon_sync(void)
     cpu_sfence();
 }
 
-/*
- * Repaint unless we did so very recently, in which case fbcon_tick() picks
- * it up. Until the timer is known to run, always repaint.
- */
 void fbcon_flush(void)
 {
     if (!timer_live || ticks_since_paint >= FLUSH_TICKS)
@@ -279,7 +271,7 @@ static void erase_display(int mode)
         fill_cells(0, cy, (cx < cols ? cx : cols - 1) + 1, cy + 1);
     } else {
         fill_cells(0, 0, cols, rows);
-        invalidate();   /* also wipes anything drawn behind our back */
+        invalidate();
     }
 }
 
@@ -513,7 +505,6 @@ static void feed(char c)
     }
 }
 
-/* Updates the cells only; callers follow up with fbcon_flush() or _sync(). */
 void fbcon_putc(char c)
 {
     if (gfx)
@@ -582,7 +573,7 @@ void fbcon_init(struct limine_framebuffer_response *resp)
         cells = NULL;
         return;
     }
-    memset(fb, 0, bytes);   /* including the margins no cell covers */
+    memset(fb, 0, bytes);
     fill_cells(0, 0, cols, rows);
     invalidate();
     ready = true;

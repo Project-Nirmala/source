@@ -60,36 +60,21 @@ $(INITRD): $(ROOTBINS) $(ROOTETC)
 	@for a in $(ALIASES); do cp -f "$(BUILD)/rootfs/$${a#*:}" "$(BUILD)/rootfs/$${a%%:*}"; done
 	@chmod 600 "$(BUILD)/rootfs/etc/passwd" 2>/dev/null || true
 	@chmod 1777 "$(BUILD)/rootfs/tmp" "$(BUILD)/rootfs/var/tmp"
-	$(Q)tar --format=ustar --sort=name --owner=0 --group=0 --numeric-owner \
+	$(Q)tar $(TARFLAGS) \
 		-cf $@ -C $(BUILD)/rootfs $(TARDIRS)
 
 $(LIMINE)/limine:
 	$(LOG) "LIMINE" "$(LIMINE)"
-	@test -f $(LIMINE)/limine.c || { echo "vendored limine missing in $(LIMINE)" >&2; exit 1; }
+	@test -d $(LIMINE) || tar xzf vendor/limine.tar.gz
 	$(Q)cd $(LIMINE) && $(MAKE)
 
 limine: $(LIMINE)/limine
 
 iso: $(ISO)
 
-$(ISO): $(KERNEL) $(INITRD) boot/limine.conf $(AUTOCONF) $(LIMINE)/limine
+$(ISO): $(KERNEL) $(INITRD) boot/limine.conf $(AUTOCONF) $(LIMINE)/limine scripts/iso.sh
 	$(LOG) "ISO" "$@"
-	$(Q)rm -rf $(BUILD)/iso
-	$(Q)mkdir -p $(BUILD)/iso/boot/limine $(BUILD)/iso/EFI/BOOT
-	$(Q)cp $(KERNEL) $(BUILD)/iso/boot/nirmala
-	$(Q)cp $(INITRD) $(BUILD)/iso/boot/initrd.tar
-	$(Q)sed -e 's/^timeout:.*/timeout: $(BOOT_TIMEOUT)/' \
-		-e 's|@CMDLINE@|$(CMDLINE)|' \
-		boot/limine.conf > $(BUILD)/iso/boot/limine/limine.conf
-	$(Q)cp $(LIMINE)/limine-bios.sys $(LIMINE)/limine-bios-cd.bin \
-	   $(LIMINE)/limine-uefi-cd.bin $(BUILD)/iso/boot/limine/
-	$(Q)cp $(LIMINE)/BOOTX64.EFI $(BUILD)/iso/EFI/BOOT/
-	$(Q)xorriso -as mkisofs -R -r -J -b boot/limine/limine-bios-cd.bin \
-		-no-emul-boot -boot-load-size 4 -boot-info-table -hfsplus \
-		-apm-block-size 2048 --efi-boot boot/limine/limine-uefi-cd.bin \
-		-efi-boot-part --efi-boot-image --protective-msdos-label \
-		$(BUILD)/iso -o $@
-	$(Q)$(LIMINE)/limine bios-install $@
+	$(Q)sh scripts/iso.sh $@ $(KERNEL) $(INITRD) $(LIMINE) $(BUILD)/iso "$(BOOT_TIMEOUT)" "$(CMDLINE)"
 
 $(DISK):
 	$(LOG) "DISK" "$@"
@@ -116,19 +101,26 @@ test: $(KERNEL) $(INITRD)
 	$(Q)$(HOSTCC) $(HOSTFLAGS) -idirafter lib/libc/include -DLEMON_HOST_TEST tests/mkroot_test.c bin/install/src/mkroot.c \
 		sys/fs/lemon_core.c lib/libdisk/gpt.c -o $(BUILD)/mkroot_test
 	$(Q)$(BUILD)/mkroot_test
+	$(LOG) "TEST" "fbcon_test"
+	$(Q)$(HOSTCC) $(HOSTFLAGS) tests/fbcon_test.c sys/dev/fbcon.c sys/dev/font8x16.c -o $(BUILD)/fbcon_test
+	$(Q)$(BUILD)/fbcon_test >/dev/null
 	$(LOG) "TEST" "lemon_test"
 	$(Q)$(HOSTCC) $(HOSTFLAGS) -DLEMON_HOST_TEST tests/lemon_test.c sys/fs/lemon_core.c -o $(BUILD)/lemon_test
 	$(Q)$(BUILD)/lemon_test
 
-.PHONY: all iso run run-gui debug limine test disk-reset menuconfig defconfig showconfig setconfig
+.PHONY: all iso run run-gui debug limine test disk-reset test-toolchain repo
 
 build/rootfs/usr/share/limine/BOOTX64.EFI: $(LIMINE)/limine
 	$(LOG) "CP" "$@"
 	@mkdir -p build/rootfs/usr/share/limine
 	$(Q)cp $(LIMINE)/BOOTX64.EFI $@
 
+test-toolchain: $(INITRD)
+	$(LOG) "TEST" "toolchain"
+	$(Q)sh tests/toolchain_test.sh
+
 repo: iso
 	$(LOG) "REPO" "$(BUILD)/repo"
-	$(Q)scripts/repo/mkrepo.sh . $(BUILD) $(BUILD)/repo
+	$(Q)scripts/mkrepo.sh . $(BUILD) $(BUILD)/repo
 
 .PHONY: repo

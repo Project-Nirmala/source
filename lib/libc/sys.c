@@ -149,9 +149,15 @@ int nanosleep(const struct timespec *req, struct timespec *rem)
 
     ts[0] = (long)req->tv_sec;
     ts[1] = req->tv_nsec;
-    r = (int)fix(raw(SYS_nanosleep, (long)ts, 0, 0));
-    if (r < 0 && errno == EINTR && rem)
-        *rem = *req;
+    {
+        long left[2] = { 0, 0 };
+
+        r = (int)fix(raw(SYS_nanosleep, (long)ts, (long)left, 0));
+        if (r < 0 && errno == EINTR && rem) {
+            rem->tv_sec = left[0];
+            rem->tv_nsec = left[1];
+        }
+    }
     return r;
 }
 

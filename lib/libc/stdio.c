@@ -160,7 +160,7 @@ int getc(FILE *f)
     return fgetc(f);
 }
 
-int getchar(void)
+__attribute__((weak)) int getchar(void)
 {
     return fgetc(stdin);
 }
@@ -310,7 +310,7 @@ int putc(int c, FILE *f)
     return fputc(c, f);
 }
 
-int putchar(int c)
+__attribute__((weak)) int putchar(int c)
 {
     return fputc(c, stdout);
 }
@@ -893,12 +893,12 @@ int vsprintf(char *buf, const char *fmt, va_list ap)
     return vsnprintf(buf, (size_t)-1 >> 1, fmt, ap);
 }
 
-int vprintf(const char *fmt, va_list ap)
+__attribute__((weak)) int vprintf(const char *fmt, va_list ap)
 {
     return vfprintf(stdout, fmt, ap);
 }
 
-int printf(const char *fmt, ...)
+__attribute__((weak)) int printf(const char *fmt, ...)
 {
     va_list ap;
     int n;

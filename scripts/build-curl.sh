@@ -8,12 +8,12 @@ SUM=a889ac9dbba3644271bd9d1302b5c22a088893719b72be3487bc3d401e5c4e80
 if [ ! -f "$OUT/curl/.pin-$VER" ]; then
     rm -rf "$OUT/curl"
     mkdir -p "$OUT/curl"
-    cp "$SRC/ports/dist/curl-8.11.1.tar.gz" "$OUT/curl.tgz"
+    cp "$SRC/vendor/curl-8.11.1.tar.gz" "$OUT/curl.tgz"
     echo "$SUM  $OUT/curl.tgz" | sha256sum -c - >/dev/null
     tar xzf "$OUT/curl.tgz" -C "$OUT/curl" --strip-components=1
     touch "$OUT/curl/.pin-$VER"
 fi
-cp "$SRC/scripts/patches/curl/curl_config.h" "$OUT/curl/lib/curl_config.h"
+cp "$SRC/scripts/curl/curl_config.h" "$OUT/curl/lib/curl_config.h"
 CF="-std=gnu11 -O2 -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -fno-pie -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections -m64 -nostdinc -I$(gcc -print-file-name=include) -I$OUT/curl/include -I$OUT/curl/lib -I$OUT/curl/src -I$BSSL/inc -I$SRC/lib/libc/include -I$SRC/include -idirafter $SRC/sys/include -D_DEFAULT_SOURCE -include sys/types.h -include sys/select.h -include sys/socket.h -include fcntl.h -include unistd.h -DHAVE_CONFIG_H -DCURL_STATICLIB -w -Wno-error=implicit-function-declaration"
 LDF="-m elf_x86_64 -nostdlib -static -z max-page-size=0x1000 -z noexecstack --gc-sections -s -T $SRC/lib/libc/user.ld"
 cat > "$OUT/lst.mk" <<MK
@@ -29,7 +29,7 @@ curlxsrc:
 MK
 cd "$OUT/curl"
 if grep -q "br_prng_seeder seeder;" lib/vtls/bearssl.c; then
-    patch -p1 < "$SRC/scripts/patches/curl/bearssl-seed.patch" >/dev/null
+    patch -p1 < "$SRC/scripts/curl/bearssl-seed.patch" >/dev/null
 fi
 rm -rf "$OUT/obj"
 mkdir -p "$OUT/obj"

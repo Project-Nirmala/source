@@ -3,7 +3,7 @@ pkgver=2023.2
 pkgrel=1
 pkgdesc="X.Org protocol headers"
 depends=""
-source="dist/xorgproto-2023.2.tar.gz"
+source="http://archive.ubuntu.com/ubuntu/pool/main/x/xorgproto/xorgproto_2023.2.orig.tar.gz"
 sha256="c791aad9b5847781175388ebe2de85cb5f024f8dabf526d5d699c4f942660cc3"
 
 build() {

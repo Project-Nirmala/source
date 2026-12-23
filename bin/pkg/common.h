@@ -27,8 +27,6 @@ struct recipe {
 	char *sha256;
 	char *choices;
 	char *resume;
-	char *provides;
-	char *conflicts;
 };
 
 extern const char *root;

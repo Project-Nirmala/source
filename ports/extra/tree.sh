@@ -3,7 +3,7 @@ pkgver=2.1.1
 pkgrel=1
 pkgdesc="Directory listing as a tree built from source"
 depends="devel"
-source="dist/tree-2.1.1.tar.gz"
+source="http://archive.ubuntu.com/ubuntu/pool/universe/t/tree/tree_2.1.1.orig.tar.gz"
 sha256="d3c3d55f403af7c76556546325aa1eca90b918cbaaf6d3ab60a49d8367ab90d5"
 
 pcc() {

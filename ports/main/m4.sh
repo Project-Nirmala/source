@@ -3,7 +3,7 @@ pkgver=6.7
 pkgrel=1
 pkgdesc="OpenBSD m4 (om4) built from source"
 depends="devel"
-source="dist/m4-6.7.tar.gz dist/m4-nirmala-6.7.tar.gz"
+source="https://github.com/ibara/m4/archive/refs/tags/om4-6.7.tar.gz dist/m4-nirmala-6.7.tar.gz"
 sha256="569faec9990384a5f5e800d92321dbbf013a951ee59f832147298217ac5f1f39 0c6496f695d83121a8314a129b462175b1d7bcfd360b9faad53e3626dc3b4556"
 
 pcc() {

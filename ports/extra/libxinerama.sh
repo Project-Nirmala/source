@@ -3,7 +3,7 @@ pkgver=1.1.4
 pkgrel=1
 pkgdesc="Xinerama extension library"
 depends="devel xorgproto libx11 libxext"
-source="dist/libxinerama-1.1.4.tar.gz"
+source="http://archive.ubuntu.com/ubuntu/pool/main/libx/libxinerama/libxinerama_1.1.4.orig.tar.gz"
 sha256="64de45e18cc76b8e703cb09b3c9d28bd16e3d05d5cd99f2d630de2d62c3acc18"
 
 pcc() {

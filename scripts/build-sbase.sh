@@ -10,7 +10,7 @@ if [ -z "$SBASE_SRC" ]; then
     if [ ! -f "$OUT/src/.pin-$PIN" ]; then
         rm -rf "$OUT/src"
         mkdir -p "$OUT/src"
-        cp "$SRC/ports/dist/sbase-0.1.tar.gz" "$OUT/sbase.tgz"
+        cp "$SRC/vendor/sbase-b30fb56.tar.gz" "$OUT/sbase.tgz"
         echo "$SUM  $OUT/sbase.tgz" | sha256sum -c - >/dev/null
         tar xzf "$OUT/sbase.tgz" -C "$OUT/src" --strip-components=1
         touch "$OUT/src/.pin-$PIN"
@@ -20,8 +20,8 @@ fi
 SBASE_SRC=$(cd "$SBASE_SRC" && pwd)
 rm -rf "$OUT/srcp"
 cp -a "$SBASE_SRC" "$OUT/srcp"
-cp "$SRC"/scripts/patches/sbase-override/*.c "$OUT/srcp/"
-sh "$SRC/scripts/patches/sbase-fixmsgs.sh" "$OUT/srcp"
+cp "$SRC"/scripts/sbase-override/*.c "$OUT/srcp/"
+sh "$SRC/scripts/sbase-fixmsgs.sh" "$OUT/srcp"
 SBASE_SRC=$OUT/srcp
 CF="-std=gnu99 -O2 -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -fno-pie -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections -m64 -nostdinc -I$(gcc -print-file-name=include) -I$SBASE_SRC -I$SRC/lib/libc/include -I$SRC/include -idirafter $SRC/sys/include -D_DEFAULT_SOURCE -w"
 LDF="-m elf_x86_64 -nostdlib -static -z max-page-size=0x1000 -z noexecstack --gc-sections -s -T $SRC/lib/libc/user.ld"
