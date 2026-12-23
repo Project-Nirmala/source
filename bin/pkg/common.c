@@ -26,12 +26,47 @@ const char *appindex_url;
 
 static char *lockfile;
 static int locked;
+static int progress_open;
+
+void
+progress(size_t done, size_t total)
+{
+	static size_t last_pct, last_total;
+	char bar[21];
+	size_t i, fill, pct;
+
+	if (!total || !verbose() || !isatty(2))
+		return;
+	if (done > total)
+		done = total;
+	pct = done * 100 / total;
+	if (progress_open && done < total && pct == last_pct && total == last_total)
+		return;
+	last_pct = pct;
+	last_total = total;
+	fill = done * 20 / total;
+	for (i = 0; i < 20; i++)
+		bar[i] = i < fill ? '#' : '-';
+	bar[20] = 0;
+	fprintf(stderr, "\r     [%s] %lu/%lu", bar, (unsigned long)done, (unsigned long)total);
+	fflush(stderr);
+	progress_open = 1;
+}
+
+void
+progress_end(void)
+{
+	if (progress_open)
+		fputc('\n', stderr);
+	progress_open = 0;
+}
 
 void
 die(const char *fmt, ...)
 {
 	va_list ap;
 
+	progress_end();
 	fputs("pkg: ", stderr);
 	va_start(ap, fmt);
 	vfprintf(stderr, fmt, ap);
@@ -862,7 +897,7 @@ fetch_script(const char *spec, struct entry *e)
 	{
 		int saved = fetch_mode, bad;
 
-		fetch_mode = 2;
+		fetch_mode = 0;
 		bad = fetch(e->url, script);
 		fetch_mode = saved;
 		if (bad)

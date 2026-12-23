@@ -1,11 +1,9 @@
-NirmalaSYS             x86_64          November 2026
-Copyright (c) 2026 Blixsful. All rights reserved.
-Use is subject to license terms.
+ o  .-""""-. 
+  o/        \      NirmalaSYS x86_64
+o |  @    @  |     December 2026
+  /          \     (c) 2026 Blixsful, CDDL-1.0
+ (__/\____/\__) 
 
-This system is covered by the Common Development and Distribution
-License, Version 1.0 (CDDL-1.0). The license text is in
-/usr/share/doc/LICENSE and third-party notices are in /usr/share/doc/NOTICE.
-
-NirmalaSYS comes with ABSOLUTELY NO WARRANTY, to the extent permitted by
-applicable law.
-
+License and notices: /usr/share/doc
+This system comes with ABSOLUTELY NO WARRANTY.
+Run '/bin/install' to install system to your disk.

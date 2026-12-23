@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "common.h"
@@ -16,21 +17,69 @@ cleanup(void)
 		rm_rf(work);
 }
 
+static int
+count_run(const char *script, const char *a1, const char *a2, const char *a3, size_t total, size_t *count)
+{
+	char *argv[] = { SH, "-c", (char *)script, "pkg", (char *)a1, (char *)a2, (char *)a3, NULL };
+	char buf[4096];
+	ssize_t r, i;
+	pid_t pid;
+	int p[2], st;
+
+	*count = 0;
+	if (pipe(p) < 0 || (pid = fork()) < 0)
+		die("cannot run %s", SH);
+	if (pid == 0) {
+		dup2(p[1], 1);
+		close(p[0]);
+		close(p[1]);
+		execvp(argv[0], argv);
+		_exit(127);
+	}
+	close(p[1]);
+	while ((r = read(p[0], buf, sizeof(buf))) > 0) {
+		for (i = 0; i < r; i++)
+			*count += buf[i] == '\n';
+		progress(*count, total);
+	}
+	close(p[0]);
+	if (waitpid(pid, &st, 0) < 0 || !WIFEXITED(st))
+		return 255;
+	return WEXITSTATUS(st);
+}
+
+static int
+unpack(const char *decomp, const char *file, const char *dest, const char *errfile)
+{
+	char *list = xasprintf("%s 2>/dev/null | tar -t -f - 2>/dev/null", decomp);
+	char *script = xasprintf("%s 2>/dev/null | tar -x -v -C \"$2\" -f - 2>\"$3\"", decomp);
+	size_t total = 0, done;
+	int rc;
+
+	if (verbose() && isatty(2))
+		count_run(list, file, "", "", 0, &total);
+	rc = count_run(script, file, dest, errfile, total, &done);
+	progress_end();
+	free(list);
+	free(script);
+	return rc;
+}
+
 static void
 extract(const char *file, const char *dest, const char *errfile)
 {
-	const char *script;
+	const char *decomp;
 	char *err, *line, *save = NULL;
 	int rc, real = 0, skipped = 0;
 
 	if (strstr(file, ".tar.gz") || strstr(file, ".tgz"))
-		script = "gzip -dc \"$1\" 2>/dev/null | tar -x -C \"$2\" -f - 2>\"$3\"";
+		decomp = "gzip -dc \"$1\"";
 	else if (strstr(file, ".tar.bz2") || strstr(file, ".tbz2"))
-		script = "bzip2 -dc \"$1\" 2>/dev/null | tar -x -C \"$2\" -f - 2>\"$3\"";
+		decomp = "bzip2 -dc \"$1\"";
 	else if (strstr(file, ".tar.zst"))
-		script = "zstd -dc \"$1\" 2>/dev/null | tar -x -C \"$2\" -f - 2>\"$3\"";
+		decomp = "zstd -dc \"$1\"";
 	else if (strstr(file, ".tar"))
-		script = "tar -x -C \"$2\" -f \"$1\" 2>\"$3\"";
+		decomp = "cat \"$1\"";
 	else {
 		char *dst = xasprintf("%s/%s", dest, strrchr(file, '/') ? strrchr(file, '/') + 1 : file);
 		size_t n = strlen(dst);
@@ -45,7 +94,7 @@ extract(const char *file, const char *dest, const char *errfile)
 			die("extract failed: %s", file);
 		return;
 	}
-	if (!run_sh(script, file, dest, errfile))
+	if (!unpack(decomp, file, dest, errfile))
 		return;
 	if (!(err = slurp(errfile)))
 		die("extract failed: %s", file);

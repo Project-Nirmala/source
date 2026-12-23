@@ -146,7 +146,7 @@ QEMUCON = -chardev stdio,id=con0,mux=on,signal=off -serial chardev:con0 \
           -object monitor-hmp,id=mon0,chardev=con0
 QEMUNET ?= -netdev user,id=net0 -device virtio-net-pci,netdev=net0,disable-modern=on,disable-legacy=off
 QEMUFLAGS = -M q35 -m $(QEMU_MEM) -smp $(QEMU_SMP) -cdrom $(ISO) $(QEMUCON) $(QEMUDISK) $(QEMUNET) \
-            -display none -no-reboot -no-shutdown
+            -display none
 HOSTFLAGS = -O1 -g -fsanitize=address,undefined -Wall -Wextra -Wno-array-bounds -Wno-unused-parameter -Iinclude -Isys/include -Isys/arch/amd64/include
 EOF
 } > "$OUT"

@@ -262,6 +262,17 @@ static int write_settings(struct lemon *l, const struct sysconfig *c)
     return write_line(l, "network", net);
 }
 
+static const char installed_motd[] =
+    " o  .-\"\"\"\"-.\n"
+    "  o/        \\      NirmalaSYS x86_64\n"
+    "o |  @    @  |     December 2026\n"
+    "  /          \\     (c) 2026 Blixsful, CDDL-1.0\n"
+    " (__/\\____/\\__)\n"
+    "\n"
+    "License and notices: /usr/share/doc\n"
+    "This system comes with ABSOLUTELY NO WARRANTY.\n"
+    "\n";
+
 int mkroot(int fd, uint64_t first, uint64_t nsect, const struct account *acc, unsigned nacc,
            const struct sysconfig *cfg)
 {
@@ -324,6 +335,10 @@ int mkroot(int fd, uint64_t first, uint64_t nsect, const struct account *acc, un
     }
     if (write_file(&l, "/etc", "passwd", 0600, db, dblen) < 0) {
         dprintf(2, "install: cannot write /etc/passwd\n");
+        goto out;
+    }
+    if (write_file(&l, "/etc", "motd", 0644, installed_motd, sizeof(installed_motd) - 1) < 0) {
+        dprintf(2, "install: cannot write /etc/motd\n");
         goto out;
     }
     if (cfg && write_settings(&l, cfg) < 0) {

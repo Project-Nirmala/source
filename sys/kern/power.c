@@ -4,8 +4,14 @@
 #include <io.h>
 #include <mm.h>
 #include <cpu.h>
+#include <proc.h>
 
 uint64_t acpi_rsdp_phys;
+
+#define PM1_PWRBTN 0x0100
+#define SIG_POWEROFF 12
+
+static uint16_t button_port[2];
 
 struct acpi_hdr {
     char     sig[4];
@@ -71,11 +77,58 @@ static const uint8_t *find_table(const char *sig)
     return NULL;
 }
 
+static void acpi_enable(const uint8_t *fadt)
+{
+    uint16_t pm1a = (uint16_t)rd32(fadt + 64);
+    uint32_t smi = rd32(fadt + 48);
+    int i;
+
+    if (!pm1a || (inw(pm1a) & 1) || !smi || !fadt[52])
+        return;
+    outb((uint16_t)smi, fadt[52]);
+    for (i = 0; i < 300 && !(inw(pm1a) & 1); i++)
+        for (volatile int w = 0; w < 100000; w++)
+            ;
+}
+
+void power_button_init(void)
+{
+    const uint8_t *fadt = find_table("FACP");
+    uint16_t base, half;
+    int i;
+
+    if (!fadt || rd32(fadt + 4) < 89)
+        return;
+    acpi_enable(fadt);
+    half = fadt[88] / 2;
+    for (i = 0; i < 2; i++) {
+        base = (uint16_t)rd32(fadt + 56 + 4 * i);
+        if (!base || !half)
+            continue;
+        outw(base, PM1_PWRBTN);
+        outw((uint16_t)(base + half), inw((uint16_t)(base + half)) | PM1_PWRBTN);
+        button_port[i] = base;
+    }
+}
+
+void power_button_poll(void)
+{
+    int i;
+
+    for (i = 0; i < 2; i++) {
+        if (!button_port[i] || !(inw(button_port[i]) & PM1_PWRBTN))
+            continue;
+        outw(button_port[i], PM1_PWRBTN);
+        kprintf("Power button pressed.\n");
+        proc_signal(1, SIG_POWEROFF);
+    }
+}
+
 /* Read the \_S5 sleep type out of the DSDT and write it to the PM1 control block. */
 static void acpi_poweroff(void)
 {
     const uint8_t *fadt = find_table("FACP"), *dsdt, *p, *end;
-    uint32_t pm1a, pm1b, smi;
+    uint32_t pm1a, pm1b;
     uint64_t d;
     uint16_t typa = 0, typb = 0;
     bool found = false;
@@ -90,7 +143,6 @@ static void acpi_poweroff(void)
     dsdt = phys(d);
     if (!sig_is(dsdt, "DSDT", 4))
         return;
-    smi = rd32(fadt + 48);
     pm1a = rd32(fadt + 64);
     pm1b = rd32(fadt + 68);
     if (!pm1a)
@@ -115,14 +167,7 @@ static void acpi_poweroff(void)
     }
     if (!found)
         return;
-    if (!(inw((uint16_t)pm1a) & 1) && smi && fadt[52]) {
-        int i;
-
-        outb((uint16_t)smi, fadt[52]);
-        for (i = 0; i < 300 && !(inw((uint16_t)pm1a) & 1); i++)
-            for (volatile int w = 0; w < 100000; w++)
-                ;
-    }
+    acpi_enable(fadt);
     outw((uint16_t)pm1a, (uint16_t)(typa | 0x2000));
     if (pm1b)
         outw((uint16_t)pm1b, (uint16_t)(typb | 0x2000));

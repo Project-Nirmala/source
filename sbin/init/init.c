@@ -6,6 +6,8 @@
 #include <string.h>
 #include <netcfg.h>
 #include <sys/swap.h>
+#include <sys/reboot.h>
+#include <signal.h>
 
 static pid_t spawn(const char *path, char *const argv[], char *const envp[])
 {
@@ -71,6 +73,12 @@ static void apply_settings(void)
     }
 }
 
+static void on_power_button(int sig)
+{
+    (void)sig;
+    reboot(RB_POWER_OFF);
+}
+
 int main(int argc, char **argv, char **envp)
 {
     static char *const login_argv[] = { "login", 0 };
@@ -79,6 +87,7 @@ int main(int argc, char **argv, char **envp)
 
     (void)argc;
     (void)argv;
+    signal(SIGUSR2, on_power_button);
 
 #if CONFIG_SELFTEST
     {

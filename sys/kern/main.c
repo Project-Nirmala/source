@@ -99,6 +99,7 @@ void kmain(void)
     proc_init();
     pit_init(HZ);
     wallclock_init();
+    power_button_init();
     kprintf("[ok] pic + lapic + pit @ %u Hz, scheduler\n", pit_hz());
     kprintf("[ok] tty: serial rx + ps/2 keyboard\n");
 

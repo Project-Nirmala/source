@@ -40,6 +40,8 @@ extern const char *appindex_url;
 void pkg_init(void);
 _Noreturn void die(const char *fmt, ...);
 void msg(const char *fmt, ...);
+void progress(size_t done, size_t total);
+void progress_end(void);
 void *xmalloc(size_t n);
 char *xstrdup(const char *s);
 char *xasprintf(const char *fmt, ...);

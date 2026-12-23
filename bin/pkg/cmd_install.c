@@ -32,14 +32,17 @@ upgrade_plan(struct strv *todo)
 	if (d)
 		closedir(d);
 	sv_sort(&names);
+	msg("Fetching build scripts");
 	for (i = 0; i < names.n; i++) {
 		char *rp = xasprintf("%s/%s/repo", p, names.v[i]), *repo = slurp(rp), *spec;
 		struct entry e;
 		struct recipe r;
 		char *script, *v, *cur;
 
+		progress(i, names.n);
 		spec = repo && *first_line(repo) ? xasprintf("%s@%s", names.v[i], repo) : xstrdup(names.v[i]);
 		if (!index_lookup(spec, &e)) {
+			progress_end();
 			fprintf(stderr, "pkg: %s is no longer in its repository, skipping\n", names.v[i]);
 			continue;
 		}
@@ -51,6 +54,8 @@ upgrade_plan(struct strv *todo)
 		if (v && (!cur || strcmp(v, cur)))
 			sv_add(todo, spec);
 	}
+	progress(names.n, names.n);
+	progress_end();
 }
 
 void

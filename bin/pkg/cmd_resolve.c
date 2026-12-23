@@ -4,7 +4,17 @@
 
 #include "cmds.h"
 
-static struct strv visited, order;
+static struct strv visited, order, found;
+
+static void
+discover(const char *spec)
+{
+	char *name = xasprintf("%.*s", (int)strcspn(spec, "@"), spec);
+
+	if (!sv_has(&found, name))
+		sv_add(&found, name);
+	free(name);
+}
 
 static void
 resolve(const char *spec)
@@ -28,6 +38,9 @@ resolve(const char *spec)
 		die("cannot read build script for %s", spec);
 	sv_split(&deps, r.depends);
 	for (i = 0; i < deps.n; i++)
+		discover(deps.v[i]);
+	progress(visited.n, found.n);
+	for (i = 0; i < deps.n; i++)
 		resolve(deps.v[i]);
 	sv_add(&order, spec);
 	sv_free(&deps);
@@ -48,8 +61,15 @@ resolve_plan(int missing_only, int n, char **specs, struct strv *out)
 			*at = 0;
 		sv_add(&asked, nm);
 		free(nm);
-		resolve(specs[i]);
 	}
+	msg("Fetching build scripts");
+	for (k = 0; k < asked.n; k++) {
+		vmsg("fetching %s.sh", asked.v[k]);
+		discover(asked.v[k]);
+	}
+	for (i = 0; i < n; i++)
+		resolve(specs[i]);
+	progress_end();
 	for (k = 0; k < order.n; k++) {
 		char *nm = xstrdup(order.v[k]), *at = strchr(nm, '@');
 
