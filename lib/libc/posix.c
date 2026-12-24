@@ -328,6 +328,46 @@ struct passwd *getpwuid(uid_t uid)
     return pwscan(0, (int)uid);
 }
 
+/* Copy a static entry into the caller's buffer. Not thread safe: the lookup itself is shared. */
+static int pwcopy(const struct passwd *src, struct passwd *dst, char *buf, size_t len,
+                  struct passwd **result)
+{
+    const char *in[4];
+    char **out[4];
+    size_t n;
+    int i;
+
+    *result = 0;
+    if (!src)
+        return 0;
+    *dst = *src;
+    in[0] = src->pw_name;   out[0] = &dst->pw_name;
+    in[1] = src->pw_dir;    out[1] = &dst->pw_dir;
+    in[2] = src->pw_shell;  out[2] = &dst->pw_shell;
+    in[3] = src->pw_passwd; out[3] = &dst->pw_passwd;
+    for (i = 0; i < 4; i++) {
+        n = strlen(in[i]) + 1;
+        if (n > len)
+            return ERANGE;
+        memcpy(buf, in[i], n);
+        *out[i] = buf;
+        buf += n;
+        len -= n;
+    }
+    *result = dst;
+    return 0;
+}
+
+int getpwnam_r(const char *name, struct passwd *pwd, char *buf, size_t len, struct passwd **result)
+{
+    return pwcopy(getpwnam(name), pwd, buf, len, result);
+}
+
+int getpwuid_r(uid_t uid, struct passwd *pwd, char *buf, size_t len, struct passwd **result)
+{
+    return pwcopy(getpwuid(uid), pwd, buf, len, result);
+}
+
 static struct group *grscan(const char *name, int id)
 {
     static struct group gr;

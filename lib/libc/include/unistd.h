@@ -50,6 +50,8 @@ gid_t   getgid(void);
 gid_t   getegid(void);
 int     setuid(uid_t uid);
 int     setgid(gid_t gid);
+int     setresuid(uid_t ruid, uid_t euid, uid_t suid);
+int     setresgid(gid_t rgid, gid_t egid, gid_t sgid);
 int     unlinkat(int dirfd, const char *path, int flags);
 int     lchown(const char *path, uid_t uid, gid_t gid);
 ssize_t readlink(const char *path, char *buf, size_t n);
@@ -70,6 +72,7 @@ int     execlp(const char *file, const char *arg0, ...);
 #define _SC_NPROCESSORS_CONF 83
 #define _SC_NPROCESSORS_ONLN 84
 #define _SC_LOGIN_NAME_MAX 71
+#define _SC_GETPW_R_SIZE_MAX 70
 
 #define _POSIX_VDISABLE 0
 #define _CS_PATH 1

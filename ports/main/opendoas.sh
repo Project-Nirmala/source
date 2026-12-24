@@ -1,6 +1,6 @@
 pkgname=opendoas
 pkgver=6.8.2
-pkgrel=1
+pkgrel=2
 pkgdesc="OpenDoas, a portable doas, built from source (nopass rules only)"
 depends="devel yacc"
 source="https://github.com/Duncaen/OpenDoas/archive/refs/tags/v6.8.2.tar.gz"
@@ -25,42 +25,20 @@ build() {
 #define HAVE_FCNTL_H
 #define HAVE_DIRENT_H
 #define HAVE___ATTRIBUTE__
-int setresuid(uid_t, uid_t, uid_t);
-int setresgid(gid_t, gid_t, gid_t);
-int initgroups(const char *, gid_t);
+#define HAVE_SETRESUID
+#define HAVE_STRTONUM
+#define HAVE_STRLCPY
+#define HAVE_STRLCAT
+#define HAVE_REALLOCARRAY
+#define HAVE_ERRC
 #endif
-EOT
-    cat > nirshim.c <<'EOT'
-#include <unistd.h>
-#include <sys/types.h>
-
-int setresuid(uid_t r, uid_t e, uid_t s)
-{
-    (void)r;
-    (void)s;
-    return setuid(e);
-}
-
-int setresgid(gid_t r, gid_t e, gid_t s)
-{
-    (void)r;
-    (void)s;
-    return setgid(e);
-}
-
-int initgroups(const char *user, gid_t gid)
-{
-    (void)user;
-    (void)gid;
-    return 0;
-}
 EOT
     yacc parse.y
     mv y.tab.c parse.c
     DEFS="-O2 -D_DEFAULT_SOURCE -I. -Ilibopenbsd"
     OBJS=
     SRCS=
-    for f in parse doas env nirshim libopenbsd/closefrom libopenbsd/errc libopenbsd/verrc libopenbsd/execvpe libopenbsd/explicit_bzero libopenbsd/progname libopenbsd/reallocarray libopenbsd/strlcat libopenbsd/strlcpy libopenbsd/strtonum; do
+    for f in parse doas env libopenbsd/closefrom libopenbsd/verrc libopenbsd/execvpe libopenbsd/explicit_bzero libopenbsd/progname; do
         o=$(echo $f | tr / _)
         SRCS="$SRCS $f.c:$o.o"
         OBJS="$OBJS $o.o"

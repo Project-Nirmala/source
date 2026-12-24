@@ -428,6 +428,8 @@ long sysconf(int name)
         return 12288;
     case _SC_LOGIN_NAME_MAX:
         return 256;
+    case _SC_GETPW_R_SIZE_MAX:
+        return 1024;
     case _SC_CLK_TCK:
         return 100;
     case _SC_OPEN_MAX:

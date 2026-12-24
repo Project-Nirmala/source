@@ -47,4 +47,5 @@ void *memrchr(const void *s, int c, size_t n);
 
 int    strcoll(const char *a, const char *b);
 size_t strxfrm(char *dst, const char *src, size_t n);
+void bcopy(const void *src, void *dst, size_t n);
 #endif

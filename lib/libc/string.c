@@ -280,3 +280,8 @@ __attribute__((weak)) void *memrchr(const void *s, int c, size_t n)
             return (void *)(p + n);
     return NULL;
 }
+
+void bcopy(const void *src, void *dst, size_t n)
+{
+    memmove(dst, src, n);
+}

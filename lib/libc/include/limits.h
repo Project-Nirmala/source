@@ -3,6 +3,8 @@
 
 #define CHAR_BIT   8
 #define LOGIN_NAME_MAX 256
+#define LINE_MAX 2048
+#define NGROUPS_MAX 16
 #define SCHAR_MIN  (-128)
 #define SCHAR_MAX  127
 #define UCHAR_MAX  255
