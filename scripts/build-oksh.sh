@@ -22,6 +22,8 @@ cd oksh-$VER
 #define NO_CURSES
 #define HAVE_ASPRINTF
 #define HAVE_REALLOCARRAY
+#define HAVE_SETRESGID
+#define HAVE_SETRESUID
 #define HAVE_ST_MTIM
 #define HAVE_STRLCAT
 #define HAVE_STRLCPY
