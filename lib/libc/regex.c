@@ -539,7 +539,7 @@ static char *bre_to_ere(const char *p)
     return out;
 }
 
-int regcomp(regex_t *re, const char *pattern, int cflags)
+static int comp_string(regex_t *re, const char *pattern, int cflags)
 {
     struct parser ps;
     struct prog *pr = calloc(1, sizeof(*pr));
@@ -687,7 +687,7 @@ static int run_at(struct run *r, int pc, const char *sp)
     }
 }
 
-int regexec(const regex_t *re, const char *string, size_t nmatch, regmatch_t pmatch[], int eflags)
+static int exec_string(const regex_t *re, const char *string, size_t nmatch, regmatch_t pmatch[], int eflags)
 {
     const struct prog *pr = re->prog;
     size_t ncap = 2 * ((size_t)pr->ngroups + 1), i;
@@ -748,4 +748,52 @@ size_t regerror(int code, const regex_t *re, char *buf, size_t size)
         buf[c] = 0;
     }
     return n;
+}
+
+int regexec(const regex_t *re, const char *string, size_t nmatch, regmatch_t pmatch[], int eflags)
+{
+    regoff_t start, end;
+    size_t i;
+    char *copy;
+    int rc;
+
+    if (!(eflags & REG_STARTEND))
+        return exec_string(re, string, nmatch, pmatch, eflags);
+    start = pmatch[0].rm_so;
+    end = pmatch[0].rm_eo;
+    copy = malloc((size_t)(end - start) + 1);
+    if (!copy)
+        return REG_ESPACE;
+    memcpy(copy, string + start, (size_t)(end - start));
+    copy[end - start] = 0;
+    rc = exec_string(re, copy, nmatch, pmatch, eflags & ~REG_STARTEND);
+    if (!rc && !(re->cflags & REG_NOSUB))
+        for (i = 0; i < nmatch; i++)
+            if (pmatch[i].rm_so >= 0) {
+                pmatch[i].rm_so += start;
+                pmatch[i].rm_eo += start;
+            }
+    free(copy);
+    return rc;
+}
+
+int regcomp(regex_t *re, const char *pattern, int cflags)
+{
+    char *quoted, *q;
+    int rc;
+
+    if (!(cflags & REG_NOSPEC))
+        return comp_string(re, pattern, cflags);
+    quoted = malloc(2 * strlen(pattern) + 1);
+    if (!quoted)
+        return REG_ESPACE;
+    for (q = quoted; *pattern; pattern++) {
+        if (strchr(".[\\()*+?{|^$", *pattern))
+            *q++ = '\\';
+        *q++ = *pattern;
+    }
+    *q = 0;
+    rc = comp_string(re, quoted, (cflags & ~REG_NOSPEC) | REG_EXTENDED);
+    free(quoted);
+    return rc;
 }

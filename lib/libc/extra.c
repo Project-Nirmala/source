@@ -1,3 +1,5 @@
+#include <sys/random.h>
+#include <stdint.h>
 #include <errno.h>
 #include <signal.h>
 #include <stdint.h>
@@ -178,6 +180,30 @@ __attribute__((weak)) char *nl_langinfo(nl_item item)
         return "US-ASCII";
     case RADIXCHAR:
         return ".";
+    case ABMON_1:
+        return "Jan";
+    case ABMON_2:
+        return "Feb";
+    case ABMON_3:
+        return "Mar";
+    case ABMON_4:
+        return "Apr";
+    case ABMON_5:
+        return "May";
+    case ABMON_6:
+        return "Jun";
+    case ABMON_7:
+        return "Jul";
+    case ABMON_8:
+        return "Aug";
+    case ABMON_9:
+        return "Sep";
+    case ABMON_10:
+        return "Oct";
+    case ABMON_11:
+        return "Nov";
+    case ABMON_12:
+        return "Dec";
     default:
         return "";
     }
@@ -620,6 +646,7 @@ __attribute__((weak)) int feraiseexcept(int excepts)
 #include <limits.h>
 
 const char *__argv0;
+char *__progname = "?";
 static const char *progname_set;
 
 __attribute__((weak)) const char *getprogname(void)
@@ -637,9 +664,22 @@ __attribute__((weak)) const char *getprogname(void)
     return b;
 }
 
+void __init_progname(void)
+{
+    char *p, *b;
+
+    if (!__argv0)
+        return;
+    for (p = b = (char *)__argv0; *p; p++)
+        if (*p == '/')
+            b = p + 1;
+    __progname = b;
+}
+
 __attribute__((weak)) void setprogname(const char *name)
 {
     progname_set = name;
+    __progname = (char *)name;
 }
 
 __attribute__((weak)) void *reallocarray(void *p, size_t n, size_t size)
@@ -1411,10 +1451,7 @@ double cbrt(double x)
 
 int seteuid(uid_t uid)
 {
-    if (uid == geteuid())
-        return 0;
-    errno = EPERM;
-    return -1;
+    return setresuid((uid_t)-1, uid, (uid_t)-1);
 }
 
 void setlinebuf(FILE *f)
@@ -1425,20 +1462,79 @@ void setlinebuf(FILE *f)
 void arc4random_buf(void *buf, size_t n)
 {
     unsigned char *p = buf;
-    int fd = open("/dev/random", O_RDONLY);
 
-    while (fd >= 0 && n) {
-        ssize_t r = read(fd, p, n);
+    while (n) {
+        ssize_t r = getrandom(p, n, 0);
 
+        if (r < 0 && errno == EINTR)
+            continue;
         if (r <= 0)
-            break;
+            abort();
         p += r;
         n -= (size_t)r;
     }
-    if (fd >= 0)
-        close(fd);
+}
+
+uint32_t arc4random(void)
+{
+    uint32_t v;
+
+    arc4random_buf(&v, sizeof(v));
+    return v;
+}
+
+uint32_t arc4random_uniform(uint32_t bound)
+{
+    uint32_t v, min;
+
+    if (bound < 2)
+        return 0;
+    min = -bound % bound;
+    do
+        v = arc4random();
+    while (v < min);
+    return v % bound;
+}
+
+void explicit_bzero(void *p, size_t n)
+{
+    volatile unsigned char *v = p;
+
     while (n--)
-        *p++ = (unsigned char)(rand() >> 7);
+        *v++ = 0;
+}
+
+void freezero(void *p, size_t n)
+{
+    if (p)
+        explicit_bzero(p, n);
+    free(p);
+}
+
+int timingsafe_bcmp(const void *a, const void *b, size_t n)
+{
+    const unsigned char *x = a, *y = b;
+    unsigned char d = 0;
+
+    while (n--)
+        d |= *x++ ^ *y++;
+    return d != 0;
+}
+
+int timingsafe_memcmp(const void *a, const void *b, size_t n)
+{
+    const unsigned char *x = a, *y = b;
+    int res = 0, done = 0;
+
+    while (n--) {
+        int lt = (*x - *y) >> 8, gt = (*y - *x) >> 8;
+
+        res |= (gt & ~lt & 1 & ~done) - (lt & ~gt & 1 & ~done);
+        done |= lt | gt;
+        x++;
+        y++;
+    }
+    return res;
 }
 
 /*

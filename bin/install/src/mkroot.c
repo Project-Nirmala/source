@@ -181,7 +181,7 @@ static void to_hex(const uint8_t *in, size_t n, char *out)
     out[2 * n] = 0;
 }
 
-static int passwd_line(const struct account *a, char *out, size_t size)
+static int account_lines(const struct account *a, char *out, size_t size, char *shadow, size_t ssize)
 {
     uint8_t rnd[16];
     char salt[17], hex[65];
@@ -194,7 +194,10 @@ static int passwd_line(const struct account *a, char *out, size_t size)
     sha256_update(&s, salt, strlen(salt));
     sha256_update(&s, a->password, strlen(a->password));
     sha256_hex(&s, hex);
-    n = snprintf(out, size, "%s:%s:%s:%u:%u:%s:%s\n", a->name, salt, hex, (unsigned)a->uid, (unsigned)a->gid,
+    n = snprintf(shadow, ssize, "%s:%s:%s\n", a->name, salt, hex);
+    if (n <= 0 || (size_t)n >= ssize)
+        return -1;
+    n = snprintf(out, size, "%s:x:*:%u:%u:%s:%s\n", a->name, (unsigned)a->uid, (unsigned)a->gid,
                  a->home, a->shell);
     return n > 0 && (size_t)n < size ? n : -1;
 }
@@ -279,8 +282,8 @@ int mkroot(int fd, uint64_t first, uint64_t nsect, const struct account *acc, un
     struct udev *u = calloc(1, sizeof(*u));
     struct blkdev dev;
     struct lemon l;
-    char db[1024];
-    size_t dblen = 0;
+    char db[1024], shadow[1024], doas[512] = "permit nopass root\n";
+    size_t dblen = 0, shlen = 0, dlen = strlen(doas);
     uint8_t *seen;
     uint32_t nblocks = (uint32_t)(nsect / (LEMON_BSIZE / 512)), ninodes;
     unsigned i;
@@ -321,19 +324,25 @@ int mkroot(int fd, uint64_t first, uint64_t nsect, const struct account *acc, un
         goto out;
     }
     for (i = 0; i < nacc; i++) {
-        int n = passwd_line(&acc[i], db + dblen, sizeof(db) - dblen);
+        int n = account_lines(&acc[i], db + dblen, sizeof(db) - dblen, shadow + shlen, sizeof(shadow) - shlen);
 
         if (n < 0) {
             dprintf(2, "install: too many accounts for /etc/passwd\n");
             goto out;
         }
         dblen += (size_t)n;
+        shlen += strlen(shadow + shlen);
+        /* users other than root may use doas with their own password */
+        if (acc[i].uid != 0)
+            dlen += (size_t)snprintf(doas + dlen, sizeof(doas) - dlen, "permit %s\n", acc[i].name);
         if (strcmp(acc[i].home, "/root") && make_dir(&l, acc[i].home, 0700, acc[i].uid, acc[i].gid) < 0) {
             dprintf(2, "install: cannot create %s\n", acc[i].home);
             goto out;
         }
     }
-    if (write_file(&l, "/etc", "passwd", 0600, db, dblen) < 0) {
+    if (write_file(&l, "/etc", "passwd", 0644, db, dblen) < 0 ||
+        write_file(&l, "/etc", "shadow", 0600, shadow, shlen) < 0 ||
+        write_file(&l, "/etc", "doas.conf", 0600, doas, dlen) < 0) {
         dprintf(2, "install: cannot write /etc/passwd\n");
         goto out;
     }

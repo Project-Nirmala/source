@@ -1,3 +1,5 @@
+#include <errno.h>
+#include <shadow.h>
 #include <dirent.h>
 #include <stdio.h>
 #include <string.h>
@@ -309,7 +311,11 @@ static struct passwd *pwscan(const char *name, int id)
             pw.pw_gid = atoi(g);
             pw.pw_dir = dir;
             pw.pw_shell = sh;
-            snprintf(pwhash, sizeof(pwhash), "%s$%s", salt, hash);
+            pw.pw_gecos = "";    /* /etc/passwd has no such field */
+            if (!strcmp(salt, "x"))
+                snprintf(pwhash, sizeof(pwhash), "x");    /* the hash is in /etc/shadow */
+            else
+                snprintf(pwhash, sizeof(pwhash), "%s$%s", salt, hash);
             pw.pw_passwd = pwhash;
             return &pw;
         }
@@ -332,8 +338,8 @@ struct passwd *getpwuid(uid_t uid)
 static int pwcopy(const struct passwd *src, struct passwd *dst, char *buf, size_t len,
                   struct passwd **result)
 {
-    const char *in[4];
-    char **out[4];
+    const char *in[5];
+    char **out[5];
     size_t n;
     int i;
 
@@ -345,7 +351,8 @@ static int pwcopy(const struct passwd *src, struct passwd *dst, char *buf, size_
     in[1] = src->pw_dir;    out[1] = &dst->pw_dir;
     in[2] = src->pw_shell;  out[2] = &dst->pw_shell;
     in[3] = src->pw_passwd; out[3] = &dst->pw_passwd;
-    for (i = 0; i < 4; i++) {
+    in[4] = src->pw_gecos;  out[4] = &dst->pw_gecos;
+    for (i = 0; i < 5; i++) {
         n = strlen(in[i]) + 1;
         if (n > len)
             return ERANGE;
@@ -366,6 +373,31 @@ int getpwnam_r(const char *name, struct passwd *pwd, char *buf, size_t len, stru
 int getpwuid_r(uid_t uid, struct passwd *pwd, char *buf, size_t len, struct passwd **result)
 {
     return pwcopy(getpwuid(uid), pwd, buf, len, result);
+}
+
+/* /etc/shadow is "name:salt:hash", readable by root only. */
+struct spwd *getspnam(const char *name)
+{
+    static struct spwd sp;
+    static char line[256], value[160];
+    FILE *f = fopen("/etc/shadow", "r");
+    char *p, *n, *salt;
+
+    if (!f)
+        return 0;
+    while (fgets(line, sizeof(line), f)) {
+        line[strcspn(line, "\n")] = 0;
+        p = line;
+        if (!field(&p, &n) || !field(&p, &salt) || strcmp(n, name))
+            continue;
+        fclose(f);
+        snprintf(value, sizeof(value), "%s$%s", salt, p);
+        sp.sp_namp = n;
+        sp.sp_pwdp = value;
+        return &sp;
+    }
+    fclose(f);
+    return 0;
 }
 
 static struct group *grscan(const char *name, int id)
@@ -451,4 +483,32 @@ int linkat(int fd1, const char *p1, int fd2, const char *p2, int flags)
 int getpagesize(void)
 {
     return 4096;
+}
+
+int settimeofday(const struct timeval *tv, const void *tz)
+{
+    struct timespec ts;
+
+    (void)tz;
+    if (!tv)
+        return 0;
+    ts.tv_sec = tv->tv_sec;
+    ts.tv_nsec = tv->tv_usec * 1000;
+    return clock_settime(CLOCK_REALTIME, &ts);
+}
+
+int adjtime(const struct timeval *delta, struct timeval *old)
+{
+    (void)delta;
+    (void)old;
+    errno = ENOSYS;
+    return -1;
+}
+
+int posix_madvise(void *addr, size_t len, int advice)
+{
+    (void)addr;
+    (void)len;
+    (void)advice;
+    return 0;
 }

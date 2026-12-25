@@ -1,3 +1,6 @@
+#include <ctype.h>
+#include <stdlib.h>
+#include <string.h>
 #include <fnmatch.h>
 #include <ctype.h>
 #include <string.h>
@@ -123,7 +126,28 @@ static int do_match(const char *p, const char *s, int flags, int at_start)
     }
 }
 
-int fnmatch(const char *pattern, const char *string, int flags)
+static int match_case(const char *pattern, const char *string, int flags)
 {
     return do_match(pattern, string, flags, 1);
+}
+
+int fnmatch(const char *pattern, const char *string, int flags)
+{
+    char *p, *s, *c;
+    int rc = FNM_NOMATCH;
+
+    if (!(flags & FNM_CASEFOLD))
+        return match_case(pattern, string, flags);
+    p = strdup(pattern);
+    s = strdup(string);
+    if (p && s) {
+        for (c = p; *c; c++)
+            *c = (char)tolower((unsigned char)*c);
+        for (c = s; *c; c++)
+            *c = (char)tolower((unsigned char)*c);
+        rc = match_case(p, s, flags & ~FNM_CASEFOLD);
+    }
+    free(p);
+    free(s);
+    return rc;
 }

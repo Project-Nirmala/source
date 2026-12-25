@@ -176,6 +176,9 @@ static int exec_prepare_depth(const char *path, struct vnode *cwd, char *const a
         return r;
     }
     img->pml4 = pml4;
+    img->mode = vn->mode;
+    img->uid = vn->uid;
+    img->gid = vn->gid;
     return 0;
 }
 
@@ -190,6 +193,12 @@ void exec_commit(struct proc *p, const struct exec_image *img, struct trapframe 
     uint64_t old = p->pml4;
 
     p->pml4 = img->pml4;
+    if (img->mode & 04000)
+        p->euid = img->uid;
+    if (img->mode & 02000)
+        p->egid = img->gid;
+    p->suid = p->euid;
+    p->sgid = p->egid;
     p->brk_start = p->brk = img->brk;
     for (int i = 0; i < 32; i++)
         if (p->sig_handler[i] > 1)

@@ -120,7 +120,7 @@ EOT
     sed 's/char mb2\[XLC_PUBLIC(ic->core.im->core.lcd, mb_cur_max)\];/char mb2[16];/' modules/im/ximcp/imLcLkup.c > imLcLkup.c.new
     mv imLcLkup.c.new modules/im/ximcp/imLcLkup.c
     INC="-Isrc -Iinclude -Iinclude/X11 -Isrc/xcms -Isrc/xkb -Isrc/xlibi18n -Imodules/im/ximcp -Imodules/lc/gen -Imodules/lc/def -Imodules/om/generic"
-    DEFS="-O2 -D_DEFAULT_SOURCE -D_BSD_SOURCE -DHAVE_CONFIG_H $INC"
+    DEFS="-O2 -D_DEFAULT_SOURCE -D_BSD_SOURCE -D_POSIX_THREAD_SAFE_FUNCTIONS=200809L -DHAVE_CONFIG_H $INC"
     export DEFS
     if command -v pkgparallel >/dev/null 2>&1; then PAR="pkgparallel ${JOBS:+-j $JOBS}"; else PAR="xargs -n 1"; fi
     printf '%s\n' $SRC $XCMS $XKB $I18N $MODS | $PAR sh -c '

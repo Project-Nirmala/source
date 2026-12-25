@@ -28,8 +28,16 @@ int     wcswidth(const wchar_t *s, size_t n);
 
 typedef struct { int __state; } mbstate_t;
 size_t  mbrtowc(wchar_t *pwc, const char *s, size_t n, mbstate_t *ps);
+size_t  mbrlen(const char *s, size_t n, mbstate_t *ps);
 size_t  wcrtomb(char *s, wchar_t wc, mbstate_t *ps);
 wint_t  fputwc(wchar_t wc, FILE *f);
 wint_t  putwc(wchar_t wc, FILE *f);
 wint_t  putwchar(wchar_t wc);
+unsigned long long wcstoull(const wchar_t *s, wchar_t **end, int base);
+wint_t  fgetwc(FILE *f);
+wchar_t *fgetwln(FILE *f, size_t *len);
+int     fwprintf(FILE *f, const wchar_t *fmt, ...);
+int     wcscoll(const wchar_t *a, const wchar_t *b);
+wchar_t *wcsstr(const wchar_t *h, const wchar_t *n);
+double  wcstod(const wchar_t *s, wchar_t **end);
 #endif

@@ -192,7 +192,7 @@ long sys_sysctl(uint64_t uname, uint64_t namelen, uint64_t oldp, uint64_t oldlen
     if (newp) {
         if (!(k->flags & CTLFLAG_READWRITE & ~CTLFLAG_READONLY))
             return -EPERM;
-        if (curproc->uid != 0)
+        if (curproc->euid != 0)
             return -EPERM;
         if (newlen == 0 || newlen > 64)
             return -EINVAL;

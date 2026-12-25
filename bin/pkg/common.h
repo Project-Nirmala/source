@@ -27,6 +27,7 @@ struct recipe {
 	char *sha256;
 	char *choices;
 	char *resume;
+	char *handle;
 };
 
 extern const char *root;
@@ -85,6 +86,8 @@ char *fetch_script(const char *spec, struct entry *e);
 int recipe_load(const char *script, struct recipe *r);
 int is_installed(const char *pkg);
 char *installed_ver(const char *pkg);
+char *installed_handle(const char *pkg);
+char *handle_owner(const char *handle);
 char *recipe_version(const struct recipe *r);
 
 int env_on(const char *name);

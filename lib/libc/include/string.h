@@ -35,6 +35,7 @@ void *mempcpy(void *d, const void *s, size_t n);
 char *stpcpy(char *d, const char *s);
 char *strchrnul(const char *s, int c);
 char *strsignal(int sig);
+const char *strerror(int err);
 
 int ffs(int v);
 
@@ -48,4 +49,8 @@ void *memrchr(const void *s, int c, size_t n);
 int    strcoll(const char *a, const char *b);
 size_t strxfrm(char *dst, const char *src, size_t n);
 void bcopy(const void *src, void *dst, size_t n);
+void explicit_bzero(void *p, size_t n);
+void bzero(void *p, size_t n);
+int timingsafe_bcmp(const void *a, const void *b, size_t n);
+int timingsafe_memcmp(const void *a, const void *b, size_t n);
 #endif

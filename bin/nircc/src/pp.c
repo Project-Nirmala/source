@@ -954,7 +954,22 @@ static void define_func(char *name, const char *a, int line)
 	m->value = xstrdup(skip_ws(a + 1));
 }
 
-static char *find_include(const char *dir, const char *name, int angle,
+static int next_include_dir(const char *path)
+{
+	int i, start = 0;
+	size_t len, best = 0;
+
+	for (i = 0; i < ninc; i++) {
+		len = strlen(inc_dirs[i]);
+		if (len > best && !strncmp(path, inc_dirs[i], len) && path[len] == '/') {
+			best = len;
+			start = i + 1;
+		}
+	}
+	return start;
+}
+
+static char *find_include(const char *dir, const char *name, int angle, int start,
 			  char **found)
 {
 	char *path;
@@ -969,7 +984,7 @@ static char *find_include(const char *dir, const char *name, int angle,
 			return read_file(name);
 		}
 	}
-	for (i = angle ? 0 : -1; i < ninc; i++) {
+	for (i = start >= 0 ? start : angle ? 0 : -1; i < ninc; i++) {
 		if (i < 0)
 			path = xalloc(strlen(dir) + strlen(name) + 2);
 		else
@@ -1107,10 +1122,6 @@ char *preprocess(const char *src, const char *path)
 		pp_define("__STDC_HOSTED__", "1");
 		pp_define("__NIRCC__", "1");
 #ifdef NIRCC_GCC_COMPAT
-		pp_define("__GNUC__", "4");
-		pp_define("__GNUC_MINOR__", "2");
-		pp_define("__GNUC_PATCHLEVEL__", "1");
-		pp_define("__GNUC_STDC_INLINE__", "1");
 		pp_define("__VERSION__", "\"4.2.1 nircc\"");
 #endif
 		pp_define("__linux__", "1");
@@ -1236,9 +1247,11 @@ char *preprocess(const char *src, const char *path)
 
 				a = skip_ws(q + 5);
 				pp_undef(a, ident_len(a));
-			} else if (!skipping && n == 7
-				   && strncmp(q, "include", 7) == 0) {
-				q = skip_ws(q + 7);
+			} else if (!skipping && ((n == 7 && strncmp(q, "include", 7) == 0)
+				   || (n == 12 && strncmp(q, "include_next", 12) == 0))) {
+				int next = n == 12;
+
+				q = skip_ws(q + n);
 				if (*q != '"' && *q != '<') {
 					sb_init(&tmp);
 					expand(q, &tmp, 0, lineno);
@@ -1254,7 +1267,8 @@ char *preprocess(const char *src, const char *path)
 				memcpy(incname, q, n);
 				if (inc_depth >= MAX_INCLUDE)
 					die_at(lineno, "include nested too deep");
-				incsrc = find_include(dir, incname, quote == '>', &incpath);
+				incsrc = find_include(dir, incname, quote == '>',
+						      next ? next_include_dir(path) : -1, &incpath);
 				if (!incsrc)
 					die_at(lineno, "cannot find '%s'", incname);
 				inc_depth++;

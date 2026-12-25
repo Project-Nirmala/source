@@ -920,12 +920,12 @@ fetch_script(const char *spec, struct entry *e)
 int
 recipe_load(const char *script, struct recipe *r)
 {
-	char *argv[6], *out, *p, **slot[9];
+	char *argv[6], *out, *p, **slot[10];
 	int i;
 
 	argv[0] = SH;
 	argv[1] = "-c";
-	argv[2] = ". \"$1\" >/dev/null 2>&1; for v in pkgname pkgver pkgrel pkgdesc depends source sha256 choices resume; do "
+	argv[2] = ". \"$1\" >/dev/null 2>&1; for v in pkgname pkgver pkgrel pkgdesc depends source sha256 choices resume handle; do "
 		  "eval \"printf '%s\\001' \\\"\\${$v:-}\\\"\"; done";
 	argv[3] = "pkg";
 	argv[4] = (char *)script;
@@ -941,8 +941,9 @@ recipe_load(const char *script, struct recipe *r)
 	slot[6] = &r->sha256;
 	slot[7] = &r->choices;
 	slot[8] = &r->resume;
+	slot[9] = &r->handle;
 	p = out;
-	for (i = 0; i < 9; i++) {
+	for (i = 0; i < 10; i++) {
 		char *e = strchr(p, '\001');
 
 		if (!e) {
@@ -954,6 +955,8 @@ recipe_load(const char *script, struct recipe *r)
 		p = e + 1;
 	}
 	free(out);
+	if (!*r->handle)
+		r->handle = xstrdup(r->pkgname);
 	return 0;
 }
 
@@ -984,4 +987,41 @@ installed_ver(const char *pkg)
 	if (v)
 		strip_eol(v);
 	return v;
+}
+
+char *
+installed_handle(const char *pkg)
+{
+	char *p = xasprintf("%s/installed/%s/handle", dbdir, pkg), *h = slurp(p);
+
+	free(p);
+	if (h)
+		h[strcspn(h, "\r\n")] = 0;
+	if (h && *h)
+		return h;
+	free(h);
+	return xstrdup(pkg);
+}
+
+char *
+handle_owner(const char *handle)
+{
+	char *p = xasprintf("%s/installed", dbdir), *owner = NULL;
+	DIR *d = opendir(p);
+	struct dirent *e;
+
+	free(p);
+	while (d && !owner && (e = readdir(d))) {
+		char *h;
+
+		if (e->d_name[0] == '.')
+			continue;
+		h = installed_handle(e->d_name);
+		if (!strcmp(h, handle))
+			owner = xstrdup(e->d_name);
+		free(h);
+	}
+	if (d)
+		closedir(d);
+	return owner;
 }

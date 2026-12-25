@@ -19,4 +19,5 @@ int     iswprint(wint_t c);
 wint_t  towupper(wint_t c);
 wint_t  towlower(wint_t c);
 
+int iswblank(wint_t c);
 #endif

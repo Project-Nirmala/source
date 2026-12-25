@@ -64,6 +64,7 @@ static const struct kw kws[] = {
 	{ "__attribute", T_KW_ATTRIBUTE },
 	{ "__attribute__", T_KW_ATTRIBUTE },
 	{ "__extension__", T_KW_EXTENSION },
+	{ "asm", T_KW_ASM },
 	{ "__asm", T_KW_ASM },
 	{ "__asm__", T_KW_ASM },
 	{ NULL, T_EOF }

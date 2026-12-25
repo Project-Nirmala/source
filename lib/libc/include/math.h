@@ -6,8 +6,10 @@ float __builtin_nanf(const char *s);
 float __builtin_inff(void);
 
 #define HUGE_VAL   (__builtin_huge_val())
+#define HUGE_VALF  (1.0f / 0.0f)
+#define HUGE_VALL  ((long double)(1.0 / 0.0))
 #define INFINITY   (__builtin_inff())
-#define NAN        (__builtin_nanf(""))
+#define NAN        (0.0f / 0.0f)
 
 #define M_E        2.7182818284590452354
 #define M_LN2      0.69314718055994530942

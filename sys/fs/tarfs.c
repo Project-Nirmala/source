@@ -160,7 +160,7 @@ void tarfs_extract(const void *image, size_t size)
                 mkdir_p(path, plen, true);
             } else if (h->typeflag == '0' || h->typeflag == 0) {
                 mkdir_p(path, plen, false);
-                extract_file(path, (uint32_t)parse_octal(h->mode, sizeof(h->mode)) & 0777,
+                extract_file(path, (uint32_t)parse_octal(h->mode, sizeof(h->mode)) & 07777,
                              base + data_off, sz);
             }
         }

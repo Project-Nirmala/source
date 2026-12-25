@@ -13,6 +13,7 @@
 struct proc;
 
 struct exec_image {
+    uint32_t mode, uid, gid;   /* of the program file, for set-id */
     uint64_t pml4;
     uint64_t entry;
     uint64_t rsp;

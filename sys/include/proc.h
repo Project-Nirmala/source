@@ -50,8 +50,11 @@ struct proc {
     struct tty *ctty;
     uint32_t    cmask;
     uint8_t     fdflags[NOFILE];
-    uint32_t    uid, gid;
+    uint32_t    uid, gid;       /* real */
+    uint32_t    euid, egid;     /* effective: used for permission checks */
+    uint32_t    suid, sgid;     /* saved */
     uint64_t    alarm_tick;
+    uint64_t    alarm_interval; /* ticks between SIGALRMs, 0 for one shot */
     uint64_t    utime, stime, cutime, cstime;
     struct file *fds[NOFILE];
     struct vnode *cwd;
@@ -122,6 +125,7 @@ long sys_setpgid(int64_t pid, int64_t pgid);
 long sys_getpgid(int64_t pid);
 long sys_getsid(int64_t pid);
 long sys_alarm(uint64_t sec);
+long sys_setitimer(int which, uint64_t new_uva, uint64_t old_uva);
 long sys_times(uint64_t uva);
 long proc_brk(struct proc *p, uint64_t addr);
 long proc_wait(int pid, int options, int *wstatus);
@@ -129,7 +133,7 @@ void proc_sleep_ticks(uint64_t ticks);
 void proc_wait_on(void *chan);
 void proc_wakeup(void *chan);
 int  proc_signal(int pid, int sig);
-int  proc_owner(int pid, uint32_t *uid);
+int  proc_owner(int pid, uint32_t *uid, uint32_t *suid);
 int  proc_count(void);
 static inline void *proc_fpu(struct proc *p) { return fpu_align(p->fpu_raw); }
 void proc_yield(void);

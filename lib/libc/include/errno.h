@@ -5,6 +5,10 @@
 
 extern int errno;
 
+#ifndef EFTYPE
+#define EFTYPE 134
+#endif
+
 #ifndef EWOULDBLOCK
 #define EWOULDBLOCK 11
 #endif

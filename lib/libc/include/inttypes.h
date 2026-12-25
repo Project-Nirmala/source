@@ -12,6 +12,8 @@
 #define PRId64 "ld"
 #define PRIx64 "lx"
 #define PRIdMAX "ld"
+#define PRIoMAX "lo"
+#define SCNuMAX "lu"
 #define PRIuMAX "lu"
 #define PRIdPTR "ld"
 #define PRIxMAX "lx"

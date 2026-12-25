@@ -1,5 +1,4 @@
 #include <fcntl.h>
-#include <errno.h>
 #include <grp.h>
 #include <stdio.h>
 #include <string.h>
@@ -90,29 +89,4 @@ int iswctype(wint_t c, wctype_t type)
 wint_t btowc(int c)
 {
     return c >= 0 && c < 0x80 ? (wint_t)c : WEOF;
-}
-
-/* The kernel keeps one uid and one gid, so real, effective and saved cannot differ. */
-int setresuid(uid_t r, uid_t e, uid_t s)
-{
-    uid_t cur = getuid();
-    uid_t want = e != (uid_t)-1 ? e : cur;
-
-    if ((r != (uid_t)-1 ? r : cur) != want || (s != (uid_t)-1 ? s : cur) != want) {
-        errno = EPERM;
-        return -1;
-    }
-    return setuid(want);
-}
-
-int setresgid(gid_t r, gid_t e, gid_t s)
-{
-    gid_t cur = getgid();
-    gid_t want = e != (gid_t)-1 ? e : cur;
-
-    if ((r != (gid_t)-1 ? r : cur) != want || (s != (gid_t)-1 ? s : cur) != want) {
-        errno = EPERM;
-        return -1;
-    }
-    return setgid(want);
 }

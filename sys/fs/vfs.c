@@ -134,12 +134,12 @@ struct vnode *vfs_root(void)
 
 static uint32_t cred_uid(void)
 {
-    return curproc ? curproc->uid : 0;
+    return curproc ? curproc->euid : 0;
 }
 
 static uint32_t cred_gid(void)
 {
-    return curproc ? curproc->gid : 0;
+    return curproc ? curproc->egid : 0;
 }
 
 /*
@@ -193,6 +193,9 @@ int vfs_chattr(struct vnode *vn, int32_t mode, int64_t uid, int64_t gid)
         if (gid != -1 && (uint32_t)gid != cred_gid())
             return -EPERM;
     }
+    /* A change of owner must not hand the new owner a set-id program. */
+    if (mode == -1 && (uid != -1 || gid != -1) && (vn->mode & 06000))
+        mode = (int32_t)(vn->mode & 01777);
     if (vn->fs)
         return vn->fs->setattr(vn, (uint32_t)mode, (uint32_t)uid, (uint32_t)gid);
     if (mode != -1)

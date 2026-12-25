@@ -359,7 +359,43 @@ long sys_alarm(uint64_t sec)
     if (p->alarm_tick > now)
         left = (p->alarm_tick - now + hz - 1) / hz;
     p->alarm_tick = sec ? now + sec * hz : 0;
+    p->alarm_interval = 0;
     return (long)left;
+}
+
+/* tv is { seconds, microseconds }; round up so a short timer is not lost */
+static uint64_t tv_ticks(const long *tv, uint64_t hz)
+{
+    return (uint64_t)tv[0] * hz + ((uint64_t)tv[1] * hz + 999999) / 1000000;
+}
+
+static void ticks_tv(uint64_t ticks, uint64_t hz, long *tv)
+{
+    tv[0] = (long)(ticks / hz);
+    tv[1] = (long)((ticks % hz) * 1000000 / hz);
+}
+
+long sys_setitimer(int which, uint64_t new_uva, uint64_t old_uva)
+{
+    struct proc *p = curproc;
+    uint64_t now = pit_ticks(), hz = pit_hz(), value;
+    long it[4], old[4];    /* interval, then value */
+
+    if (which != 0)    /* only ITIMER_REAL */
+        return -EINVAL;
+    if (copy_from_user(it, new_uva, sizeof(it)) < 0)
+        return -EFAULT;
+    if (it[0] < 0 || it[2] < 0 || it[0] > 100000000 || it[2] > 100000000 ||
+        it[1] < 0 || it[1] > 999999 || it[3] < 0 || it[3] > 999999)
+        return -EINVAL;
+    ticks_tv(p->alarm_interval, hz, old);
+    ticks_tv(p->alarm_tick > now ? p->alarm_tick - now : 0, hz, old + 2);
+    if (old_uva && copy_to_user(old_uva, old, sizeof(old)) < 0)
+        return -EFAULT;
+    value = tv_ticks(it + 2, hz);
+    p->alarm_interval = value ? tv_ticks(it, hz) : 0;
+    p->alarm_tick = value ? now + value : 0;
+    return 0;
 }
 
 long sys_times(uint64_t uva)

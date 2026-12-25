@@ -1,4 +1,5 @@
 #include <unistd.h>
+#include <sys/random.h>
 #include <fcntl.h>
 #include <errno.h>
 #include <stdarg.h>
@@ -25,6 +26,7 @@
 #include <sys/reboot.h>
 #include <sys/swap.h>
 #include <sys/times.h>
+#include <sys/time.h>
 #include <sys/resource.h>
 
 int errno;
@@ -396,6 +398,16 @@ int setuid(uid_t uid)
     return (int)fix(raw(SYS_setuid, (long)uid, 0, 0));
 }
 
+int setresuid(uid_t r, uid_t e, uid_t s)
+{
+    return (int)fix(raw(SYS_setresuid, (long)r, (long)e, (long)s));
+}
+
+int setresgid(gid_t r, gid_t e, gid_t s)
+{
+    return (int)fix(raw(SYS_setresgid, (long)r, (long)e, (long)s));
+}
+
 int setgid(gid_t gid)
 {
     return (int)fix(raw(SYS_setgid, (long)gid, 0, 0));
@@ -726,6 +738,11 @@ unsigned alarm(unsigned seconds)
     return (unsigned)raw(SYS_alarm, seconds, 0, 0);
 }
 
+int setitimer(int which, const struct itimerval *new_value, struct itimerval *old_value)
+{
+    return (int)fix(raw(SYS_setitimer, which, (long)new_value, (long)old_value));
+}
+
 pid_t getsid(pid_t pid)
 {
     return (pid_t)fix(raw(SYS_getsid, pid, 0, 0));
@@ -802,10 +819,7 @@ __attribute__((weak)) int dup3(int oldfd, int newfd, int flags)
 
 __attribute__((weak)) int setegid(gid_t gid)
 {
-    if (gid == getegid())
-        return 0;
-    errno = EPERM;
-    return -1;
+    return setresgid((gid_t)-1, gid, (gid_t)-1);
 }
 
 __attribute__((weak)) int setgroups(size_t n, const gid_t *list)
@@ -828,6 +842,11 @@ __attribute__((weak)) int nice(int inc)
 __attribute__((weak)) int issetugid(void)
 {
     return 0;
+}
+
+ssize_t getrandom(void *buf, size_t n, unsigned int flags)
+{
+    return (ssize_t)fix(raw(SYS_getrandom, (long)buf, (long)n, (long)flags));
 }
 
 __attribute__((weak)) int getentropy(void *buf, size_t n)

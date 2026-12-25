@@ -2,6 +2,7 @@
 #define _LIBC_SYS_STAT_H
 
 #include <sys/types.h>
+#include <sys/time.h>
 #include <time.h>
 
 struct stat {
@@ -10,7 +11,8 @@ struct stat {
     unsigned long st_rdev;
     long          st_size, st_blksize, st_blocks;
     struct timespec st_atim, st_mtim, st_ctim;
-    long          __reserved[3];
+    unsigned int  st_flags, __pad1;
+    long          __reserved[2];
 };
 
 #define S_IFMT   0170000
@@ -56,6 +58,25 @@ mode_t umask(mode_t mask);
 #define S_IRWXU 0700
 #define S_IRWXG 0070
 #define S_IRWXO 0007
+#define ACCESSPERMS (S_IRWXU | S_IRWXG | S_IRWXO)
+#define ALLPERMS    (S_ISUID | S_ISGID | S_ISVTX | ACCESSPERMS)
+#define DEFFILEMODE (S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH)
+#define S_BLKSIZE   512
+#define S_ISTXT     S_ISVTX
+
+#define UF_SETTABLE  0x0000ffff
+#define UF_NODUMP    0x00000001
+#define UF_IMMUTABLE 0x00000002
+#define UF_APPEND    0x00000004
+#define UF_OPAQUE    0x00000008
+#define SF_SETTABLE  0xffff0000
+#define SF_ARCHIVED  0x00010000
+#define SF_IMMUTABLE 0x00020000
+#define SF_APPEND    0x00040000
+
+int chflags(const char *path, unsigned int flags);
+int fchflags(int fd, unsigned int flags);
+int chflagsat(int dirfd, const char *path, unsigned int flags, int atflags);
 
 int fchmod(int fd, mode_t mode);
 int mkfifo(const char *path, mode_t mode);

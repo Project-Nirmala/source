@@ -90,19 +90,23 @@ int main(void)
         }
     }
     CHECK(lemon_dir_lookup(&l, etc, "passwd", &ino, NULL) == 0);
+    CHECK(lemon_iget(&l, ino, &ip) == 0 && (ip.mode & 07777) == 0644 && ip.uid == 0);
+    memset(db, 0, sizeof(db));
+    CHECK(lemon_read(&l, ino, 0, db, sizeof(db) - 1) > 0);
+    CHECK(strstr(db, "alice:x:*:1000:1000:/home/alice:/bin/sh"));
+    CHECK(lemon_dir_lookup(&l, etc, "shadow", &ino, NULL) == 0);
     CHECK(lemon_iget(&l, ino, &ip) == 0 && (ip.mode & 07777) == 0600 && ip.uid == 0);
     memset(db, 0, sizeof(db));
     CHECK(lemon_read(&l, ino, 0, db, sizeof(db) - 1) > 0);
-    printf("%s", db);
     {
         char *nl = strchr(db, '\n');
 
         CHECK(nl);
         *nl = 0;
+        nl[1 + strcspn(nl + 1, "\n")] = 0;
         CHECK(!hash_ok(db, "rootpw"));
         CHECK(!hash_ok(nl + 1, "s3cret pass"));
         CHECK(hash_ok(nl + 1, "wrong"));
-        CHECK(strstr(nl + 1, ":1000:1000:/home/alice:/bin/sh"));
     }
     CHECK(lemon_dir_lookup(&l, LEMON_ROOT_INO, "home", &home, NULL) == 0);
     CHECK(lemon_dir_lookup(&l, home, "alice", &ino, NULL) == 0);

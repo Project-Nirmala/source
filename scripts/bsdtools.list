@@ -1,0 +1,78 @@
+bin/cat cat
+bin/chmod chmod chgrp chown
+bin/cp cp
+bin/date date
+bin/dd dd
+bin/echo echo
+bin/ed ed
+bin/expr expr
+bin/hostname hostname
+bin/kill kill
+bin/ln ln
+bin/ls ls
+bin/md5 md5 cksum md5sum sha1 sha1sum sha224sum sha256 sha256sum sha384sum sha512 sha512sum
+bin/mkdir mkdir
+bin/mv mv
+bin/pax pax tar cpio
+bin/pwd pwd
+bin/rm rm
+bin/rmdir rmdir
+bin/sleep sleep
+bin/sync sync
+bin/test test
+sbin/mknod mknod mkfifo
+usr.bin/basename basename
+usr.bin/cal cal
+usr.bin/cmp cmp
+usr.bin/column column
+usr.bin/comm comm
+usr.bin/cut cut
+usr.bin/diff diff
+usr.bin/dirname dirname
+usr.bin/du du
+usr.bin/env env
+usr.bin/expand expand
+usr.bin/false false
+usr.bin/find find
+usr.bin/fold fold
+usr.bin/grep grep egrep fgrep
+usr.bin/head head
+usr.bin/hexdump hexdump od
+usr.bin/id id groups whoami
+usr.bin/join join
+usr.bin/logname logname
+usr.bin/mktemp mktemp
+usr.bin/nc nc netcat
+usr.bin/nice nice
+usr.bin/nl nl
+usr.bin/nohup nohup
+usr.bin/paste paste
+usr.bin/patch patch
+usr.bin/printenv printenv
+usr.bin/printf printf
+usr.bin/readlink readlink
+usr.bin/renice renice
+usr.bin/rev rev
+usr.bin/sed sed
+usr.bin/seq seq
+usr.bin/sort sort
+usr.bin/split split
+usr.bin/tail tail
+usr.bin/tee tee
+usr.bin/time time
+usr.bin/touch touch
+usr.bin/tr tr
+usr.bin/true true
+usr.bin/tsort tsort
+usr.bin/tty tty
+usr.bin/uname uname
+usr.bin/unexpand unexpand
+usr.bin/uniq uniq
+usr.bin/uudecode uudecode
+usr.bin/uuencode uuencode
+usr.bin/wc wc
+usr.bin/which which
+usr.bin/xargs xargs
+usr.bin/xinstall xinstall
+usr.bin/yes yes
+usr.sbin/chroot chroot

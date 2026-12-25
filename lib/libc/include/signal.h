@@ -34,6 +34,7 @@
 #define SIGWINCH 28
 #ifndef NSIG
 #define NSIG    32
+#define _NSIG NSIG
 #endif
 
 #define SIG_BLOCK   0
@@ -75,4 +76,6 @@ int sigpending(sigset_t *set);
 #define SA_RESETHAND 0x80000000
 
 typedef void (*sig_t)(int);
+extern const char *const sys_signame[];
+int siginterrupt(int sig, int flag);
 #endif

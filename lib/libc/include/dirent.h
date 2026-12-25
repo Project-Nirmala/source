@@ -33,6 +33,7 @@ DIR *fdopendir(int fd);
 DIR *opendir(const char *path);
 struct dirent *readdir(DIR *d);
 int closedir(DIR *d);
+int dirfd(DIR *d);
 
 int scandir(const char *path, struct dirent ***list, int (*sel)(const struct dirent *),
             int (*cmp)(const struct dirent **, const struct dirent **));

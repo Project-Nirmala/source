@@ -1,3 +1,4 @@
+#include <shadow.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -114,6 +115,19 @@ static int lookup(const char *user, char *db, struct account *a)
     return 0;
 }
 
+/* "x" in passwd means the salt and hash are in /etc/shadow. login runs as root. */
+static void shadow_password(struct account *a, const char *user)
+{
+    struct spwd *sp;
+    char *sep;
+
+    if (strcmp(a->salt, "x") || !(sp = getspnam(user)) || !(sep = strchr(sp->sp_pwdp, '$')))
+        return;
+    *sep = 0;
+    a->salt = sp->sp_pwdp;
+    a->hash = sep + 1;
+}
+
 static int check_password(const struct account *a, const char *pw)
 {
     struct sha256 s;
@@ -176,7 +190,11 @@ int main(void)
             _exit(1);
 
         memcpy(dbcopy, db, sizeof(db));
-        if (!lookup(user, dbcopy, &a) || !check_password(&a, pw)) {
+        int found = lookup(user, dbcopy, &a);
+
+        if (found)
+            shadow_password(&a, user);
+        if (!found || !check_password(&a, pw)) {
             usleep(1000000);
             say("Login incorrect\n");
             continue;

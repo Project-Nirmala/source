@@ -2,6 +2,7 @@
 #define _LIBC_STDLIB_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 #define EXIT_SUCCESS 0
 #define EXIT_FAILURE 1
@@ -54,6 +55,7 @@ int mkstemp(char *tmpl);
 int mkstemps(char *tmpl, int suffixlen);
 int getsubopt(char **optionp, char *const *tokens, char **valuep);
 char *mkdtemp(char *tmpl);
+int mkdtemps(char *tmpl, int suffix);
 
 unsigned long long strtoull(const char *s, char **end, int base);
 
@@ -78,5 +80,11 @@ long double strtold(const char *s, char **end);
 size_t  mbstowcs(wchar_t *dst, const char *src, size_t n);
 size_t  wcstombs(char *dst, const wchar_t *src, size_t n);
 void arc4random_buf(void *buf, size_t n);
+unsigned int arc4random(void);
+unsigned int arc4random_uniform(unsigned int bound);
+void freezero(void *p, size_t n);
+int heapsort(void *base, size_t n, size_t size, int (*cmp)(const void *, const void *));
+int mergesort(void *base, size_t n, size_t size, int (*cmp)(const void *, const void *));
+char *mktemp(char *tmpl);
 
 #endif

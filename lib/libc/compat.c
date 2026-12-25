@@ -725,6 +725,10 @@ size_t strftime(char *s, size_t max, const char *fmt, const struct tm *tm)
 }
 
 #include <ctype.h>
+#include <wctype.h>
+#include <grp.h>
+#include <pwd.h>
+#include <limits.h>
 #include <limits.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -752,6 +756,16 @@ static int tmpl_check(char *tmpl, char **tail)
     return 0;
 }
 
+static void tmpl_prefix(const char *tmpl, char *tail)
+{
+    unsigned char r;
+
+    while (tail > tmpl && tail[-1] == 'X') {
+        arc4random_buf(&r, 1);
+        *--tail = (char)('a' + r % 26);
+    }
+}
+
 int mkstemp(char *tmpl)
 {
     char *tail;
@@ -759,6 +773,7 @@ int mkstemp(char *tmpl)
 
     if (tmpl_check(tmpl, &tail) < 0)
         return -1;
+    tmpl_prefix(tmpl, tail);
     for (int tries = 0; tries < 100; tries++) {
         int fd;
 
@@ -781,6 +796,7 @@ int mkstemps(char *tmpl, int suffixlen)
         return -1;
     }
     tail = tmpl + n - suffixlen - 6;
+    tmpl_prefix(tmpl, tail);
     for (int tries = 0; tries < 100; tries++) {
         int fd;
 
@@ -799,6 +815,7 @@ char *mkdtemp(char *tmpl)
 
     if (tmpl_check(tmpl, &tail) < 0)
         return 0;
+    tmpl_prefix(tmpl, tail);
     for (int tries = 0; tries < 100; tries++) {
         tmpl_fill(tail, &seed);
         if (mkdir(tmpl, 0700) == 0)
@@ -1078,4 +1095,187 @@ int sscanf(const char *s, const char *fmt, ...)
     r = vsscanf(s, fmt, ap);
     va_end(ap);
     return r;
+}
+
+int dirfd(DIR *d)
+{
+    return d->fd;
+}
+
+void bzero(void *p, size_t n)
+{
+    memset(p, 0, n);
+}
+
+__attribute__((weak)) void explicit_bzero(void *p, size_t n)
+{
+    memset(p, 0, n);
+    __asm__ __volatile__("" : : "r"(p) : "memory");
+}
+
+int chflags(const char *path, unsigned int flags)
+{
+    (void)path;
+    if (!flags)
+        return 0;
+    errno = EOPNOTSUPP;
+    return -1;
+}
+
+int fchflags(int fd, unsigned int flags)
+{
+    (void)fd;
+    if (!flags)
+        return 0;
+    errno = EOPNOTSUPP;
+    return -1;
+}
+
+int chflagsat(int dirfd, const char *path, unsigned int flags, int atflags)
+{
+    (void)dirfd;
+    (void)atflags;
+    return chflags(path, flags);
+}
+
+int siginterrupt(int sig, int flag)
+{
+    struct sigaction sa;
+
+    if (sigaction(sig, NULL, &sa) < 0)
+        return -1;
+    if (flag)
+        sa.sa_flags &= ~SA_RESTART;
+    else
+        sa.sa_flags |= SA_RESTART;
+    return sigaction(sig, &sa, NULL);
+}
+
+int mkdtemps(char *tmpl, int suffix)
+{
+    static const char set[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    size_t len = strlen(tmpl), end, start, i;
+    unsigned char r;
+    int tries;
+
+    if (suffix < 0 || (size_t)suffix > len) {
+        errno = EINVAL;
+        return 0;
+    }
+    end = len - (size_t)suffix;
+    for (start = end; start && tmpl[start - 1] == 'X'; start--)
+        ;
+    for (tries = 0; tries < 100; tries++) {
+        for (i = start; i < end; i++) {
+            arc4random_buf(&r, 1);
+            tmpl[i] = set[r % (sizeof(set) - 1)];
+        }
+        if (mkdir(tmpl, 0700) == 0)
+            return 1;
+        if (errno != EEXIST)
+            return 0;
+    }
+    return 0;
+}
+
+int iswblank(wint_t c)
+{
+    return c == ' ' || c == '\t';
+}
+
+__attribute__((weak)) const char *const sys_signame[32] = {
+    "Signal 0", "HUP", "INT", "QUIT", "ILL", "TRAP", "ABRT", "BUS", "FPE", "KILL", "USR1",
+    "SEGV", "USR2", "PIPE", "ALRM", "TERM", "STKFLT", "CHLD", "CONT", "STOP", "TSTP", "TTIN",
+    "TTOU", "URG", "XCPU", "XFSZ", "VTALRM", "PROF", "WINCH", "IO", "PWR", "SYS",
+};
+
+const char *user_from_uid(uid_t uid, int nouser)
+{
+    static char name[LOGIN_NAME_MAX];
+    struct passwd *pw = getpwuid(uid);
+
+    if (pw)
+        snprintf(name, sizeof(name), "%s", pw->pw_name);
+    else if (nouser)
+        return NULL;
+    else
+        snprintf(name, sizeof(name), "%u", uid);
+    return name;
+}
+
+const char *group_from_gid(gid_t gid, int nogroup)
+{
+    static char name[LOGIN_NAME_MAX];
+    struct group *gr = getgrgid(gid);
+
+    if (gr)
+        snprintf(name, sizeof(name), "%s", gr->gr_name);
+    else if (nogroup)
+        return NULL;
+    else
+        snprintf(name, sizeof(name), "%u", gid);
+    return name;
+}
+
+int uid_from_user(const char *name, uid_t *uid)
+{
+    struct passwd *pw = getpwnam(name);
+
+    if (!pw)
+        return -1;
+    *uid = pw->pw_uid;
+    return 0;
+}
+
+int gid_from_group(const char *name, gid_t *gid)
+{
+    struct group *gr = getgrnam(name);
+
+    if (!gr)
+        return -1;
+    *gid = gr->gr_gid;
+    return 0;
+}
+
+char *fflagstostr(unsigned long flags)
+{
+    (void)flags;
+    return strdup("");
+}
+
+int strtofflags(char **str, unsigned int *set, unsigned int *clear)
+{
+    (void)str;
+    if (set)
+        *set = 0;
+    if (clear)
+        *clear = 0;
+    return 1;
+}
+
+int setpassent(int stayopen)
+{
+    (void)stayopen;
+    setpwent();
+    return 1;
+}
+
+int setgroupent(int stayopen)
+{
+    (void)stayopen;
+    setgrent();
+    return 1;
+}
+
+char *mktemp(char *tmpl)
+{
+    int fd = mkstemps(tmpl, 0);
+
+    if (fd < 0) {
+        tmpl[0] = 0;
+        return tmpl;
+    }
+    close(fd);
+    unlink(tmpl);
+    return tmpl;
 }

@@ -287,7 +287,8 @@ build_one(const char *spec, int force)
 	for (c = r.depends; *c; c++)
 		if (*c == '\n' || *c == '\r')
 			*c = ' ';
-	meta = xasprintf("pkg=%s\nver=%s\nrepo=%s\nscript=%s\ndepends=%s\n", name, ver, e.repo, script, r.depends);
+	meta = xasprintf("pkg=%s\nver=%s\nrepo=%s\nscript=%s\ndepends=%s\nhandle=%s\n",
+			 name, ver, e.repo, script, r.depends, r.handle);
 	spit(xasprintf("%s.meta", bin), meta);
 	printf("%s %s %s\n", name, ver, bin);
 	fflush(stdout);

@@ -1,0 +1,778 @@
+diff --git a/bin/md5/md5.c b/bin/md5/md5.c
+index ebc5e68..1cd8843 100644
+--- a/bin/md5/md5.c
++++ b/bin/md5/md5.c
+@@ -419,6 +419,15 @@ void hash_insert(struct hash_list *, struct hash_function *, int);
+ void usage(void) __attribute__((__noreturn__));
+ 
+ extern char *__progname;
++
++static int
++prog_is(const char *name)
++{
++	size_t n = strlen(name);
++
++	return strncasecmp(__progname, name, n) == 0 &&
++	    (__progname[n] == '\0' || strcmp(__progname + n, "sum") == 0);
++}
+ int qflag = 0;
+ FILE *ofile = NULL;
+ 
+@@ -564,12 +573,16 @@ main(int argc, char **argv)
+ 	/* No algorithm specified, check the name we were called as. */
+ 	if (TAILQ_EMPTY(&hl)) {
+ 		for (hf = functions; hf->name != NULL; hf++) {
+-			if (strcasecmp(hf->name, __progname) == 0)
++			if (prog_is(hf->name))
+ 				break;
+ 		}
+ 		if (hf->name == NULL)
+ 			hf = &functions[0];	/* default to cksum */
+ 		hash_insert(&hl, hf, (hf->base64 == -1 ? 0 : bflag));
++		if (hf != &functions[0] && strlen(__progname) > 3 &&
++		    strcmp(__progname + strlen(__progname) - 3, "sum") == 0 &&
++		    !qflag)
++			rflag = 1;
+ 	}
+ 
+ 	if ((rflag || qflag) && !cflag) {
+diff --git a/bin/mv/mv.c b/bin/mv/mv.c
+index c16b804..cb66de2 100644
+--- a/bin/mv/mv.c
++++ b/bin/mv/mv.c
+@@ -222,21 +222,6 @@ do_move(char *from, char *to)
+ 		return (1);
+ 	}
+ 
+-	/* Disallow moving a mount point. */
+-	if (S_ISDIR(fsb.st_mode)) {
+-		struct statfs sfs;
+-		char path[PATH_MAX];
+-
+-		if (realpath(from, path) == NULL) {
+-			warnx("cannot resolve %s", from);
+-			return (1);
+-		}
+-		if (!statfs(path, &sfs) && !strcmp(path, sfs.f_mntonname)) {
+-			warnx("cannot rename a mount point");
+-			return (1);
+-		}
+-	}
+-
+ 	/*
+ 	 * (4)	If the destination path exists, mv shall attempt to remove it.
+ 	 *	If this fails for any reason, mv shall write a diagnostic
+diff --git a/bin/pax/ar_io.c b/bin/pax/ar_io.c
+index ab0ea92..1b2a664 100644
+--- a/bin/pax/ar_io.c
++++ b/bin/pax/ar_io.c
+@@ -1286,7 +1286,7 @@ ar_start_gzip(int fd, const char *path, int wr)
+ 		close(fds[1]);
+ 
+ 		/* System compressors are more likely to use pledge(2) */
+-		putenv("PATH=/usr/bin:/usr/local/bin");
++		putenv("PATH=/bin:/usr/bin:/usr/local/bin");
+ 
+ 		if (execlp(path, path, gzip_flags, (char *)NULL) == -1)
+ 			err(1, "could not exec %s", path);
+diff --git a/bin/rm/rm.c b/bin/rm/rm.c
+index b0e6b7c..33a033d 100644
+--- a/bin/rm/rm.c
++++ b/bin/rm/rm.c
+@@ -292,7 +292,6 @@ int
+ rm_overwrite(char *file, struct stat *sbp)
+ {
+ 	struct stat sb, sb2;
+-	struct statfs fsb;
+ 	size_t bsize;
+ 	int fd;
+ 	char *buf = NULL;
+@@ -319,9 +318,7 @@ rm_overwrite(char *file, struct stat *sbp)
+ 		errno = EPERM;
+ 		goto err;
+ 	}
+-	if (fstatfs(fd, &fsb) == -1)
+-		goto err;
+-	bsize = MAXIMUM(fsb.f_iosize, 1024U);
++	bsize = 65536;
+ 	if ((buf = malloc(bsize)) == NULL)
+ 		err(1, "%s: malloc", file);
+ 
+diff --git a/usr.bin/find/function.c b/usr.bin/find/function.c
+index 40dbb0d..d9e4802 100644
+--- a/usr.bin/find/function.c
++++ b/usr.bin/find/function.c
+@@ -846,60 +846,7 @@ c_follow(char *ignore, char ***ignored, int unused)
+ int
+ f_fstype(PLAN *plan, FTSENT *entry)
+ {
+-	static dev_t curdev;	/* need a guaranteed illegal dev value */
+-	static int first = 1;
+-	struct statfs sb;
+-	static short val;
+-	static char fstype[MFSNAMELEN];
+-	char *p, save[2];
+-
+-	/* Only check when we cross mount point. */
+-	if (first || curdev != entry->fts_statp->st_dev) {
+-		curdev = entry->fts_statp->st_dev;
+-
+-		/*
+-		 * Statfs follows symlinks; find wants the link's file system,
+-		 * not where it points.
+-		 */
+-		if (entry->fts_info == FTS_SL ||
+-		    entry->fts_info == FTS_SLNONE) {
+-			if ((p = strrchr(entry->fts_accpath, '/')))
+-				++p;
+-			else
+-				p = entry->fts_accpath;
+-			save[0] = p[0];
+-			p[0] = '.';
+-			save[1] = p[1];
+-			p[1] = '\0';
+-
+-		} else
+-			p = NULL;
+-
+-		if (statfs(entry->fts_accpath, &sb))
+-			err(1, "%s", entry->fts_accpath);
+-
+-		if (p) {
+-			p[0] = save[0];
+-			p[1] = save[1];
+-		}
+-
+-		first = 0;
+-
+-		/*
+-		 * Further tests may need both of these values, so
+-		 * always copy both of them.
+-		 */
+-		val = sb.f_flags;
+-		strncpy(fstype, sb.f_fstypename, MFSNAMELEN);
+-	}
+-	switch (plan->flags) {
+-	case F_MTFLAG:
+-		return (val & plan->mt_data);
+-	case F_MTTYPE:
+-		return (strncmp(fstype, plan->c_data, MFSNAMELEN) == 0);
+-	default:
+-		abort();
+-	}
++	errx(1, "-fstype: not supported");
+ }
+ 
+ PLAN *
+@@ -914,14 +861,14 @@ c_fstype(char *arg, char ***ignored, int unused)
+ 	case 'l':
+ 		if (!strcmp(arg, "local")) {
+ 			new->flags = F_MTFLAG;
+-			new->mt_data = MNT_LOCAL;
++			new->mt_data = 0;
+ 			return (new);
+ 		}
+ 		break;
+ 	case 'r':
+ 		if (!strcmp(arg, "rdonly")) {
+ 			new->flags = F_MTFLAG;
+-			new->mt_data = MNT_RDONLY;
++			new->mt_data = 0;
+ 			return (new);
+ 		}
+ 		break;
+diff --git a/usr.bin/grep/binary.c b/usr.bin/grep/binary.c
+index c1377b8..978c257 100644
+--- a/usr.bin/grep/binary.c
++++ b/usr.bin/grep/binary.c
+@@ -31,7 +31,9 @@
+ #include <stdio.h>
+ #include <string.h>
+ #include <unistd.h>
++#ifndef NOZ
+ #include <zlib.h>
++#endif
+ 
+ #include "grep.h"
+ 
+diff --git a/usr.bin/grep/file.c b/usr.bin/grep/file.c
+index ede1c08..0cc5622 100644
+--- a/usr.bin/grep/file.c
++++ b/usr.bin/grep/file.c
+@@ -34,7 +34,9 @@
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <unistd.h>
++#ifndef NOZ
+ #include <zlib.h>
++#endif
+ 
+ #include "grep.h"
+ 
+@@ -51,7 +53,9 @@ struct file {
+ 	int	 noseek;
+ 	FILE	*f;
+ 	mmf_t	*mmf;
++#ifndef NOZ
+ 	gzFile	 gzf;
++#endif
+ };
+ 
+ #ifndef NOZ
+diff --git a/usr.bin/grep/grep.h b/usr.bin/grep/grep.h
+index 07c8069..90b5d06 100644
+--- a/usr.bin/grep/grep.h
++++ b/usr.bin/grep/grep.h
+@@ -33,7 +33,9 @@
+ #include <regex.h>
+ #include <stdint.h>
+ #include <stdio.h>
++#ifndef NOZ
+ #include <zlib.h>
++#endif
+ 
+ #define VER_MAJ 0
+ #define VER_MIN 9
+@@ -124,6 +126,8 @@ void		 grep_close(file_t *f);
+ 
+ /* binary.c */
+ int		 bin_file(FILE * f);
++#ifndef NOZ
+ int		 gzbin_file(gzFile f);
++#endif
+ int		 mmbin_file(mmf_t *f);
+ 
+diff --git a/usr.bin/grep/util.c b/usr.bin/grep/util.c
+index 8b423c7..8fa4652 100644
+--- a/usr.bin/grep/util.c
++++ b/usr.bin/grep/util.c
+@@ -39,7 +39,9 @@
+ #include <stdlib.h>
+ #include <string.h>
+ #include <unistd.h>
++#ifndef NOZ
+ #include <zlib.h>
++#endif
+ 
+ #include "grep.h"
+ 
+diff --git a/usr.bin/id/id.c b/usr.bin/id/id.c
+index 788e4d7..63b2ac4 100644
+--- a/usr.bin/id/id.c
++++ b/usr.bin/id/id.c
+@@ -130,8 +130,7 @@ main(int argc, char *argv[])
+ 	if (Rflag) {
+ 		if (argc != 0)
+ 			usage();
+-		printf("%d\n", getrtable());
+-		exit(0);
++		errx(1, "routing tables are not supported");
+ 	}
+ 
+ 	pw = *argv ? who(*argv) : NULL;
+@@ -139,10 +138,7 @@ main(int argc, char *argv[])
+ 	if (cflag) {
+ 		if (pw == NULL)
+ 			pw = getpwuid(getuid());
+-		if (pw != NULL && pw->pw_class != NULL && *pw->pw_class != '\0')
+-			(void)printf("%s\n", pw->pw_class);
+-		else
+-			(void)printf("%s\n", LOGIN_DEFCLASS);
++		(void)printf("%s\n", LOGIN_DEFCLASS);
+ 		exit(0);
+ 	}
+ 
+@@ -219,8 +215,6 @@ pretty(struct passwd *pw)
+ 		(void)printf("groups\t");
+ 		group(NULL, 1);
+ 	}
+-	if (pw != NULL && pw->pw_class != NULL && *pw->pw_class != '\0')
+-		(void)printf("class\t%s\n", pw->pw_class);
+ }
+ 
+ void
+diff --git a/usr.bin/nc/netcat.c b/usr.bin/nc/netcat.c
+index ab1d732..cab32f3 100644
+--- a/usr.bin/nc/netcat.c
++++ b/usr.bin/nc/netcat.c
+@@ -202,7 +202,7 @@ main(int argc, char *argv[])
+ 			Cflag = optarg;
+ 			break;
+ 		case 'c':
+-			usetls = 1;
++			errx(1, "TLS is not supported");
+ 			break;
+ 		case 'd':
+ 			dflag = 1;
+@@ -211,8 +211,7 @@ main(int argc, char *argv[])
+ 			tls_expectname = optarg;
+ 			break;
+ 		case 'F':
+-			Fflag = 1;
+-			break;
++			errx(1, "fd passing is not supported");
+ 		case 'H':
+ 			tls_expecthash = optarg;
+ 			break;
+@@ -272,11 +271,7 @@ main(int argc, char *argv[])
+ 			uflag = 1;
+ 			break;
+ 		case 'V':
+-			rtableid = (int)strtonum(optarg, 0,
+-			    RT_TABLEID_MAX, &errstr);
+-			if (errstr)
+-				errx(1, "rtable %s: %s", errstr, optarg);
+-			break;
++			errx(1, "routing tables are not supported");
+ 		case 'v':
+ 			vflag = 1;
+ 			break;
+@@ -324,8 +319,7 @@ main(int argc, char *argv[])
+ 			oflag = optarg;
+ 			break;
+ 		case 'S':
+-			Sflag = 1;
+-			break;
++			errx(1, "TCP MD5 signatures are not supported");
+ 		case 'T':
+ 			errstr = NULL;
+ 			errno = 0;
+@@ -349,10 +343,6 @@ main(int argc, char *argv[])
+ 	argc -= optind;
+ 	argv += optind;
+ 
+-	if (rtableid >= 0)
+-		if (setrtable(rtableid) == -1)
+-			err(1, "setrtable");
+-
+ 	/* Cruft to make sure options are clean, and used properly. */
+ 	if (argc == 1 && family == AF_UNIX) {
+ 		host = argv[0];
+@@ -951,8 +941,6 @@ remote_connect(const char *host, const char *port, struct addrinfo hints,
+ 		if (sflag || pflag) {
+ 			struct addrinfo ahints, *ares;
+ 
+-			/* try SO_BINDANY, but don't insist */
+-			setsockopt(s, SOL_SOCKET, SO_BINDANY, &on, sizeof(on));
+ 			memset(&ahints, 0, sizeof(struct addrinfo));
+ 			ahints.ai_family = res->ai_family;
+ 			ahints.ai_socktype = uflag ? SOCK_DGRAM : SOCK_STREAM;
+@@ -1373,56 +1361,8 @@ fillbuf(int fd, unsigned char *buf, size_t *bufpos, struct tls *tls)
+ void
+ fdpass(int nfd)
+ {
+-	struct msghdr mh;
+-	union {
+-		struct cmsghdr hdr;
+-		char buf[CMSG_SPACE(sizeof(int))];
+-	} cmsgbuf;
+-	struct cmsghdr *cmsg;
+-	struct iovec iov;
+-	char c = '\0';
+-	ssize_t r;
+-	struct pollfd pfd;
+-
+-	/* Avoid obvious stupidity */
+-	if (isatty(STDOUT_FILENO))
+-		errx(1, "Cannot pass file descriptor to tty");
+-
+-	memset(&mh, 0, sizeof(mh));
+-	memset(&cmsgbuf, 0, sizeof(cmsgbuf));
+-	memset(&iov, 0, sizeof(iov));
+-
+-	mh.msg_control = &cmsgbuf.buf;
+-	mh.msg_controllen = sizeof(cmsgbuf.buf);
+-	cmsg = CMSG_FIRSTHDR(&mh);
+-	cmsg->cmsg_len = CMSG_LEN(sizeof(int));
+-	cmsg->cmsg_level = SOL_SOCKET;
+-	cmsg->cmsg_type = SCM_RIGHTS;
+-	*(int *)CMSG_DATA(cmsg) = nfd;
+-
+-	iov.iov_base = &c;
+-	iov.iov_len = 1;
+-	mh.msg_iov = &iov;
+-	mh.msg_iovlen = 1;
+-
+-	memset(&pfd, 0, sizeof(pfd));
+-	pfd.fd = STDOUT_FILENO;
+-	pfd.events = POLLOUT;
+-	for (;;) {
+-		r = sendmsg(STDOUT_FILENO, &mh, 0);
+-		if (r == -1) {
+-			if (errno == EAGAIN || errno == EINTR) {
+-				if (poll(&pfd, 1, -1) == -1)
+-					err(1, "poll");
+-				continue;
+-			}
+-			err(1, "sendmsg");
+-		} else if (r != 1)
+-			errx(1, "sendmsg: unexpected return value %zd", r);
+-		else
+-			break;
+-	}
+-	exit(0);
++	(void)nfd;
++	errx(1, "fd passing is not supported");
+ }
+ 
+ /* Deal with RFC 854 WILL/WONT DO/DONT negotiation. */
+@@ -1589,11 +1529,6 @@ set_common_sockopts(int s, int af)
+ {
+ 	int x = 1;
+ 
+-	if (Sflag) {
+-		if (setsockopt(s, IPPROTO_TCP, TCP_MD5SIG,
+-		    &x, sizeof(x)) == -1)
+-			err(1, NULL);
+-	}
+ 	if (Dflag) {
+ 		if (setsockopt(s, SOL_SOCKET, SO_DEBUG,
+ 		    &x, sizeof(x)) == -1)
+diff --git a/usr.bin/nl/nl.c b/usr.bin/nl/nl.c
+index a65de46..ca0ecb4 100644
+--- a/usr.bin/nl/nl.c
++++ b/usr.bin/nl/nl.c
+@@ -65,9 +65,9 @@ struct numbering_property {
+ #define NP_LAST		HEADER
+ 
+ static struct numbering_property numbering_properties[NP_LAST + 1] = {
+-	{ "footer",	number_none,	{ 0, 0, 0, 0 } },
+-	{ "body",	number_nonempty, { 0, 0, 0, 0 } },
+-	{ "header",	number_none,	{ 0, 0, 0, 0 } },
++	{ "footer",	number_none,	{ 0 } },
++	{ "body",	number_nonempty, { 0 } },
++	{ "header",	number_none,	{ 0 } },
+ };
+ 
+ void		filter(void);
+diff --git a/usr.bin/patch/backupfile.c b/usr.bin/patch/backupfile.c
+index 3197d73..20804a4 100644
+--- a/usr.bin/patch/backupfile.c
++++ b/usr.bin/patch/backupfile.c
+@@ -106,7 +106,7 @@ max_backup_version(const char *file, const char *dir)
+ 	file_name_length = strlen(file);
+ 
+ 	while ((dp = readdir(dirp)) != NULL) {
+-		if (dp->d_namlen <= file_name_length)
++		if (strlen(dp->d_name) <= file_name_length)
+ 			continue;
+ 
+ 		this_version = version_number(file, dp->d_name, file_name_length);
+diff --git a/usr.bin/sort/bwstring.h b/usr.bin/sort/bwstring.h
+index bf42c15..1623f8b 100644
+--- a/usr.bin/sort/bwstring.h
++++ b/usr.bin/sort/bwstring.h
+@@ -49,8 +49,8 @@ struct bwstring {
+ 	size_t				len;
+ 	union
+ 	{
+-		wchar_t		wstr[0];
+-		unsigned char	cstr[0];
++		wchar_t		wstr[1];
++		unsigned char	cstr[1];
+ 	}				data;
+ };
+ 
+diff --git a/usr.bin/sort/coll.h b/usr.bin/sort/coll.h
+index a0ce496..b61f489 100644
+--- a/usr.bin/sort/coll.h
++++ b/usr.bin/sort/coll.h
+@@ -91,7 +91,7 @@ struct key_value {
+  * Set of keys container object.
+  */
+ struct keys_array {
+-	struct key_value	 key[0];
++	struct key_value	 key[1];
+ };
+ 
+ /*
+diff --git a/usr.bin/tail/forward.c b/usr.bin/tail/forward.c
+index 09c7484..837871d 100644
+--- a/usr.bin/tail/forward.c
++++ b/usr.bin/tail/forward.c
+@@ -35,7 +35,6 @@
+ 
+ #include <sys/types.h>
+ #include <sys/stat.h>
+-#include <sys/event.h>
+ 
+ #include <err.h>
+ #include <errno.h>
+@@ -48,10 +47,7 @@
+ 
+ static int rlines(struct tailfile *, off_t);
+ static inline void tfprint(FILE *fp);
+-static int tfqueue(struct tailfile *tf);
+-static const struct timespec *tfreopen(struct tailfile *tf);
+-
+-static int kq = -1;
++static void tffollow(struct tailfile *tf, int nfiles);
+ 
+ /*
+  * forward -- display the file, from an offset, forward.
+@@ -79,18 +75,11 @@ void
+ forward(struct tailfile *tf, int nfiles, enum STYLE style, off_t origoff)
+ {
+ 	int ch;
+-	struct tailfile *ctf, *ltf;
+-	struct kevent ke;
+-	const struct timespec *ts = NULL;
+ 	int i;
+-	int nevents;
+ 
+ 	if (nfiles < 1)
+ 		return;
+ 
+-	if (fflag && (kq = kqueue()) == -1)
+-		warn("kqueue");
+-
+ 	for (i = 0; i < nfiles; i++) {
+ 		off_t off = origoff;
+ 		if (nfiles > 1)
+@@ -177,61 +166,10 @@ forward(struct tailfile *tf, int nfiles, enum STYLE style, off_t origoff)
+ 		}
+ 
+ 		tfprint(tf[i].fp);
+-		if (fflag && tfqueue(&(tf[i])) == -1)
+-			warn("Unable to follow %s", tf[i].fname);
+-
+ 	}
+-	ltf = &(tf[i-1]);
+-
+ 	(void)fflush(stdout);
+-	if (!fflag || kq == -1)
+-		return;
+-
+-	while (1) {
+-		if ((nevents = kevent(kq, NULL, 0, &ke, 1, ts)) <= 0) {
+-			if (errno == EINTR) {
+-				close(kq);
+-				return;
+-			}
+-		}
+-
+-		ctf = ke.udata;
+-		if (nevents > 0) {
+-			if (ke.filter == EVFILT_READ) {
+-				if (ctf != ltf) {
+-					printfname(ctf->fname);
+-					ltf = ctf;
+-				}
+-				clearerr(ctf->fp);
+-				tfprint(ctf->fp);
+-				if (ferror(ctf->fp)) {
+-					ierr(ctf->fname);
+-					fclose(ctf->fp);
+-					warn("Lost file %s", ctf->fname);
+-					continue;
+-				}
+-				(void)fflush(stdout);
+-				clearerr(ctf->fp);
+-			} else if (ke.filter == EVFILT_VNODE) {
+-				if (ke.fflags & (NOTE_DELETE | NOTE_RENAME)) {
+-					/*
+-					 * File was deleted or renamed.
+-					 *
+-					 * Continue to look at it until
+-					 * a new file reappears with
+-					 * the same name. 
+-					 */
+-					(void) tfreopen(ctf);
+-				} else if (ke.fflags & NOTE_TRUNCATE) {
+-					warnx("%s has been truncated, "
+-					    "resetting.", ctf->fname);
+-					fpurge(ctf->fp);
+-					rewind(ctf->fp);
+-				}
+-			}
+-		}
+-		ts = tfreopen(NULL);
+-	}
++	if (fflag)
++		tffollow(tf, nfiles);
+ }
+ 
+ /*
+@@ -296,86 +234,42 @@ tfprint(FILE *fp)
+ 			oerr();
+ }
+ 
+-static int
+-tfqueue(struct tailfile *tf)
++static void
++tffollow(struct tailfile *tf, int nfiles)
+ {
+-	struct kevent ke[2];
+-	int i = 1;
+-
+-	if (kq < 0) {
+-		errno = EBADF;
+-		return -1;
+-	}
+-
+-	EV_SET(&(ke[0]), fileno(tf->fp), EVFILT_READ,
+-	    EV_ENABLE | EV_ADD | EV_CLEAR, 0, 0, tf);
+-
+-	if (S_ISREG(tf->sb.st_mode)) {
+-		i = 2;
+-		EV_SET(&(ke[1]), fileno(tf->fp), EVFILT_VNODE,
+-		    EV_ENABLE | EV_ADD | EV_CLEAR,
+-		    NOTE_DELETE | NOTE_RENAME | NOTE_TRUNCATE,
+-		    0, tf);
+-	}
+-	if (kevent(kq, ke, i, NULL, 0, NULL) == -1) {
+-		ierr(tf->fname);
+-		return -1;
+-	}
+-	return 0;
+-}
+-
+-#define AFILESINCR 8
+-static const struct timespec *
+-tfreopen(struct tailfile *tf) {
+-	static struct tailfile		**reopen = NULL;
+-	static int			  nfiles = 0, afiles = 0;
+-	static const struct timespec	  ts = {1, 0};
+-
+-	struct stat			  sb;
+-	struct tailfile			**treopen, *ttf;
+-	int				  i;
+-
+-	if (tf && !(tf->fp == stdin) &&
+-	    ((stat(tf->fname, &sb) != 0) || sb.st_ino != tf->sb.st_ino)) {
+-		if (afiles < ++nfiles) {
+-			afiles += AFILESINCR;
+-			treopen = reallocarray(reopen, afiles, sizeof(*reopen));
+-			if (treopen)
+-				reopen = treopen;
+-			else
+-				afiles -= AFILESINCR;
+-		}
+-		if (nfiles <= afiles) {
+-			for (i = 0; i < nfiles - 1; i++)
+-				if (strcmp(reopen[i]->fname, tf->fname) == 0)
+-					break;
+-			if (i < nfiles - 1)
+-				nfiles--;
+-			else
+-				reopen[nfiles-1] = tf;
+-		} else {
+-			warnx("Lost track of %s", tf->fname);
+-			nfiles--;
+-		}
+-	}
+-
+-	for (i = 0; i < nfiles; i++) {
+-		ttf = reopen[i];
+-		if (stat(ttf->fname, &sb) == -1)
+-			continue;
+-		if (sb.st_ino != ttf->sb.st_ino) {
+-			(void) memcpy(&(ttf->sb), &sb, sizeof(ttf->sb));
+-			ttf->fp = freopen(ttf->fname, "r", ttf->fp);
+-			if (ttf->fp == NULL)
+-				ierr(ttf->fname);
+-			else {
+-				warnx("%s has been replaced, reopening.",
+-				    ttf->fname);
+-				tfqueue(ttf);
++	struct tailfile *t, *last = &tf[nfiles - 1];
++	struct stat sb;
++	FILE *fp;
++	int ch, i;
++
++	for (;;) {
++		for (i = 0; i < nfiles; i++) {
++			t = &tf[i];
++			if (t->fp != stdin && stat(t->fname, &sb) == 0 &&
++			    sb.st_ino != t->sb.st_ino &&
++			    (fp = fopen(t->fname, "r")) != NULL) {
++				fclose(t->fp);
++				t->fp = fp;
++				t->sb = sb;
++				warnx("%s has been replaced, reopening.", t->fname);
++			} else if (fstat(fileno(t->fp), &sb) == 0 &&
++			    S_ISREG(sb.st_mode) && sb.st_size < ftello(t->fp)) {
++				warnx("%s has been truncated, resetting.", t->fname);
++				rewind(t->fp);
+ 			}
++			clearerr(t->fp);
++			if ((ch = getc(t->fp)) == EOF)
++				continue;
++			(void)ungetc(ch, t->fp);
++			if (nfiles > 1 && t != last) {
++				printfname(t->fname);
++				last = t;
++			}
++			tfprint(t->fp);
++			if (ferror(t->fp))
++				ierr(t->fname);
++			(void)fflush(stdout);
+ 		}
+-		reopen[i] = reopen[--nfiles];
++		sleep(1);
+ 	}
+-
+-	return nfiles ? &ts : NULL;
+ }
+diff --git a/usr.sbin/chroot/chroot.c b/usr.sbin/chroot/chroot.c
+index 6076f52..71166d5 100644
+--- a/usr.sbin/chroot/chroot.c
++++ b/usr.sbin/chroot/chroot.c
+@@ -35,7 +35,6 @@
+ #include <errno.h>
+ #include <grp.h>
+ #include <limits.h>
+-#include <login_cap.h>
+ #include <paths.h>
+ #include <pwd.h>
+ #include <stdio.h>
+@@ -51,14 +50,11 @@ main(int argc, char **argv)
+ {
+ 	struct group	*grp;
+ 	struct passwd	*pwd;
+-	login_cap_t	*lc;
+ 	const char	*shell;
+ 	char		*user, *group, *grouplist;
+ 	gid_t		gidlist[NGROUPS_MAX];
+ 	int		ch, ngids;
+-	int		flags = LOGIN_SETALL & ~(LOGIN_SETLOGIN|LOGIN_SETUSER);
+ 
+-	lc = NULL;
+ 	ngids = 0;
+ 	pwd = NULL;
+ 	user = grouplist = NULL;
+@@ -87,8 +83,6 @@ main(int argc, char **argv)
+ 	if (user != NULL) {
+ 		if ((pwd = getpwnam(user)) == NULL)
+ 			errx(1, "no such user `%s'", user);
+-		if ((lc = login_getclass(pwd->pw_class)) == NULL)
+-			err(1, "unable to get login class for `%s'", user);
+ 	}
+ 
+ 	while ((group = strsep(&grouplist, ",")) != NULL) {
+@@ -107,20 +101,18 @@ main(int argc, char **argv)
+ 			err(1, "setgid");
+ 		if (setgroups(ngids, gidlist) != 0)
+ 			err(1, "setgroups");
+-		flags &= ~LOGIN_SETGROUP;
+ 	}
+-	if (lc != NULL) {
+-		if (setusercontext(lc, pwd, pwd->pw_uid, flags) == -1)
+-			err(1, "setusercontext");
++	if (pwd != NULL && ngids == 0) {
++		if (setgid(pwd->pw_gid) != 0)
++			err(1, "setgid");
++		if (initgroups(pwd->pw_name, pwd->pw_gid) != 0)
++			err(1, "initgroups");
+ 	}
+ 
+ 	if (chroot(argv[0]) != 0 || chdir("/") != 0)
+ 		err(1, "%s", argv[0]);
+ 
+ 	if (pwd != NULL) {
+-		/* only set login name if we are/can be a session leader */
+-		if (getsid(0) == getpid() || setsid() != -1)
+-			setlogin(pwd->pw_name);
+ 		if (setuid(pwd->pw_uid) != 0)
+ 			err(1, "setuid");
+ 	}

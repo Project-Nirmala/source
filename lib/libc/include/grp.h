@@ -19,4 +19,7 @@ struct group *getgrgid(gid_t gid);
 void setgrent(void);
 void endgrent(void);
 struct group *getgrent(void);
+const char *group_from_gid(gid_t gid, int nogroup);
+int gid_from_group(const char *name, gid_t *gid);
+int setgroupent(int stayopen);
 #endif

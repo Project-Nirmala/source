@@ -4,7 +4,8 @@
 extern struct vnode console_vnode;
 extern void devfs_add_chr(struct vnode *vn);
 
-static uint64_t rng_state;
+static uint32_t rng_key[8];
+static uint64_t rng_count;
 
 static uint64_t rdtsc64(void)
 {
@@ -31,18 +32,68 @@ static uint64_t hw_random(void)
     return ok ? v : 0;
 }
 
-static uint64_t mix64(uint64_t z)
+#define ROTL(v, n) (((v) << (n)) | ((v) >> (32 - (n))))
+#define QR(a, b, c, d) \
+    (a += b, d = ROTL(d ^ a, 16), c += d, b = ROTL(b ^ c, 12), \
+     a += b, d = ROTL(d ^ a, 8), c += d, b = ROTL(b ^ c, 7))
+
+static void chacha_block(const uint32_t in[16], uint32_t out[16])
 {
-    z += 0x9E3779B97F4A7C15UL;
-    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL;
-    z = (z ^ (z >> 27)) * 0x94D049BB133111EBUL;
-    return z ^ (z >> 31);
+    int i;
+
+    for (i = 0; i < 16; i++)
+        out[i] = in[i];
+    for (i = 0; i < 10; i++) {
+        QR(out[0], out[4], out[8], out[12]);
+        QR(out[1], out[5], out[9], out[13]);
+        QR(out[2], out[6], out[10], out[14]);
+        QR(out[3], out[7], out[11], out[15]);
+        QR(out[0], out[5], out[10], out[15]);
+        QR(out[1], out[6], out[11], out[12]);
+        QR(out[2], out[7], out[8], out[13]);
+        QR(out[3], out[4], out[9], out[14]);
+    }
+    for (i = 0; i < 16; i++)
+        out[i] += in[i];
 }
 
-static uint64_t rng_next(void)
+static void rng_stir(void)
 {
-    rng_state = mix64(rng_state ^ rdtsc64() ^ hw_random());
-    return rng_state;
+    int i;
+
+    for (i = 0; i < 8; i++) {
+        uint64_t hw = hw_random();
+
+        rng_key[i] ^= (uint32_t)rdtsc64() ^ (uint32_t)hw ^ (uint32_t)(hw >> 32);
+    }
+}
+
+void random_fill(void *buf, size_t n)
+{
+    uint32_t in[16] = { 0x61707865, 0x3320646e, 0x79622d32, 0x6b206574 };
+    uint32_t out[16];
+    uint8_t *p = buf;
+    size_t i, take;
+
+    rng_stir();
+    for (i = 0; i < 8; i++)
+        in[4 + i] = rng_key[i];
+    in[14] = (uint32_t)rng_count;
+    in[15] = (uint32_t)(rng_count >> 32);
+    rng_count++;
+    chacha_block(in, out);
+    for (i = 0; i < 8; i++)
+        rng_key[i] = out[i];
+    while (n) {
+        in[12]++;
+        chacha_block(in, out);
+        take = n < sizeof(out) ? n : sizeof(out);
+        memcpy(p, out, take);
+        p += take;
+        n -= take;
+    }
+    memset(in, 0, sizeof(in));
+    memset(out, 0, sizeof(out));
 }
 
 static long null_read(struct vnode *vn, uint64_t off, void *buf, size_t n)
@@ -81,18 +132,9 @@ static long full_write(struct vnode *vn, uint64_t off, const void *buf, size_t n
 
 static long random_read(struct vnode *vn, uint64_t off, void *buf, size_t n)
 {
-    uint8_t *p = buf;
-    size_t i = 0;
-
     (void)vn;
     (void)off;
-    while (i < n) {
-        uint64_t v = rng_next();
-        size_t k;
-
-        for (k = 0; k < 8 && i < n; k++, i++)
-            p[i] = (uint8_t)(v >> (k * 8));
-    }
+    random_fill(buf, n);
     return (long)n;
 }
 

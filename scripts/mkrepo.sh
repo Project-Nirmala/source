@@ -15,7 +15,7 @@ trap 'rm -rf "$STAGE"' EXIT
 rm -rf "$OUT/base" "$OUT/dist" "$OUT/main" "$OUT/extra" "$OUT/APPINDEX"
 mkdir -p "$OUT/base" "$OUT/dist" "$OUT/main" "$OUT/extra"
 
-bsdtool() { [ -e "$BUILD/bsdtools/$1" ] && [ "$1" != obj ]; }
+bsdtool() { [ -e "$BUILD/bsdtools/bin/$1" ]; }
 
 pkg_of() {
     case $1 in
@@ -32,9 +32,8 @@ pkg_of() {
     bin/curl) echo curl-bin ;;
     bin/*)
         n=${1#bin/}
-        if [ -d "$SRC/bin/$n" ]; then echo nirmala-core
-        elif [ -e "$BUILD/sbase/bin/$n" ]; then echo sbase-bin
-        elif bsdtool "$n"; then echo bsdtools-bin
+        if bsdtool "$n"; then echo bsdtools-bin
+        elif [ -d "$SRC/bin/$n" ]; then echo nirmala-core
         else echo nirmala-core; fi ;;
     sbin/*) echo nirmala-core ;;
     *) echo nirmala-base ;;
@@ -46,8 +45,7 @@ desc_of() {
     nirmala-base) echo "Base directories, configuration and documentation" ;;
     nirmala-libc) echo "C library, dynamic linker, headers and startup files" ;;
     nirmala-core) echo "Nirmala system programs, init and login" ;;
-    sbase-bin) echo "Portable Unix tools (sbase)" ;;
-    bsdtools-bin) echo "diff, patch and other BSD tools" ;;
+    bsdtools-bin) echo "OpenBSD userland tools, including netcat" ;;
     dash-bin) echo "The dash shell" ;;
     oksh-bin) echo "The oksh shell with history and line editing" ;;
     gzip-bin) echo "gzip, gunzip and zcat" ;;
@@ -69,7 +67,6 @@ deps_of() {
     nirmala-base) echo "" ;;
     nirmala-libc) echo "nirmala-base" ;;
     nirmala-core) echo "nirmala-libc" ;;
-    sbase-bin) echo "nirmala-libc" ;;
     bsdtools-bin) echo "nirmala-libc" ;;
     dash-bin) echo "nirmala-libc" ;;
     oksh-bin) echo "nirmala-libc" ;;
@@ -77,13 +74,13 @@ deps_of() {
     awk-bin) echo "nirmala-libc" ;;
     ca-certificates) echo "" ;;
     curl-bin) echo "nirmala-libc ca-certificates" ;;
-    nirpkg) echo "dash-bin curl-bin ca-certificates gzip-bin sbase-bin" ;;
+    nirpkg) echo "dash-bin curl-bin ca-certificates gzip-bin bsdtools-bin" ;;
     nircc-toolchain) echo "nirmala-libc" ;;
     limine) echo "" ;;
     nirmala-kernel) echo "" ;;
-    devel) echo "nircc-toolchain sbase-bin bsdtools-bin awk-bin" ;;
+    devel) echo "nircc-toolchain bsdtools-bin awk-bin" ;;
     nirmala-tests) echo "nirmala-libc" ;;
-    base) echo "nirmala-base nirmala-libc nirmala-core sbase-bin bsdtools-bin dash-bin oksh-bin gzip-bin awk-bin curl-bin ca-certificates nirpkg nircc-toolchain limine nirmala-kernel" ;;
+    base) echo "nirmala-base nirmala-libc nirmala-core bsdtools-bin dash-bin oksh-bin gzip-bin awk-bin curl-bin ca-certificates nirpkg nircc-toolchain limine nirmala-kernel" ;;
     esac
 }
 
@@ -136,11 +133,11 @@ RECIPE
     fi
     echo "$p base/$p.sh $(sha256sum "$file" | cut -d' ' -f1)" >> "$OUT/APPINDEX.new"
 }
-for p in nirmala-base nirmala-libc nirmala-core sbase-bin bsdtools-bin dash-bin oksh-bin gzip-bin awk-bin curl-bin ca-certificates nirpkg nircc-toolchain limine nirmala-kernel nirmala-tests devel base; do
+for p in nirmala-base nirmala-libc nirmala-core bsdtools-bin dash-bin oksh-bin gzip-bin awk-bin curl-bin ca-certificates nirpkg nircc-toolchain limine nirmala-kernel nirmala-tests devel base; do
     emit "$p"
 done
 : > "$OUT/base/MANIFESTS"
-for p in nirmala-base nirmala-libc nirmala-core sbase-bin bsdtools-bin dash-bin oksh-bin gzip-bin awk-bin curl-bin ca-certificates nirpkg nircc-toolchain limine nirmala-kernel; do
+for p in nirmala-base nirmala-libc nirmala-core bsdtools-bin dash-bin oksh-bin gzip-bin awk-bin curl-bin ca-certificates nirpkg nircc-toolchain limine nirmala-kernel; do
     [ -d "$STAGE/$p/payload" ] || continue
     echo "@$p" >> "$OUT/base/MANIFESTS"
     ( cd "$STAGE/$p/payload" && { find . ! -type d | sed 's|^\./||'; find . -type d | sed 's|^\./||; s|^\.$||; /^$/d; s|$|/|'; } | sort ) >> "$OUT/base/MANIFESTS"

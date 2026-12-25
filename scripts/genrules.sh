@@ -3,23 +3,9 @@ set -e
 LC_ALL=C
 export LC_ALL
 
-PROGS="sbin/init bin/login bin/ls bin/cat bin/echo bin/mkdir bin/rmdir bin/rm bin/cp bin/mv bin/touch bin/wc bin/head bin/tail bin/sort bin/uniq bin/grep bin/tee bin/uname bin/sleep bin/true bin/false bin/pwd bin/ptytest bin/fbtest bin/lsblk bin/dd bin/sync bin/gpt bin/fat bin/ping bin/ar bin/clear bin/resize bin/df bin/kill bin/test bin/date bin/reboot bin/id bin/chmod bin/chown bin/loadkeys bin/ttydemo bin/utest bin/selftest bin/swapon bin/mkswap bin/unixtest"
+PROGS="sbin/init bin/login bin/ptytest bin/fbtest bin/lsblk bin/gpt bin/fat bin/ping bin/ar bin/clear bin/resize bin/df bin/reboot bin/loadkeys bin/ttydemo bin/utest bin/selftest bin/swapon bin/mkswap bin/unixtest"
 MPROGS="bin/sysctl bin/nirmake bin/nirld bin/nircc bin/niras bin/install"
 ARCH=amd64
-
-SBASE_REPLACE="ls cat echo mkdir rmdir rm cp mv touch wc head tail sort uniq grep tee uname sleep true false pwd kill test date dd sync chmod chown"
-SBASE_EXTRA="basename cal chgrp chroot cksum cmp cols comm cut dirname du ed env expand expr find flock fold hostname join link ln logname md5sum mkfifo mknod mktemp nice nl nohup od paste pathchk printenv printf readlink renice rev sed seq setsid sha1sum sha224sum sha256sum sha384sum sha512-224sum sha512-256sum sha512sum split sponge strings tar time tr tsort tty unexpand unlink uudecode uuencode which whoami xargs xinstall yes"
-SBASE=${SBASE-$(sed -n 's/^SBASE *?*= *//p' config.mk 2>/dev/null | head -n 1)}
-if [ -n "$SBASE" ]; then
-	keep=
-	for p in $PROGS; do
-		case " $SBASE_REPLACE " in
-		*" ${p#bin/} "*) ;;
-		*) keep="$keep $p" ;;
-		esac
-	done
-	PROGS=$keep
-fi
 
 OUT=build/rules.mk
 HDR=build/rules.hdr
@@ -159,6 +145,8 @@ stamp dash
 take bin/dash build/dash/.built build/dash/dash
 stamp oksh
 take bin/oksh build/oksh/.built build/oksh/oksh
+stamp opendoas
+take bin/doas build/opendoas/.built build/opendoas/doas
 stamp awk
 take bin/awk build/awk/.built build/awk/awk
 stamp gzip bin/gzip/gzip.c
@@ -169,15 +157,10 @@ ENV_CURL='BSSL_A="$$PWD/build/bearssl/libbearssl.a"'
 sed "s|\$(Q)\(.*scripts/build-curl.sh\)|\$(Q)$ENV_CURL \1|" "$BODY" > "$BODY.tmp"
 mv "$BODY.tmp" "$BODY"
 take bin/curl build/curl/.built build/curl/curl-bin
-stamp bsdtools scripts/bsd-compat/bsd.h
-take bin/diff build/bsdtools/.built build/bsdtools/diff.bin
-take bin/patch build/bsdtools/.built build/bsdtools/patch.bin
-if [ -n "$SBASE" ]; then
-	stamp sbase "" "$SBASE_REPLACE $SBASE_EXTRA"
-	for n in $SBASE_REPLACE $SBASE_EXTRA; do
-		take "bin/$n" build/sbase/.built "build/sbase/bin/$n"
-	done
-fi
+stamp bsdtools "scripts/bsdtools.list scripts/bsdtools.patch $(echo scripts/bsd-compat/*.h)"
+for n in $(awk '{for (i = 2; i <= NF; i++) print $i}' scripts/bsdtools.list); do
+	take "bin/$n" build/bsdtools/.built "build/bsdtools/bin/$n"
+done
 
 DYNDEPS="lib/ld/ld.c $(echo tests/dyn/*.c)"
 add 'build/dyn/.built: scripts/build-dynlibs.sh %s $(LIBC_OBJ) $(CRT0) $(AUTOCONF)\n\t$(LOG) "BUILD" "build/dyn"\n\t@mkdir -p build/dyn\n\t$(Q)scripts/build-dynlibs.sh . build/dyn "$$PWD/$(AUTOCONF)" "$$PWD/$(CRT0)" >/dev/null\n\t@touch $@\n\n' "$DYNDEPS"

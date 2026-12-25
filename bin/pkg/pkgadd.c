@@ -74,7 +74,7 @@ static void
 add_one(const char *artifact, int force)
 {
 	char *mp = xasprintf("%s.meta", artifact), *meta = slurp(mp);
-	char *pkg, *ver, *repo, *script, *depends, *stage, *errf, *err, *dir, *body;
+	char *pkg, *ver, *repo, *script, *depends, *handle, *stage, *errf, *err, *dir, *body;
 	struct strv fresh = { 0 }, others = { 0 }, mine = { 0 }, stale = { 0 };
 	size_t i;
 	int bad = 0;
@@ -86,6 +86,7 @@ add_one(const char *artifact, int force)
 	repo = meta_get(meta, "repo");
 	script = meta_get(meta, "script");
 	depends = meta_get(meta, "depends");
+	handle = meta_get(meta, "handle");
 	check_name(pkg);
 	stage = xasprintf("%s/add.%s.%ld", tmpbase, pkg, (long)getpid());
 	rm_rf(stage);
@@ -175,6 +176,7 @@ add_one(const char *artifact, int force)
 	}
 	put(dir, "version", ver);
 	put(dir, "depends", depends);
+	put(dir, "handle", handle);
 	put(dir, "repo", repo);
 	free(body);
 	free(dir);

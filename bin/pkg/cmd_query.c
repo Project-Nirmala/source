@@ -52,8 +52,8 @@ info(const char *spec)
 		*at = 0;
 	if (recipe_load(script, &r))
 		die("cannot read build script for %s", spec);
-	printf("repo:    %s\nname:    %s\nversion: %s\ndesc:    %s\ndepends: %s\nsource:  %s\n",
-	       e.repo, r.pkgname, r.pkgver, r.pkgdesc, r.depends, r.source);
+	printf("repo:    %s\nname:    %s\nversion: %s\ndesc:    %s\nhandle:  %s\ndepends: %s\nsource:  %s\n",
+	       e.repo, r.pkgname, r.pkgver, r.pkgdesc, r.handle, r.depends, r.source);
 	choices_print(nm, r.choices);
 	if (is_installed(nm)) {
 		char *v = installed_ver(nm);

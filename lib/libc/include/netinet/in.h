@@ -49,4 +49,22 @@ struct sockaddr_in6 {
 #define IN6_IS_ADDR_LINKLOCAL(a) ((a)->s6_addr[0] == 0xfe && ((a)->s6_addr[1] & 0xc0) == 0x80)
 #define IN6_IS_ADDR_MULTICAST(a) ((a)->s6_addr[0] == 0xff)
 
+#ifndef IPV6_UNICAST_HOPS
+#define IPV6_UNICAST_HOPS 16
+#endif
+#ifndef IPV6_TCLASS
+#define IPV6_TCLASS 67
+#endif
+#ifndef IPV6_MINHOPCOUNT
+#define IPV6_MINHOPCOUNT 73
+#endif
+#ifndef IP_TOS
+#define IP_TOS 0x01
+#endif
+#ifndef IP_TTL
+#define IP_TTL 0x02
+#endif
+#ifndef IP_MINTTL
+#define IP_MINTTL 0x15
+#endif
 #endif

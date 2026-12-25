@@ -63,7 +63,9 @@ build/rootfs/usr/share/doc/LICENSE: LICENSE
 $(INITRD): $(ROOTBINS) $(ROOTETC)
 	$(LOG) "TAR" "$@"
 	@for a in $(ALIASES); do cp -f "$(BUILD)/rootfs/$${a#*:}" "$(BUILD)/rootfs/$${a%%:*}"; done
-	@chmod 600 "$(BUILD)/rootfs/etc/passwd" 2>/dev/null || true
+	@chmod 644 "$(BUILD)/rootfs/etc/passwd"
+	@chmod 600 "$(BUILD)/rootfs/etc/shadow" "$(BUILD)/rootfs/etc/doas.conf"
+	@chmod 4755 "$(BUILD)/rootfs/bin/doas"
 	@chmod 1777 "$(BUILD)/rootfs/tmp" "$(BUILD)/rootfs/var/tmp"
 	$(Q)tar $(TARFLAGS) \
 		-cf $@ -C $(BUILD)/rootfs $(TARDIRS)

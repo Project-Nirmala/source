@@ -66,6 +66,25 @@ const char *inst_get_packages(void)
     return pkg_meta[0] ? pkg_meta : NULL;
 }
 
+/* The installer keeps hashes in /etc/shadow; an older repository's login cannot read them. */
+static int image_has_shadow(const char *path)
+{
+    static char h[512];
+    int fd = open(path, O_RDONLY), found = 0;
+
+    if (fd < 0)
+        return 0;
+    while (!found && read(fd, h, sizeof(h)) == sizeof(h) && h[0]) {
+        unsigned long size = strtoul(h + 124, NULL, 8);
+
+        found = !strncmp(h, "etc/shadow", 100);
+        if (lseek(fd, (off_t)((size + 511) / 512 * 512), SEEK_CUR) < 0)
+            break;
+    }
+    close(fd);
+    return found;
+}
+
 static int fetch_image(char *err, size_t errsz)
 {
     char list[sizeof(pkg_meta)], *argv[40], *q;
@@ -446,6 +465,10 @@ int inst_run(const char *name, const struct inst_layout *lay, const struct accou
         initrd_src = IMG_TAR;
         if (fetch_image(err, errsz) < 0)
             goto fail;
+        if (!image_has_shadow(IMG_TAR)) {
+            snprintf(err, errsz, "The repository is too old for this installer (no /etc/shadow).");
+            goto fail;
+        }
     }
     cb(1, ctx);
     memset(p, 0, sizeof(p));

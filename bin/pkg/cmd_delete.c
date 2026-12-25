@@ -14,10 +14,12 @@ remove_one(const char *pkg, int force)
 	DIR *d;
 	struct dirent *e;
 	size_t i;
+	char *handle;
 
 	check_name(pkg);
 	if (!is_installed(pkg))
 		die("not installed: %s", pkg);
+	handle = installed_handle(pkg);
 	d = opendir(p);
 	while (d && (e = readdir(d))) {
 		char *dp, *deps;
@@ -29,7 +31,7 @@ remove_one(const char *pkg, int force)
 		deps = slurp(dp);
 		if (deps) {
 			sv_split(&dv, deps);
-			if (sv_has(&dv, pkg) && !force)
+			if ((sv_has(&dv, pkg) || sv_has(&dv, handle)) && !force)
 				die("%s depends on %s", e->d_name, pkg);
 		}
 		sv_free(&dv);

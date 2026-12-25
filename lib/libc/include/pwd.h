@@ -10,6 +10,7 @@ struct passwd {
     char *pw_passwd;
     uid_t pw_uid;
     gid_t pw_gid;
+    char *pw_gecos;
 };
 
 struct passwd *getpwnam(const char *name);
@@ -20,4 +21,7 @@ int getpwuid_r(uid_t uid, struct passwd *pwd, char *buf, size_t len, struct pass
 void setpwent(void);
 void endpwent(void);
 struct passwd *getpwent(void);
+const char *user_from_uid(uid_t uid, int nouser);
+int uid_from_user(const char *name, uid_t *uid);
+int setpassent(int stayopen);
 #endif

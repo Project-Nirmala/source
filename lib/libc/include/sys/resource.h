@@ -42,6 +42,7 @@ int setrlimit(int res, const struct rlimit *rl);
 #define RLIMIT_DATA 2
 #define RLIMIT_STACK 3
 #define RLIMIT_CORE 4
+#define RLIMIT_RSS 5
 #define RLIMIT_NOFILE 7
 #define RLIMIT_AS 9
 
@@ -49,6 +50,8 @@ int setrlimit(int res, const struct rlimit *rl);
 #define PRIO_PROCESS 0
 #define PRIO_PGRP 1
 #define PRIO_USER 2
+#define PRIO_MIN (-20)
+#define PRIO_MAX 20
 #endif
 
 int getpriority(int which, int who);

@@ -9,6 +9,15 @@ _start:
     movq 8(%rsp), %rax
     movq %rax, __argv0(%rip)
     andq $-16, %rsp
+    pushq %rdi
+    pushq %rsi
+    pushq %rdx
+    pushq %rdx
+    call __init_progname
+    popq %rdx
+    popq %rdx
+    popq %rsi
+    popq %rdi
     call main
     movl %eax, %edi
     call exit

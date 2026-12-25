@@ -241,7 +241,7 @@ long sys_bind(uint64_t fd, uint64_t addr_uva, uint64_t len)
     r = get_addr(addr_uva, len, &a, &p);
     if (r < 0)
         return r;
-    if (p && p < 1024 && curproc->uid != 0)
+    if (p && p < 1024 && curproc->euid != 0)
         return -EACCES;
     return sock_bind(s, a, p);
 }

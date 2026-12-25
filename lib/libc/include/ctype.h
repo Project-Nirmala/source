@@ -14,6 +14,7 @@ static inline int iscntrl(int c) { return (c >= 0 && c < 0x20) || c == 0x7F; }
 static inline int isgraph(int c) { return c > 0x20 && c < 0x7F; }
 static inline int ispunct(int c) { return isgraph(c) && !isalnum(c); }
 static inline int isascii(int c) { return c >= 0 && c < 0x80; }
+static inline int toascii(int c) { return c & 0x7f; }
 static inline int toupper(int c) { return islower(c) ? c - 32 : c; }
 static inline int tolower(int c) { return isupper(c) ? c + 32 : c; }
 

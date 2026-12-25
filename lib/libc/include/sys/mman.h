@@ -27,5 +27,11 @@ int mprotect(void *addr, size_t len, int prot);
 #define MS_ASYNC        1
 #define MS_SYNC         4
 int madvise(void *addr, size_t len, int advice);
+int posix_madvise(void *addr, size_t len, int advice);
+#define POSIX_MADV_NORMAL     0
+#define POSIX_MADV_RANDOM     1
+#define POSIX_MADV_SEQUENTIAL 2
+#define POSIX_MADV_WILLNEED   3
+#define POSIX_MADV_DONTNEED   4
 int msync(void *addr, size_t len, int flags);
 #endif

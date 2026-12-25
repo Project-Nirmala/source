@@ -985,7 +985,8 @@ int sock_setopt(struct sock *s, int level, int opt, int val)
 {
     if (level == 1) {
         switch (opt) {
-        case 2:  s->so_reuse = val != 0; return 0;
+        case 2:
+        case 15: s->so_reuse = val != 0; return 0;
         case 6:  s->so_broadcast = val != 0; return 0;
         case 9:  s->so_keepalive = val != 0; return 0;
         case 7:

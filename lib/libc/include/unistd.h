@@ -127,4 +127,10 @@ ssize_t pwrite(int fd, const void *buf, size_t n, off_t off);
 int lockf(int fd, int cmd, off_t len);
 
 extern int optreset;
+char *fflagstostr(unsigned long flags);
+int strtofflags(char **str, unsigned int *set, unsigned int *clear);
+mode_t getmode(const void *bbox, mode_t omode);
+void *setmode(const char *p);
+void strmode(mode_t mode, char *out);
+char *getbsize(int *headerlen, long *blocksize);
 #endif

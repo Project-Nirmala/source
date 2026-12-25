@@ -3957,6 +3957,16 @@ struct node *parse_unit(struct token *toks)
 			static_assert_decl();
 			continue;
 		}
+		if (cur->kind == T_KW_ASM) {
+			advance();
+			expect(T_LPAREN, "'('");
+			if (cur->kind != T_STR || cur->text[0])
+				die_at(line, "file-scope asm is not supported");
+			advance();
+			expect(T_RPAREN, "')'");
+			expect(T_SEMI, "';'");
+			continue;
+		}
 		base = specifiers(&storage);
 		if (!base)
 			die_at(line, "expected type");

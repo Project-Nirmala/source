@@ -19,6 +19,28 @@
 
 #define IO_CHUNK 512
 
+void random_fill(void *buf, size_t n);
+
+static long sys_getrandom(uint64_t ubuf, uint64_t n, uint64_t flags)
+{
+    uint8_t chunk[256];
+    uint64_t done = 0;
+
+    if (flags & ~3UL)
+        return -EINVAL;
+    if (n > 65536)
+        n = 65536;
+    while (done < n) {
+        uint64_t k = n - done < sizeof(chunk) ? n - done : sizeof(chunk);
+
+        random_fill(chunk, k);
+        if (copy_to_user(ubuf + done, chunk, k) < 0)
+            return -EFAULT;
+        done += k;
+    }
+    return (long)done;
+}
+
 static char hostname[65] = "nirmala";
 
 long sys_sysctl(uint64_t name, uint64_t namelen, uint64_t oldp, uint64_t oldlenp,
@@ -789,7 +811,7 @@ static long sys_uname(uint64_t uva)
 
 static long sys_kill(int64_t pid, int64_t sig)
 {
-    uint32_t owner;
+    uint32_t owner, saved;
 
     if (sig < 0 || sig > 31)
         return -EPERM;
@@ -806,9 +828,10 @@ static long sys_kill(int64_t pid, int64_t sig)
     }
     if (pid <= 1)
         return -EPERM;
-    if (proc_owner((int)pid, &owner) < 0)
+    if (proc_owner((int)pid, &owner, &saved) < 0)
         return -ESRCH;
-    if (curproc->uid != 0 && curproc->uid != owner)
+    if (curproc->euid != 0 && curproc->uid != owner && curproc->euid != owner &&
+        curproc->uid != saved && curproc->euid != saved)
         return -EPERM;
     if (sig == 0)
         return proc_signal((int)pid, 0) < 0 ? -ESRCH : 0;
@@ -871,7 +894,7 @@ static long sys_utime(uint64_t path_uva, uint64_t times_uva)
     r = vfs_lookup(path, curproc->cwd, &vn);
     if (r < 0)
         return r;
-    if (curproc->uid != 0 && curproc->uid != vn->uid && (times_uva || vfs_perm(vn, VP_W) < 0))
+    if (curproc->euid != 0 && curproc->euid != vn->uid && (times_uva || vfs_perm(vn, VP_W) < 0))
         return -EPERM;
     if (times_uva) {
         if (copy_from_user(t, times_uva, sizeof(t)) < 0)
@@ -884,11 +907,37 @@ static long sys_utime(uint64_t path_uva, uint64_t times_uva)
 
 static long sys_setuid_gid(uint64_t id, int is_gid)
 {
-    uint32_t *slot = is_gid ? &curproc->gid : &curproc->uid;
+    uint32_t *r = is_gid ? &curproc->gid : &curproc->uid;
+    uint32_t *e = is_gid ? &curproc->egid : &curproc->euid;
+    uint32_t *sv = is_gid ? &curproc->sgid : &curproc->suid;
+    uint32_t v = (uint32_t)id;
 
-    if (curproc->uid != 0 && (uint32_t)id != *slot)
+    if (curproc->euid == 0) {
+        *r = *e = *sv = v;
+        return 0;
+    }
+    if (v != *r && v != *sv)
         return -EPERM;
-    *slot = (uint32_t)id;
+    *e = v;
+    return 0;
+}
+
+/* -1 leaves an id alone. Without privilege each new id must be one already held. */
+static long sys_setres(uint64_t rid, uint64_t eid, uint64_t sid, int is_gid)
+{
+    uint32_t *slot[3] = { is_gid ? &curproc->gid : &curproc->uid,
+                          is_gid ? &curproc->egid : &curproc->euid,
+                          is_gid ? &curproc->sgid : &curproc->suid };
+    uint32_t want[3] = { (uint32_t)rid, (uint32_t)eid, (uint32_t)sid };
+    int i;
+
+    for (i = 0; i < 3; i++)
+        if (curproc->euid != 0 && want[i] != (uint32_t)-1 &&
+            want[i] != *slot[0] && want[i] != *slot[1] && want[i] != *slot[2])
+            return -EPERM;
+    for (i = 0; i < 3; i++)
+        if (want[i] != (uint32_t)-1)
+            *slot[i] = want[i];
     return 0;
 }
 
@@ -920,7 +969,7 @@ static long sys_sethostname(uint64_t name_uva, uint64_t len)
 {
     char tmp[65];
 
-    if (curproc->uid != 0)
+    if (curproc->euid != 0)
         return -EPERM;
     if (len == 0 || len > 64)
         return -EINVAL;
@@ -936,7 +985,7 @@ static long sys_sethostname(uint64_t name_uva, uint64_t len)
 
 static long sys_reboot(uint64_t magic1, uint64_t magic2, uint64_t cmd)
 {
-    if (curproc->uid != 0)
+    if (curproc->euid != 0)
         return -EPERM;
     if ((uint32_t)magic1 != LINUX_REBOOT_MAGIC1 || (uint32_t)magic2 != LINUX_REBOOT_MAGIC2)
         return -EINVAL;
@@ -952,7 +1001,7 @@ static long sys_netset(uint64_t uva)
 {
     struct netinfo ni;
 
-    if (curproc->uid != 0)
+    if (curproc->euid != 0)
         return -EPERM;
     if (copy_from_user(&ni, uva, sizeof(ni)) < 0)
         return -EFAULT;
@@ -964,7 +1013,7 @@ static long sys_setkeymap(uint64_t name_uva)
     char name[16];
     long r;
 
-    if (curproc->uid != 0)
+    if (curproc->euid != 0)
         return -EPERM;
     r = copy_str_from_user(name, name_uva, sizeof(name));
     return r < 0 ? r : kbd_set_map(name);
@@ -976,7 +1025,7 @@ static long swap_target(uint64_t path_uva, struct blkdrv **drv, uint64_t *start,
     char spec[96];
     long n;
 
-    if (curproc->uid != 0)
+    if (curproc->euid != 0)
         return -EPERM;
     n = copy_str_from_user(spec, path_uva, sizeof(spec));
     if (n < 0)
@@ -1062,8 +1111,10 @@ void syscall_dispatch(struct trapframe *tf)
     case SYS_getpgid:     r = sys_getpgid((int64_t)tf->rdi); break;
     case SYS_getsid:      r = sys_getsid((int64_t)tf->rdi); break;
     case SYS_alarm:       r = sys_alarm(tf->rdi); break;
+    case SYS_setitimer:   r = sys_setitimer((int)tf->rdi, tf->rsi, tf->rdx); break;
     case SYS_times:       r = sys_times(tf->rdi); break;
     case SYS_uname:       r = sys_uname(tf->rdi); break;
+    case SYS_getrandom:   r = sys_getrandom(tf->rdi, tf->rsi, tf->rdx); break;
     case SYS___sysctl:    r = sys_sysctl(tf->rdi, tf->rsi, tf->rdx, tf->r10, tf->r8, tf->r9, hostname); break;
     case SYS_truncate:    r = sys_truncate(tf->rdi, (int64_t)tf->rsi); break;
     case SYS_ftruncate:   r = sys_ftruncate(tf->rdi, (int64_t)tf->rsi); break;
@@ -1088,10 +1139,12 @@ void syscall_dispatch(struct trapframe *tf)
         r = ff ? vfs_chattr(ff->vn, -1, (int32_t)tf->rsi, (int32_t)tf->rdx) : -EBADF;
         break;
     }
-    case SYS_getuid:
-    case SYS_geteuid:     r = curproc->uid; break;
-    case SYS_getgid:
-    case SYS_getegid:     r = curproc->gid; break;
+    case SYS_getuid:      r = curproc->uid; break;
+    case SYS_geteuid:     r = curproc->euid; break;
+    case SYS_getgid:      r = curproc->gid; break;
+    case SYS_getegid:     r = curproc->egid; break;
+    case SYS_setresuid:   r = sys_setres(tf->rdi, tf->rsi, tf->rdx, 0); break;
+    case SYS_setresgid:   r = sys_setres(tf->rdi, tf->rsi, tf->rdx, 1); break;
     case SYS_setuid:      r = sys_setuid_gid(tf->rdi, 0); break;
     case SYS_setgid:      r = sys_setuid_gid(tf->rdi, 1); break;
     case SYS_sethostname: r = sys_sethostname(tf->rdi, tf->rsi); break;

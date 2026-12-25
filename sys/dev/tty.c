@@ -265,7 +265,7 @@ long tty_ioctl_on(struct tty *t, uint64_t req, uint64_t arg)
 
     switch (req) {
     case TIOCSTI:
-        if (curproc->uid != 0)
+        if (curproc->euid != 0)
             return -EPERM;
         if (copy_from_user(&byte, arg, sizeof(byte)) < 0)
             return -EFAULT;

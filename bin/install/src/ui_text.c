@@ -12,6 +12,7 @@ static int readline(char *buf, size_t size)
     char c;
     long r = 1;
 
+    fflush(stdout);    /* show the prompt before waiting */
     while (n + 1 < size && (r = read(0, &c, 1)) == 1 && c != '\n')
         buf[n++] = c;
     buf[n] = 0;

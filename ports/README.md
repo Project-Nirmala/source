@@ -59,7 +59,7 @@ repositories and list the sha256 of every build script in `APPINDEX`
 ## Base system repository
 
 `make repo` runs `scripts/mkrepo.sh`, which splits the built root filesystem into
-binary packages (`nirmala-libc`, `nirmala-core`, `sbase-bin`, `dash-bin`, `curl-bin`, `pkg`,
+binary packages (`nirmala-libc`, `nirmala-core`, `bsdtools-bin`, `dash-bin`, `curl-bin`, `pkg`,
 `limine`, `nirmala-kernel`, ...) plus a meta package `base`, and writes
 `build/repo/{APPINDEX,base/*.sh,dist/*.tar.gz}`. Serve that directory over HTTP(S)
 and set `APPINDEX_URL` (default `https://project-nirmala.github.io/APPINDEX`).
@@ -71,7 +71,7 @@ extracts the kernel and boot loader; the image is written to the boot partition.
 ## Layout
 
 `main/` holds the ports the base system and the toolchain depend on (`dash`, `gzip`, `awk`, `bsdtools`,
-`sbase`, `bearssl`, `curl`, `zlib`, `git`) the compression family (`bzip2`, `zstd`, `lz4`) and build tools (`samurai`, `pkgconf`, `yacc`, `m4`) and `opendoas`. `extra/` holds
+`bearssl`, `curl`, `zlib`, `git`) the compression family (`bzip2`, `zstd`, `lz4`) and build tools (`samurai`, `pkgconf`, `yacc`, `m4`) and `opendoas`. `extra/` holds
 optional ports (`tree`, `lua`, `xxhash`, `brotli`, `cjson`, `pcre2`, `expat`, `dwm`, `dmenu`, `st`). Both are listed in the same
 `APPINDEX`; the directory only groups the build scripts.
 
@@ -90,7 +90,7 @@ BSD-derived tools (`yacc`, `m4`) keep their plain names. A GNU tool is installed
 
 ## Naming
 
-A plain name (`dash`, `curl`, `sbase`) is a port built from source by `pkg`. A prebuilt
+A plain name (`dash`, `curl`, `bsdtools`) is a port built from source by `pkg`. A prebuilt
 binary package from the base repository ends in `-bin` (`dash-bin`, `curl-bin`). `devel` is a meta
 package with everything a port needs to build.
 

@@ -1,42 +1,39 @@
 pkgname=bsdtools
-pkgver=7.6
+pkgver=7.9
 pkgrel=1
-pkgdesc="OpenBSD diff and patch built from source"
+pkgdesc="OpenBSD userland tools built from source"
 depends="devel"
-source="dist/bsdtools-nirmala-786cd09.tar.gz"
-sha256="2037d0a87e6d8b5f85788db09ae1f855ba1563bfe4c776b272286aa84b097e14"
-
-pcc() {
-    export PFLAGS="$1"
-    shift
-    if command -v pkgparallel >/dev/null 2>&1; then par="pkgparallel ${JOBS:+-j $JOBS}"; else par="xargs -n 1"; fi
-    printf '%s\n' "$@" | $par sh -c 'echo "  CC ${1%:*}"; cc $PFLAGS -c "${1%:*}" -o "${1##*:}"' sh
-}
+source="dist/bsdtools-nirmala-ced1431.tar.gz"
+sha256="0d40ab77a5552c94da3b37846d29bf4866dbd5e3dd24390ad2faeae68802cea7"
 
 build() {
     cd "$srcdir/bsdtools-nirmala"
-    DEFS="-O2 -D_DEFAULT_SOURCE -I$PWD/compat -include $PWD/compat/bsd.h"
-    OBJS=
-    SRCS=
-    for f in patch inp pch util backupfile mkpath ed; do
-        SRCS="$SRCS patch/$f.c:p_$f.o"
-        OBJS="$OBJS p_$f.o"
-    done
-    pcc "$DEFS -Ipatch" $SRCS
-    cc -o patch.bin $OBJS
-    OBJS=
-    SRCS=
-    for f in diff diffdir diffreg xmalloc; do
-        SRCS="$SRCS diff/$f.c:d_$f.o"
-        OBJS="$OBJS d_$f.o"
-    done
-    pcc "$DEFS -Idiff" $SRCS
-    cc -o diff.bin $OBJS
+    mkdir -p out
+    cat > one.sh <<'EOT'
+set -e
+dir=$1
+name=$2
+shift 2
+mkdir -p "obj/$name"
+objs=
+for c in "$dir"/*.c; do
+    o="obj/$name/$(basename "${c%.c}").o"
+    echo "  CC $c"
+    cc -O2 -D_DEFAULT_SOURCE -DNOZ -Icompat -I"$dir" -include compat/bsd.h -c "$c" -o "$o"
+    objs="$objs $o"
+done
+cc -o "out/$name" $objs
+for a in "$@"; do cp "out/$name" "out/$a"; done
+EOT
+    while read -r line; do
+        sh one.sh $line || return 1
+    done < bsdtools.list
 }
 
 package() {
     mkdir -p "$pkgdir/bin"
-    cp "$srcdir/bsdtools-nirmala/patch.bin" "$pkgdir/bin/patch"
-    cp "$srcdir/bsdtools-nirmala/diff.bin" "$pkgdir/bin/diff"
-    chmod 755 "$pkgdir/bin/patch" "$pkgdir/bin/diff"
+    for f in "$srcdir"/bsdtools-nirmala/out/*; do
+        cp "$f" "$pkgdir/bin/${f##*/}"
+        chmod 755 "$pkgdir/bin/${f##*/}"
+    done
 }
