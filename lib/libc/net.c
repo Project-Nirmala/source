@@ -37,6 +37,9 @@ int poll(struct pollfd *fds, nfds_t n, int timeout) { return (int)raw6(SYS_poll,
 ssize_t send(int fd, const void *b, size_t n, int fl) { return raw6(SYS_sendto, fd, (long)b, (long)n, fl, 0, 0); }
 ssize_t recv(int fd, void *b, size_t n, int fl) { return raw6(SYS_recvfrom, fd, (long)b, (long)n, fl, 0, 0); }
 
+ssize_t sendmsg(int fd, const struct msghdr *m, int fl) { return raw6(SYS_sendmsg, fd, (long)m, fl, 0, 0, 0); }
+ssize_t recvmsg(int fd, struct msghdr *m, int fl) { return raw6(SYS_recvmsg, fd, (long)m, fl, 0, 0, 0); }
+
 ssize_t sendto(int fd, const void *b, size_t n, int fl, const void *a, unsigned l)
 {
     return raw6(SYS_sendto, fd, (long)b, (long)n, fl, (long)a, l);

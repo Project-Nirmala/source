@@ -1061,6 +1061,8 @@ static long sys_swapoff(uint64_t path_uva)
 long sys_socket(uint64_t, uint64_t, uint64_t);
 long sys_connect(uint64_t, uint64_t, uint64_t);
 long sys_bind(uint64_t, uint64_t, uint64_t);
+long sys_sendmsg(uint64_t, uint64_t);
+long sys_recvmsg(uint64_t, uint64_t);
 long sys_sendto(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 long sys_recvfrom(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 long sys_netinfo(uint64_t);
@@ -1178,6 +1180,8 @@ void syscall_dispatch(struct trapframe *tf)
     case SYS_socket:      r = sys_socket(tf->rdi, tf->rsi, tf->rdx); break;
     case SYS_connect:     r = sys_connect(tf->rdi, tf->rsi, tf->rdx); break;
     case SYS_bind:        r = sys_bind(tf->rdi, tf->rsi, tf->rdx); break;
+    case SYS_sendmsg:     r = sys_sendmsg(tf->rdi, tf->rsi); break;
+    case SYS_recvmsg:     r = sys_recvmsg(tf->rdi, tf->rsi); break;
     case SYS_sendto:      r = sys_sendto(tf->rdi, tf->rsi, tf->rdx, tf->r10, tf->r8, tf->r9); break;
     case SYS_recvfrom:    r = sys_recvfrom(tf->rdi, tf->rsi, tf->rdx, tf->r10, tf->r8, tf->r9); break;
     case SYS_netinfo:     r = sys_netinfo(tf->rdi); break;

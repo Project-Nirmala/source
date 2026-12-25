@@ -3,6 +3,7 @@
 
 #include <sys/types.h>
 #include <stddef.h>
+#include <sys/uio.h>
 
 #define AF_UNSPEC   0
 #define AF_UNIX     1
@@ -63,6 +64,35 @@ struct sockaddr_storage {
 #define ntohs(x) ((unsigned short)__builtin_bswap16(x))
 #define htonl(x) ((unsigned)__builtin_bswap32(x))
 #define ntohl(x) ((unsigned)__builtin_bswap32(x))
+
+#define SCM_RIGHTS  1
+#define MSG_CTRUNC  8
+
+struct msghdr {
+    void         *msg_name;
+    socklen_t     msg_namelen;
+    struct iovec *msg_iov;
+    size_t        msg_iovlen;
+    void         *msg_control;
+    size_t        msg_controllen;
+    int           msg_flags;
+};
+
+struct cmsghdr {
+    size_t cmsg_len;
+    int    cmsg_level;
+    int    cmsg_type;
+};
+
+#define CMSG_ALIGN(n)   (((n) + sizeof(size_t) - 1) & ~(sizeof(size_t) - 1))
+#define CMSG_LEN(n)     (sizeof(struct cmsghdr) + (n))
+#define CMSG_SPACE(n)   (sizeof(struct cmsghdr) + CMSG_ALIGN(n))
+#define CMSG_DATA(c)    ((unsigned char *)((struct cmsghdr *)(c) + 1))
+#define CMSG_FIRSTHDR(m) ((m)->msg_controllen >= sizeof(struct cmsghdr) ? (struct cmsghdr *)(m)->msg_control : (struct cmsghdr *)0)
+#define CMSG_NXTHDR(m, c) ((struct cmsghdr *)0)
+
+ssize_t sendmsg(int fd, const struct msghdr *msg, int flags);
+ssize_t recvmsg(int fd, struct msghdr *msg, int flags);
 
 struct netinfo {
     unsigned       ip, mask, gw, dns;

@@ -33,6 +33,8 @@ long unix_getsockopt(struct vnode *vn, uint64_t level, uint64_t opt, uint64_t va
 long unix_socketpair(uint64_t type, uint64_t sv_uva);
 long unix_send(struct vnode *vn, uint64_t uva, uint64_t n);
 long unix_recv(struct vnode *vn, uint64_t uva, uint64_t n);
+long unix_sendmsg(struct vnode *vn, uint64_t uva);
+long unix_recvmsg(struct vnode *vn, uint64_t uva);
 
 static struct vnode *unix_vn(uint64_t fd)
 {
@@ -244,6 +246,20 @@ long sys_bind(uint64_t fd, uint64_t addr_uva, uint64_t len)
     if (p && p < 1024 && curproc->euid != 0)
         return -EACCES;
     return sock_bind(s, a, p);
+}
+
+long sys_sendmsg(uint64_t fd, uint64_t msg)
+{
+    struct vnode *uv = unix_vn(fd);
+
+    return uv ? unix_sendmsg(uv, msg) : -EOPNOTSUPP;
+}
+
+long sys_recvmsg(uint64_t fd, uint64_t msg)
+{
+    struct vnode *uv = unix_vn(fd);
+
+    return uv ? unix_recvmsg(uv, msg) : -EOPNOTSUPP;
 }
 
 long sys_sendto(uint64_t fd, uint64_t buf, uint64_t n, uint64_t flags, uint64_t addr_uva, uint64_t alen)

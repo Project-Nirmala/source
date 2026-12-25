@@ -72,7 +72,7 @@ extracts the kernel and boot loader; the image is written to the boot partition.
 
 `main/` holds the ports the base system and the toolchain depend on (`dash`, `gzip`, `awk`, `bsdtools`,
 `bearssl`, `curl`, `zlib`, `git`) the compression family (`bzip2`, `zstd`, `lz4`) and build tools (`samurai`, `pkgconf`, `yacc`, `m4`) and `opendoas`. `extra/` holds
-optional ports (`tree`, `lua`, `xxhash`, `brotli`, `cjson`, `pcre2`, `expat`, `dwm`, `dmenu`, `st`). Both are listed in the same
+optional ports (`openssh`, `tree`, `lua`, `xxhash`, `brotli`, `cjson`, `pcre2`, `expat`, `dwm`, `dmenu`, `st`). Both are listed in the same
 `APPINDEX`; the directory only groups the build scripts.
 
 ## Repository
