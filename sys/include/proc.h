@@ -13,6 +13,8 @@
 #define WUNTRACED   2
 #define WCONTINUED  8
 
+#define NGROUPS_MAX 16
+
 enum pstate { P_UNUSED, P_RUNNABLE, P_SLEEPING, P_STOPPED, P_ZOMBIE };
 
 struct proc {
@@ -30,6 +32,7 @@ struct proc {
     int         running;        /* currently executing on some CPU (BKL-protected) */
     uint64_t    wake_tick;
     int         slice;
+    int         nice;
     int         ppid;
     int         wstatus;
     char        name[16];
@@ -53,11 +56,14 @@ struct proc {
     uint32_t    uid, gid;       /* real */
     uint32_t    euid, egid;     /* effective: used for permission checks */
     uint32_t    suid, sgid;     /* saved */
+    uint32_t    groups[NGROUPS_MAX];
+    int         ngroups;
     uint64_t    alarm_tick;
     uint64_t    alarm_interval; /* ticks between SIGALRMs, 0 for one shot */
     uint64_t    utime, stime, cutime, cstime;
     struct file *fds[NOFILE];
     struct vnode *cwd;
+    struct vnode *root;
     uint8_t     fpu_raw[FPU_AREA_SIZE + 16];
 };
 
@@ -134,6 +140,8 @@ void proc_poll_sleep(void);
 void proc_wait_on(void *chan);
 void proc_wakeup(void *chan);
 int  proc_signal(int pid, int sig);
+int  proc_kill(int pid, int sig);
+int  proc_kill_pgrp(int pgid, int sig);
 int  proc_owner(int pid, uint32_t *uid, uint32_t *suid);
 int  proc_count(void);
 static inline void *proc_fpu(struct proc *p) { return fpu_align(p->fpu_raw); }

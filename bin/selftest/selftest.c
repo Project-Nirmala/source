@@ -1,3 +1,11 @@
+#include <sys/file.h>
+#include <sys/socket.h>
+#include <sys/resource.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <grp.h>
+#include <sys/stat.h>
+#include <sys/mman.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -255,13 +263,19 @@ static void test_reparent(void)
 
 static void test_dirs(void)
 {
-    char buf[1024];
+    static char buf[16384];
     char cwd[64];
     long n;
     int fd;
 
     fd = open("/bin", O_RDONLY);
-    n = fd >= 0 ? getdents64(fd, buf, sizeof(buf)) : -1;
+    n = 0;
+    if (fd >= 0) {
+        long got;
+
+        while (n < (long)sizeof(buf) - 1024 && (got = getdents64(fd, buf + n, sizeof(buf) - n)) > 0)
+            n += got;
+    }
     check("getdents lists directory entries",
           n > 0 && dir_has(buf, n, ".") && dir_has(buf, n, "..") &&
           dir_has(buf, n, "ttydemo") && dir_has(buf, n, "selftest"));
@@ -606,8 +620,248 @@ static void test_job_control(void)
     check("SIGKILL ends a stopped process", WIFSIGNALED(st) && WTERMSIG(st) == SIGKILL);
 }
 
+static int run_child(void (*body)(void))
+{
+    pid_t pid = fork();
+    int st = 0;
+
+    if (pid == 0) {
+        body();
+        _exit(0);
+    }
+    waitpid(pid, &st, 0);
+    return st;
+}
+
+static void guard_body(void)
+{
+    volatile char *p = mmap(0, 4096, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+
+    (void)p[0];
+}
+
+static void reprotect_body(void)
+{
+    char *p = mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+
+    p[0] = 7;
+    mprotect(p, 4096, PROT_NONE);
+    if (fork() == 0)
+        _exit(0);
+    mprotect(p, 4096, PROT_READ);
+    _exit(p[0] == 7 ? 0 : 1);
+}
+
+static void stranger_body(void)
+{
+    pid_t group = getpgrp();
+
+    setpgid(0, 0);
+    if (setgid(1000) || setuid(1000))
+        _exit(1);
+    if (kill(-group, SIGKILL) == 0 || errno != EPERM)
+        _exit(2);
+    if (access("/etc/shadow", R_OK) == 0 || errno != EACCES)
+        _exit(3);
+}
+
+static void groups_body(void)
+{
+    gid_t in = 50, out = 0;
+    int fd = open("/tmp/grp", O_CREAT | O_WRONLY, 0600);
+
+    close(fd);
+    chown("/tmp/grp", 0, 50);
+    chmod("/tmp/grp", 0040);
+    if (setgroups(1, &in) || getgroups(1, &out) != 1 || out != 50)
+        _exit(1);
+    if (setgid(1000) || setuid(1000))
+        _exit(2);
+    fd = open("/tmp/grp", O_RDONLY);
+    _exit(fd >= 0 ? 0 : 3);
+}
+
+static void jail_body(void)
+{
+    char cwd[64];
+
+    mkdir("/tmp/jail", 0755);
+    close(open("/tmp/jail/inside", O_CREAT | O_WRONLY, 0600));
+    if (chroot("/tmp/jail") || chdir("/"))
+        _exit(1);
+    if (access("/inside", F_OK) || access("/../../inside", F_OK))
+        _exit(2);
+    if (access("/etc/motd", F_OK) == 0)
+        _exit(3);
+    if (!getcwd(cwd, sizeof(cwd)) || strcmp(cwd, "/"))
+        _exit(4);
+}
+
+static void lock_body(void)
+{
+    int fd = open("/tmp/lock", O_RDWR);
+
+    if (flock(fd, LOCK_EX | LOCK_NB) == 0 || errno != EWOULDBLOCK)
+        _exit(1);
+    if (flock(fd, LOCK_EX))
+        _exit(2);
+}
+
+static void test_locks(void)
+{
+    int fd, st = 0;
+    pid_t pid;
+
+    st = run_child(jail_body);
+    check("chroot confines path lookup", WIFEXITED(st) && WEXITSTATUS(st) == 0);
+    fd = open("/tmp/lock", O_CREAT | O_RDWR, 0600);
+    check("flock takes an exclusive lock", flock(fd, LOCK_EX) == 0);
+    pid = fork();
+    if (pid == 0) {
+        close(fd);
+        lock_body();
+        _exit(0);
+    }
+    usleep(200000);
+    check("second locker waits", waitpid(pid, &st, WNOHANG) == 0);
+    flock(fd, LOCK_UN);
+    waitpid(pid, &st, 0);
+    check("unlock wakes the waiter", WIFEXITED(st) && WEXITSTATUS(st) == 0);
+    close(fd);
+}
+
+static void test_beta(void)
+{
+    char c = 0;
+    int fd, st;
+
+    st = run_child(guard_body);
+    check("PROT_NONE page faults on read", WIFSIGNALED(st) && WTERMSIG(st) == SIGSEGV);
+    st = run_child(reprotect_body);
+    check("PROT_NONE page keeps its data", WIFEXITED(st) && WEXITSTATUS(st) == 0);
+    st = run_child(stranger_body);
+    check("kill and access enforce permissions", WIFEXITED(st) && WEXITSTATUS(st) == 0);
+    st = run_child(groups_body);
+    check("supplementary groups grant access", WIFEXITED(st) && WEXITSTATUS(st) == 0);
+    fd = open("/tmp/prw", O_CREAT | O_RDWR | O_TRUNC, 0600);
+    check("pwrite and pread keep the file offset",
+          pwrite(fd, "ab", 2, 3) == 2 && pread(fd, &c, 1, 4) == 1 && c == 'b' &&
+          lseek(fd, 0, SEEK_CUR) == 0);
+    close(fd);
+}
+
+static void test_special_files(void)
+{
+    char buf[8] = { 0 };
+    struct stat st;
+    int fd, rd, ws;
+    pid_t pid;
+
+    unlink("/tmp/fifo");
+    unlink("/tmp/null");
+    check("mkfifo creates a FIFO", mkfifo("/tmp/fifo", 0600) == 0 && !stat("/tmp/fifo", &st) && S_ISFIFO(st.st_mode));
+    check("mkfifo refuses an existing path", mkfifo("/tmp/fifo", 0600) < 0 && errno == EEXIST);
+    check("nonblocking write open without reader is ENXIO",
+          open("/tmp/fifo", O_WRONLY | O_NONBLOCK) < 0 && errno == ENXIO);
+    pid = fork();
+    if (pid == 0) {
+        fd = open("/tmp/fifo", O_WRONLY);
+        _exit(write(fd, "fifo", 4) == 4 ? 0 : 1);
+    }
+    rd = open("/tmp/fifo", O_RDONLY);
+    check("FIFO carries data between processes", rd >= 0 && read(rd, buf, 4) == 4 && !memcmp(buf, "fifo", 4));
+    waitpid(pid, &ws, 0);
+    check("FIFO reports EOF after the writer exits", read(rd, buf, 4) == 0);
+    close(rd);
+    unlink("/tmp/fifo");
+    check("mknod creates a null device", mknod("/tmp/null", S_IFCHR | 0666, 0x103) == 0);
+    fd = open("/tmp/null", O_RDWR);
+    check("device node behaves like /dev/null", fd >= 0 && write(fd, "x", 1) == 1 && read(fd, buf, 1) == 0);
+    close(fd);
+    unlink("/tmp/null");
+}
+
+static void test_chroot(void)
+{
+    int ws = -1;
+    pid_t pid;
+
+    mkdir("/tmp/jail", 0755);
+    close(open("/tmp/jail/marker", O_CREAT | O_WRONLY, 0644));
+    pid = fork();
+    if (pid == 0)
+        _exit(chroot("/tmp/jail") || chdir("/") || access("/marker", 0) || access("/../../bin", 0) == 0);
+    waitpid(pid, &ws, 0);
+    check("chroot confines path lookup", WIFEXITED(ws) && WEXITSTATUS(ws) == 0);
+    unlink("/tmp/jail/marker");
+    rmdir("/tmp/jail");
+}
+
+static void test_priority(void)
+{
+    int ws = -1;
+    pid_t pid = fork();
+
+    if (pid == 0) {
+        if (setpriority(PRIO_PROCESS, 0, 5) || getpriority(PRIO_PROCESS, 0) != 5)
+            _exit(1);
+        if (setuid(1000) || setpriority(PRIO_PROCESS, 0, 10))
+            _exit(2);
+        _exit(setpriority(PRIO_PROCESS, 0, 0) < 0 && errno == EACCES ? 0 : 3);
+    }
+    waitpid(pid, &ws, 0);
+    check("setpriority and getpriority enforce limits", WIFEXITED(ws) && WEXITSTATUS(ws) == 0);
+}
+
+static void test_tcp_loopback(void)
+{
+    static char block[8192];
+    struct sockaddr_in a;
+    size_t total = 1 << 20, got = 0, sent = 0;
+    int s = socket(AF_INET, SOCK_STREAM, 0), c, ws = -1, ok = 1;
+    ssize_t n;
+    pid_t pid;
+
+    memset(&a, 0, sizeof(a));
+    a.sin_family = AF_INET;
+    a.sin_port = htons(4321);
+    a.sin_addr.s_addr = htonl(0x7F000001);
+    check("listen on loopback", s >= 0 && !bind(s, (struct sockaddr *)&a, sizeof(a)) && !listen(s, 4));
+    pid = fork();
+    if (pid == 0) {
+        c = socket(AF_INET, SOCK_STREAM, 0);
+        if (connect(c, (struct sockaddr *)&a, sizeof(a)))
+            _exit(1);
+        for (got = 0; got < sizeof(block); got++)
+            block[got] = (char)got;
+        while (sent < total) {
+            if ((n = send(c, block, sizeof(block), 0)) != sizeof(block))
+                _exit(2);
+            sent += (size_t)n;
+        }
+        close(c);
+        _exit(0);
+    }
+    c = accept(s, 0, 0);
+    while ((n = read(c, block, sizeof(block))) > 0) {
+        ssize_t i;
+
+        for (i = 0; i < n; i++)
+            ok &= block[i] == (char)((got + (size_t)i) % sizeof(block));
+        got += (size_t)n;
+    }
+    waitpid(pid, &ws, 0);
+    check("1 MiB arrives intact over TCP after close", c >= 0 && ok && got == total && WIFEXITED(ws) && !WEXITSTATUS(ws));
+    close(c);
+    close(s);
+}
+
 int main(void)
 {
+    test_special_files();
+    test_chroot();
+    test_priority();
+    test_tcp_loopback();
     test_fork_exit();
     test_wnohang();
     test_echild();
@@ -624,6 +878,8 @@ int main(void)
     test_sigaction();
     test_libc_signals();
     test_job_control();
+    test_beta();
+    test_locks();
     test_no_leak();
     printf("selftest: %d/%d passed\n", passed, total);
     return passed == total ? 0 : 1;

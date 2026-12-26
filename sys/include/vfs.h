@@ -62,7 +62,10 @@ struct vnode {
     uint32_t            nlink;
     uint32_t            mtime;
     int                 refs;
+    int                 lock_sh, lock_ex;
     char                name[NAME_MAX + 1];
+    uint32_t            rdev;
+    void               *fifo;
 };
 
 extern struct vnode console_vnode;
@@ -80,6 +83,10 @@ int           vfs_link(const char *from, const char *to, struct vnode *cwd);
 int           vfs_symlink(const char *target, const char *path, struct vnode *cwd);
 long          vfs_readlink(const char *path, struct vnode *cwd, char *buf, size_t n);
 int           vfs_lookup_nofollow(const char *path, struct vnode *cwd, struct vnode **out);
+int           vfs_mknod(const char *path, struct vnode *cwd, uint32_t mode, uint32_t rdev);
+struct vnode *devfs_by_rdev(uint32_t rdev);
+int           fifo_open(struct vnode **vn, int flags);
+int           lemonfs_set_rdev(struct vnode *vn, uint32_t rdev);
 int           vfs_rename(const char *from, const char *to, struct vnode *cwd);
 int           vfs_truncate(struct vnode *vn, uint64_t size);
 int           vfs_statfs(struct vnode *vn, struct vstatfs *out);
@@ -97,5 +104,6 @@ void          tarfs_extract(const void *image, size_t size);
 struct vnode *lemonfs_mount(struct blkdev *dev);
 int           lemonfs_probe(struct blkdev *dev);
 int           lemonfs_check(void);
+int           lemonfs_repair(struct blkdev *dev);
 
 #endif

@@ -357,6 +357,24 @@ struct vnode *devfs_root(void)
     return &dev_dir;
 }
 
+struct vnode *devfs_by_rdev(uint32_t rdev)
+{
+    static const struct { uint32_t rdev; const char *name; } map[] = {
+        { 0x103, "null" }, { 0x105, "zero" }, { 0x107, "full" }, { 0x108, "random" },
+        { 0x109, "urandom" }, { 0x500, "tty" }, { 0x501, "console" }, { 0x502, "ptmx" },
+    };
+    unsigned i, j;
+
+    for (i = 0; i < sizeof(map) / sizeof(map[0]); i++) {
+        if (map[i].rdev != rdev)
+            continue;
+        for (j = 0; j < MAX_CHR; j++)
+            if (chrdevs[j] && !strcmp(chrdevs[j]->name, map[i].name))
+                return chrdevs[j];
+    }
+    return NULL;
+}
+
 void devfs_add_chr(struct vnode *vn)
 {
     unsigned i;

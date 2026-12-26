@@ -6,6 +6,11 @@
 #define SYS_open        2
 #define SYS_close       3
 #define SYS_lseek       8
+#define SYS_pread64     17
+#define SYS_pwrite64    18
+#define SYS_getgroups   115
+#define SYS_setgroups   116
+#define SYS_clock_settime 227
 #define SYS_mmap        9
 #define SYS_mprotect    10
 #define SYS_munmap      11
@@ -20,7 +25,12 @@
 #define SYS_access      21
 #define SYS_kill        62
 #define SYS_uname       63
+#define SYS_flock       73
 #define SYS_fsync       74
+#define SYS_mknod       133
+#define SYS_getpriority 140
+#define SYS_setpriority 141
+#define SYS_chroot      161
 #define SYS_truncate    76
 #define SYS_ftruncate   77
 #define SYS_rename      82

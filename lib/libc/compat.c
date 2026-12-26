@@ -455,26 +455,12 @@ long sysconf(int name)
     return -1;
 }
 
-int getgroups(int n, gid_t *list)
-{
-    (void)n;
-    (void)list;
-    return 0;
-}
-
 #include <stdio.h>
 
 void __assert_fail(const char *expr, const char *file, int line)
 {
     fprintf(stderr, "assertion failed: %s (%s:%d)\n", expr, file, line);
     abort();
-}
-
-int flock(int fd, int op)
-{
-    (void)fd;
-    (void)op;
-    return 0;
 }
 
 #include <sys/uio.h>
@@ -539,30 +525,6 @@ ssize_t writev(int fd, const struct iovec *iov, int cnt)
             break;
     }
     return total;
-}
-
-ssize_t pread(int fd, void *buf, size_t n, off_t off)
-{
-    off_t cur = lseek(fd, 0, SEEK_CUR);
-    ssize_t r;
-
-    if (cur < 0 || lseek(fd, off, SEEK_SET) < 0)
-        return -1;
-    r = read(fd, buf, n);
-    lseek(fd, cur, SEEK_SET);
-    return r;
-}
-
-ssize_t pwrite(int fd, const void *buf, size_t n, off_t off)
-{
-    off_t cur = lseek(fd, 0, SEEK_CUR);
-    ssize_t r;
-
-    if (cur < 0 || lseek(fd, off, SEEK_SET) < 0)
-        return -1;
-    r = write(fd, buf, n);
-    lseek(fd, cur, SEEK_SET);
-    return r;
 }
 
 void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off)

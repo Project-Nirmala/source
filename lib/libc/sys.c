@@ -2,6 +2,7 @@
 #include <sys/random.h>
 #include <fcntl.h>
 #include <errno.h>
+#include <sys/resource.h>
 #include <stdarg.h>
 #include <stdlib.h>
 #include <time.h>
@@ -579,19 +580,15 @@ int symlink(const char *target, const char *path)
 
 int mknod(const char *path, mode_t mode, dev_t dev)
 {
-    (void)path;
-    (void)mode;
-    (void)dev;
-    errno = ENOSYS;
-    return -1;
+    return (int)fix(raw(SYS_mknod, (long)path, (long)mode, (long)dev));
 }
 
-static const char *atpath(int dirfd, const char *path, char *out, size_t n);
+const char *__atpath(int dirfd, const char *path, char *out, size_t n);
 
 int fstatat(int dirfd, const char *path, struct stat *st, int flags)
 {
     char buf[1024];
-    const char *p = atpath(dirfd, path, buf, sizeof(buf));
+    const char *p = __atpath(dirfd, path, buf, sizeof(buf));
 
     if (!p)
         return -1;
@@ -603,7 +600,7 @@ int utimensat(int dirfd, const char *path, const struct timespec times[2], int f
     struct utimbuf u;
 
     char buf[1024];
-    const char *p = atpath(dirfd, path, buf, sizeof(buf));
+    const char *p = __atpath(dirfd, path, buf, sizeof(buf));
 
     if (!p)
         return -1;
@@ -630,7 +627,7 @@ int utimensat(int dirfd, const char *path, const struct timespec times[2], int f
 #include <stdlib.h>
 #include <string.h>
 
-static const char *atpath(int dirfd, const char *path, char *out, size_t n)
+const char *__atpath(int dirfd, const char *path, char *out, size_t n)
 {
     size_t l;
 
@@ -654,7 +651,7 @@ static const char *atpath(int dirfd, const char *path, char *out, size_t n)
 int openat(int dirfd, const char *path, int flags, ...)
 {
     char buf[1024];
-    const char *p = atpath(dirfd, path, buf, sizeof(buf));
+    const char *p = __atpath(dirfd, path, buf, sizeof(buf));
     va_list ap;
     mode_t mode;
     int fd;
@@ -671,7 +668,7 @@ int openat(int dirfd, const char *path, int flags, ...)
 int unlinkat(int dirfd, const char *path, int flags)
 {
     char buf[1024];
-    const char *p = atpath(dirfd, path, buf, sizeof(buf));
+    const char *p = __atpath(dirfd, path, buf, sizeof(buf));
 
     if (!p)
         return -1;
@@ -692,7 +689,7 @@ int fchownat(int dirfd, const char *path, uid_t uid, gid_t gid, int flags)
 {
     (void)flags;
     char buf[1024];
-    const char *p = atpath(dirfd, path, buf, sizeof(buf));
+    const char *p = __atpath(dirfd, path, buf, sizeof(buf));
 
     if (!p)
         return -1;
@@ -703,7 +700,7 @@ int faccessat(int dirfd, const char *path, int mode, int flags)
 {
     (void)flags;
     char buf[1024];
-    const char *p = atpath(dirfd, path, buf, sizeof(buf));
+    const char *p = __atpath(dirfd, path, buf, sizeof(buf));
 
     if (!p)
         return -1;
@@ -823,21 +820,67 @@ __attribute__((weak)) int setegid(gid_t gid)
     return setresgid((gid_t)-1, gid, (gid_t)-1);
 }
 
-__attribute__((weak)) int setgroups(size_t n, const gid_t *list)
+int setgroups(size_t n, const gid_t *list)
 {
-    (void)n;
-    (void)list;
-    if (geteuid() != 0) {
-        errno = EPERM;
-        return -1;
-    }
-    return 0;
+    return (int)fix(raw(SYS_setgroups, (long)n, (long)list, 0));
+}
+
+int getgroups(int n, gid_t *list)
+{
+    return (int)fix(raw(SYS_getgroups, n, (long)list, 0));
+}
+
+ssize_t pread(int fd, void *buf, size_t n, off_t off)
+{
+    return (ssize_t)fix(raw4(SYS_pread64, fd, (long)buf, (long)n, (long)off));
+}
+
+ssize_t pwrite(int fd, const void *buf, size_t n, off_t off)
+{
+    return (ssize_t)fix(raw4(SYS_pwrite64, fd, (long)buf, (long)n, (long)off));
+}
+
+int chroot(const char *path)
+{
+    return (int)fix(raw(SYS_chroot, (long)path, 0, 0));
+}
+
+int flock(int fd, int op)
+{
+    return (int)fix(raw(SYS_flock, fd, op, 0));
+}
+
+int clock_settime(int clock, const struct timespec *ts)
+{
+    return (int)fix(raw(SYS_clock_settime, clock, (long)ts, 0));
+}
+
+int getpriority(int which, int who)
+{
+    long r = fix(raw(SYS_getpriority, which, who, 0));
+
+    return r < 0 ? -1 : (int)(20 - r);
+}
+
+int setpriority(int which, int who, int prio)
+{
+    return (int)fix(raw(SYS_setpriority, which, who, prio));
 }
 
 __attribute__((weak)) int nice(int inc)
 {
-    (void)inc;
-    return 0;
+    long cur = fix(raw(SYS_getpriority, 0, 0, 0));
+
+    if (cur < 0)
+        return -1;
+    cur = 20 - cur + inc;
+    cur = cur < -20 ? -20 : cur > 19 ? 19 : cur;
+    if (fix(raw(SYS_setpriority, 0, 0, cur)) < 0) {
+        if (errno == EACCES)
+            errno = EPERM;
+        return -1;
+    }
+    return (int)cur;
 }
 
 __attribute__((weak)) int issetugid(void)

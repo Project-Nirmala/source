@@ -90,6 +90,11 @@ void wallclock_init(void)
     boot_epoch = now > up ? now - up : 0;
 }
 
+void wall_set(uint64_t sec)
+{
+    boot_epoch = sec - pit_ticks() / pit_hz();
+}
+
 uint64_t wall_seconds(void)
 {
     return boot_epoch + pit_ticks() / pit_hz();

@@ -1,6 +1,7 @@
 #include <cpu.h>
 #include <proc.h>
 #include <msr.h>
+#include <cpuops.h>
 #include <kern.h>
 
 struct cpu cpus[MAXCPU];
@@ -25,10 +26,23 @@ static void pat_init(void)
     wrmsr(MSR_PAT, pat);
 }
 
+static void smep_init(void)
+{
+    uint32_t r[4];
+
+    cpuid(0, 0, r);
+    if (r[0] < 7)
+        return;
+    cpuid(7, 0, r);
+    if (r[1] & (1U << 7))
+        write_cr4(read_cr4() | (1UL << 20));
+}
+
 /* Per-CPU MSR setup. Runs on the CPU being initialised, after gdt_init_cpu(). */
 void cpu_setup(struct cpu *c)
 {
     pat_init();
+    smep_init();
 
     wrmsr(MSR_GS_BASE, (uint64_t)c);
     wrmsr(MSR_KERNEL_GS_BASE, 0);

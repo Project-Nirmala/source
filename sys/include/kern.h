@@ -24,4 +24,6 @@ int    memcmp(const void *a, const void *b, size_t n);
 size_t strlen(const char *s);
 int    strcmp(const char *a, const char *b);
 
+void random_fill(void *buf, size_t n);
+
 #endif

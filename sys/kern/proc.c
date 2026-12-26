@@ -1,4 +1,5 @@
 #include <proc.h>
+#include <sys/signal.h>
 #include <mm.h>
 #include <exec.h>
 #include <kern.h>
@@ -236,12 +237,16 @@ long proc_fork(const struct trapframe *tf)
     fpu_save(proc_fpu(par));
     memcpy(proc_fpu(c), proc_fpu(par), FPU_AREA_SIZE);
     c->cwd = par->cwd;
+    c->root = par->root;
     c->uid = par->uid;
     c->euid = par->euid;
     c->suid = par->suid;
     c->egid = par->egid;
     c->sgid = par->sgid;
+    c->ngroups = par->ngroups;
+    memcpy(c->groups, par->groups, sizeof(c->groups));
     c->cmask = par->cmask;
+    c->nice = par->nice;
     memcpy(c->fdflags, par->fdflags, sizeof(c->fdflags));
     memcpy(c->sig_handler, par->sig_handler, sizeof(c->sig_handler));
     memcpy(c->sig_sa_mask, par->sig_sa_mask, sizeof(c->sig_sa_mask));
@@ -341,7 +346,8 @@ void sched_tick(struct trapframe *tf)
         sig_deliver(tf, -1);
     if (curproc == c->idle) {
         schedule();
-    } else if ((tf->cs & 3) && ++curproc->slice >= SLICE_TICKS) {
+    } else if ((tf->cs & 3) && ++curproc->slice >= (curproc->nice < 0 ? SLICE_TICKS - curproc->nice * 3 / 4 :
+                                                    SLICE_TICKS - (curproc->nice + 4) / 5)) {
         curproc->slice = 0;
         schedule();
     }
@@ -452,6 +458,48 @@ int proc_signal(int pid, int sig)
         return -1;
     sig_post(p, sig);
     return 0;
+}
+
+static bool may_signal(const struct proc *p, int sig)
+{
+    const struct proc *c = curproc;
+
+    if (sig == SIGCONT && p->sid == c->sid)
+        return true;
+    return c->euid == 0 || c->uid == p->uid || c->euid == p->uid ||
+           c->uid == p->suid || c->euid == p->suid;
+}
+
+int proc_kill(int pid, int sig)
+{
+    struct proc *p = find_pid(pid);
+
+    if (!p || p->pid == 0)
+        return -ESRCH;
+    if (!may_signal(p, sig))
+        return -EPERM;
+    if (sig && p->state != P_ZOMBIE)
+        sig_post(p, sig);
+    return 0;
+}
+
+int proc_kill_pgrp(int pgid, int sig)
+{
+    int i, found = 0, sent = 0;
+
+    for (i = 1; i < MAXPROC; i++) {
+        struct proc *p = ptab[i];
+
+        if (!p || (p->pgid ? p->pgid : p->pid) != pgid)
+            continue;
+        found++;
+        if (!may_signal(p, sig))
+            continue;
+        sent++;
+        if (sig && p->state != P_ZOMBIE)
+            sig_post(p, sig);
+    }
+    return sent ? 0 : found ? -EPERM : -ESRCH;
 }
 
 static int pgrp_of(const struct proc *p)

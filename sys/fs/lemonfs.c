@@ -44,7 +44,9 @@ static struct vnode *vnode_for(uint32_t ino, struct vnode *parent, const char *n
     v = kzalloc(sizeof(*v));
     if (!v)
         return NULL;
-    v->type = (ip.mode & LEMON_IFMT) == LEMON_IFDIR ? VDIR : (ip.mode & LEMON_IFMT) == LEMON_IFLNK ? VLNK : VREG;
+    v->type = (ip.mode & LEMON_IFMT) == LEMON_IFDIR ? VDIR : (ip.mode & LEMON_IFMT) == LEMON_IFLNK ? VLNK :
+              (ip.mode & LEMON_IFMT) == LEMON_IFIFO ? VPIPE : (ip.mode & LEMON_IFMT) == LEMON_IFCHR ? VCHR : VREG;
+    v->rdev = ip.rdev;
     v->ops = &lemon_vnops;
     v->fs = &lemon_fsops;
     v->ino = ino;
@@ -104,6 +106,18 @@ static void lemon_release(struct vnode *vn)
         inode_drop(ino_of(vn));
 }
 
+int lemonfs_set_rdev(struct vnode *vn, uint32_t rdev)
+{
+    struct lemon_inode ip;
+
+    if (lemon_iget(&L, ino_of(vn), &ip) < 0)
+        return -EIO;
+    ip.rdev = rdev;
+    lemon_iput(&L, ino_of(vn), &ip);
+    vn->rdev = rdev;
+    return 0;
+}
+
 static const struct vnops lemon_vnops = {
     .read = lemon_vread,
     .write = lemon_vwrite,
@@ -141,7 +155,8 @@ static int lemon_create(struct vnode *dir, const char *name, uint32_t mode, int 
         return -EEXIST;
     if (r != -ENOENT)
         return r;
-    r = lemon_ialloc(&L, (uint16_t)((isdir ? LEMON_IFDIR : LEMON_IFREG) | (mode & 07777)), &ino);
+    r = lemon_ialloc(&L, (uint16_t)((isdir ? LEMON_IFDIR : (mode & LEMON_IFMT) == LEMON_IFIFO ? LEMON_IFIFO :
+                                (mode & LEMON_IFMT) == LEMON_IFCHR ? LEMON_IFCHR : LEMON_IFREG) | (mode & 07777)), &ino);
     if (r < 0)
         return r;
     r = lemon_dir_add(&L, ino_of(dir), name, ino, isdir ? LEMON_DT_DIR : LEMON_DT_REG);
@@ -434,6 +449,27 @@ int lemonfs_check(void)
     bad = lemon_check(&L, scratch);
     kfree(scratch);
     return bad;
+}
+
+int lemonfs_repair(struct blkdev *dev)
+{
+    struct lemon l;
+    uint8_t *seen;
+    uint32_t *links, *queue;
+    int r;
+
+    memset(&l, 0, sizeof(l));
+    if ((r = lemon_mount(&l, dev)) < 0)
+        return r;
+    l.now = lemon_now;
+    seen = kmalloc(l.sb.nblocks);
+    links = kmalloc((size_t)l.sb.ninodes * sizeof(*links));
+    queue = kmalloc((size_t)l.sb.ninodes * sizeof(*queue));
+    r = seen && links && queue ? lemon_repair(&l, seen, links, queue) : -ENOMEM;
+    kfree(seen);
+    kfree(links);
+    kfree(queue);
+    return r;
 }
 
 struct vnode *lemonfs_mount(struct blkdev *dev)

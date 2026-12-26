@@ -33,7 +33,7 @@ int pthread_mutex_destroy(pthread_mutex_t *m)
 int pthread_mutex_lock(pthread_mutex_t *m)
 {
     if (m->locked && m->type != PTHREAD_MUTEX_RECURSIVE)
-        return m->type == PTHREAD_MUTEX_ERRORCHECK ? EDEADLK : 0;
+        return EDEADLK;
     m->locked++;
     return 0;
 }

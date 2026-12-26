@@ -1,3 +1,5 @@
+#include <limits.h>
+#include <stdlib.h>
 #include <fcntl.h>
 #include <grp.h>
 #include <stdio.h>
@@ -43,23 +45,57 @@ char *getpass(const char *prompt)
     return buf;
 }
 
+static int group_list(const char *user, gid_t gid, gid_t *list, int max)
+{
+    FILE *f = fopen("/etc/group", "r");
+    char line[512];
+    int n = 0;
+
+    if (max > 0)
+        list[n] = gid;
+    n++;
+    while (f && fgets(line, sizeof(line), f)) {
+        char *save = 0, *ms = 0, *id, *members, *m;
+        char *colon = strchr(line, ':');
+
+        if (!colon || !(colon = strchr(colon + 1, ':')))
+            continue;
+        id = colon + 1;
+        members = strchr(id, ':');
+        if (!members)
+            continue;
+        *members++ = 0;
+        for (m = strtok_r(members, ",\n", &ms); m; m = strtok_r(0, ",\n", &ms)) {
+            gid_t g = (gid_t)strtoul(id, &save, 10);
+
+            if (strcmp(m, user) || g == gid)
+                continue;
+            if (n < max)
+                list[n] = g;
+            n++;
+            break;
+        }
+    }
+    if (f)
+        fclose(f);
+    return n;
+}
+
 int initgroups(const char *user, gid_t gid)
 {
-    (void)user;
-    (void)gid;
-    return 0;
+    gid_t list[NGROUPS_MAX];
+    int n = group_list(user, gid, list, NGROUPS_MAX);
+
+    return setgroups((size_t)(n < NGROUPS_MAX ? n : NGROUPS_MAX), list);
 }
 
 int getgrouplist(const char *user, gid_t gid, gid_t *groups, int *ngroups)
 {
-    (void)user;
-    if (*ngroups < 1) {
-        *ngroups = 1;
-        return -1;
-    }
-    groups[0] = gid;
-    *ngroups = 1;
-    return 1;
+    int max = *ngroups;
+    int n = group_list(user, gid, groups, max);
+
+    *ngroups = n;
+    return n <= max ? n : -1;
 }
 
 static int (*const classes[])(wint_t) = {

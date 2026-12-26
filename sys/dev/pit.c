@@ -4,6 +4,7 @@
 #include <smp.h>
 #include <fbcon.h>
 #include <power.h>
+#include <net.h>
 
 #define PIT_BASE_HZ 1193182u
 
@@ -16,6 +17,7 @@ static void pit_irq(struct trapframe *tf)
     fbcon_tick();
     if (ticks % 10 == 0)
         power_button_poll();
+    net_tick();
     smp_tick_others();      /* before sched_tick(): that may switch away for a long time */
     sched_tick(tf);
 }

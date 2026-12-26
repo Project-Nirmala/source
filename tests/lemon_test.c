@@ -45,6 +45,62 @@ static void rmfile(uint32_t dir, const char *name, uint32_t ino)
     T(lemon_ifree(&L, ino) == 0, "ifree");
 }
 
+static uint32_t mkfile(uint32_t dir, const char *name);
+
+static int repair(void)
+{
+    uint8_t *seen = malloc(dev.nblocks);
+    uint32_t *links = malloc(L.sb.ninodes * 4), *queue = malloc(L.sb.ninodes * 4);
+    int n = lemon_repair(&L, seen, links, queue);
+
+    free(seen);
+    free(links);
+    free(queue);
+    return n;
+}
+
+static void test_repair(void)
+{
+    struct lemon_inode ip, other;
+    uint32_t a, b, d, sub, found, ino;
+    char buf[8] = {0};
+    int type;
+
+    T(lemon_mkfs(&dev, 256, "fix") == 0, "mkfs");
+    T(lemon_mount(&L, &dev) == 0, "mount");
+    L.log = logf_;
+    a = mkfile(LEMON_ROOT_INO, "a");
+    b = mkfile(LEMON_ROOT_INO, "b");
+    T(lemon_write(&L, a, 0, "data", 4) == 4, "write a");
+    T(lemon_write(&L, b, 0, "bbbb", 4) == 4, "write b");
+    T(lemon_ialloc(&L, LEMON_IFDIR | 0755, &d) == 0, "ialloc dir");
+    T(lemon_dir_add(&L, LEMON_ROOT_INO, "d", d, LEMON_DT_DIR) == 0, "add dir");
+    sub = mkfile(d, "inside");
+    T(lemon_write(&L, sub, 0, "x", 1) == 1, "write inside");
+    T(repair() == 0, "clean filesystem needs no repair");
+
+    lemon_iget(&L, a, &ip);
+    lemon_iget(&L, b, &other);
+    other.direct[1] = ip.direct[0];
+    other.direct[2] = 0x7fffffff;
+    other.nlink = 9;
+    lemon_iput(&L, b, &other);
+    T(lemon_dir_remove(&L, LEMON_ROOT_INO, "d") == 0, "orphan the directory");
+    T(lemon_dir_add(&L, LEMON_ROOT_INO, "ghost", 200, LEMON_DT_REG) == 0, "dangling entry");
+    L.sb.free_blocks += 3;
+
+    T(repair() > 0, "repair reports fixes");
+    fsck("repair");
+    T(repair() == 0, "second repair is a no-op");
+    T(lemon_dir_lookup(&L, LEMON_ROOT_INO, "ghost", &ino, &type) == -ENOENT, "ghost removed");
+    T(lemon_dir_lookup(&L, LEMON_ROOT_INO, "lost+found", &found, &type) == 0, "lost+found made");
+    T(lemon_dir_read(&L, found, 0, buf, &ino, &type) == 1 && ino == d, "orphan adopted");
+    T(lemon_dir_lookup(&L, d, "inside", &ino, &type) == 0 && ino == sub, "orphan content kept");
+    T(lemon_read(&L, a, 0, buf, 4) == 4 && !memcmp(buf, "data", 4), "file data kept");
+    lemon_iget(&L, b, &other);
+    T(other.nlink == 1 && !other.direct[1] && !other.direct[2], "bad pointers cleared");
+}
+
 int main(void)
 {
     uint32_t nblocks = 2048;
@@ -173,6 +229,7 @@ int main(void)
     T(L.sb.free_blocks == free0 - dirblocks, "no leaks after random ops");
 
     struct lemon L2; T(lemon_mount(&L2, &dev) == 0 && L2.sb.free_blocks == L.sb.free_blocks, "remount");
+    test_repair();
     printf(fails ? "lemonfs: %d FAILURES\n" : "lemonfs: all tests passed\n", fails);
     return fails != 0;
 }

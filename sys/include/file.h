@@ -11,10 +11,12 @@ struct file {
     uint64_t      off;
     int           flags;
     int           refs;
+    int           lock;
 };
 
 struct file *file_new(struct vnode *vn, int flags);
 struct file *file_ref(struct file *f);
 void         file_unref(struct file *f);
+long         file_lock(struct file *f, int op);
 
 #endif

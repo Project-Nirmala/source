@@ -1,3 +1,4 @@
+#include <grp.h>
 #include <shadow.h>
 #include <stdio.h>
 #include <string.h>
@@ -219,6 +220,10 @@ int main(void)
         argv[0] = strrchr(a.shell, '/') ? strrchr(a.shell, '/') + 1 : a.shell;
         argv[1] = 0;
         /* Drop root before the shell starts: group first, then user, and never continue if either fails. */
+        if (initgroups(user, a.gid) < 0) {
+            say("login: cannot set groups\n");
+            _exit(1);
+        }
         if (a.uid != 0 || a.gid != 0) {
             if (setgid(a.gid) < 0 || setuid(a.uid) < 0 || getuid() != a.uid || getgid() != a.gid) {
                 say("login: cannot drop privileges\n");

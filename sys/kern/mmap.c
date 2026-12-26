@@ -5,6 +5,7 @@
 #include <vfs.h>
 #include <sys/errno.h>
 
+#define PROT_READ_BIT  1
 #define PROT_WRITE_BIT 2
 #define PROT_EXEC_BIT  4
 #define MAP_SHARED_BIT 1
@@ -16,8 +17,10 @@
 
 static uint64_t prot_flags(uint64_t prot)
 {
-    uint64_t f = PTE_US;
+    uint64_t f = 0;
 
+    if (prot & (PROT_READ_BIT | PROT_WRITE_BIT | PROT_EXEC_BIT))
+        f |= PTE_US;
     if (prot & PROT_WRITE_BIT)
         f |= PTE_RW;
     if (!(prot & PROT_EXEC_BIT))
@@ -105,12 +108,14 @@ long sys_munmap(uint64_t addr, uint64_t len)
         return -EINVAL;
     len = PAGE_ALIGN_UP(len);
     unmap_range(curproc->pml4, addr, len);
+    if (addr >= MMAP_BASE && addr + len == curproc->mmap_next)
+        curproc->mmap_next = addr;
     return 0;
 }
 
 long sys_mprotect(uint64_t addr, uint64_t len, uint64_t prot)
 {
-    uint64_t va, nf = prot_flags(prot) & (PTE_RW | PTE_NX);
+    uint64_t va, nf = prot_flags(prot);
 
     if ((addr & (PAGE_SIZE - 1)) || addr + len < addr || addr + len > USER_TOP)
         return -EINVAL;
@@ -120,7 +125,7 @@ long sys_mprotect(uint64_t addr, uint64_t len, uint64_t prot)
 
         if (!pte || (!(*pte & PTE_P) && !PTE_IS_SWAPPED(*pte)))
             continue;
-        *pte = (*pte & ~(PTE_RW | PTE_NX)) | nf;
+        *pte = (*pte & ~(PTE_US | PTE_RW | PTE_NX)) | nf;
         vmm_flush_va(curproc->pml4, va);
     }
     return 0;

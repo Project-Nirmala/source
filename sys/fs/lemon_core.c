@@ -763,7 +763,8 @@ int lemon_check(struct lemon *l, uint8_t *seen)
         ninodes_used++;
         lemon_iget(l, ino, &ip);
         CHK((ip.mode & LEMON_IFMT) == LEMON_IFREG || (ip.mode & LEMON_IFMT) == LEMON_IFDIR ||
-            (ip.mode & LEMON_IFMT) == LEMON_IFLNK,
+            (ip.mode & LEMON_IFMT) == LEMON_IFLNK || (ip.mode & LEMON_IFMT) == LEMON_IFIFO ||
+            (ip.mode & LEMON_IFMT) == LEMON_IFCHR,
             "inode %u: bad mode %o\n", ino, ip.mode);
         for (i = 0; i < LEMON_NDIRECT; i++)
             if (ip.direct[i])
@@ -807,4 +808,243 @@ int lemon_check(struct lemon *l, uint8_t *seen)
     CHK(l->sb.free_inodes == l->sb.ninodes - 1 - ninodes_used,
         "free_inodes %u, expected %u\n", l->sb.free_inodes, l->sb.ninodes - 1 - ninodes_used);
     return bad;
+}
+
+static int type_ok(uint16_t mode)
+{
+    uint32_t t = mode & LEMON_IFMT;
+
+    return t == LEMON_IFREG || t == LEMON_IFDIR || t == LEMON_IFLNK || t == LEMON_IFIFO || t == LEMON_IFCHR;
+}
+
+static int take(struct lemon *l, uint8_t *seen, uint32_t *slot)
+{
+    if (!*slot)
+        return 0;
+    if (*slot < l->sb.data_blk || *slot >= l->sb.nblocks || seen[*slot]) {
+        *slot = 0;
+        return 1;
+    }
+    seen[*slot] = 1;
+    return 0;
+}
+
+static int take_tree(struct lemon *l, uint8_t *seen, uint32_t blk, int depth)
+{
+    uint32_t i;
+    int fixed = 0;
+
+    for (i = 0; i < LEMON_PPB; i++) {
+        uint32_t *p = (uint32_t *)bget(l, blk), child = p[i];
+        int bad;
+
+        if (!child) {
+            bput(l, blk, 0);
+            continue;
+        }
+        bad = take(l, seen, &p[i]);
+        bput(l, blk, bad);
+        fixed += bad;
+        if (!bad && depth > 1)
+            fixed += take_tree(l, seen, child, depth - 1);
+    }
+    return fixed;
+}
+
+static int repair_dir(struct lemon *l, uint32_t dino, uint32_t *links, uint32_t *queue, uint32_t *tail)
+{
+    struct lemon_inode ip, child;
+    uint64_t k, nblk, max = (uint64_t)LEMON_NDIRECT + LEMON_PPB;
+    int fixed = 0;
+
+    lemon_iget(l, dino, &ip);
+    nblk = ip.size / LEMON_BSIZE;
+    if (nblk > max || ip.size % LEMON_BSIZE) {
+        nblk = nblk > max ? max : nblk;
+        ip.size = nblk * LEMON_BSIZE;
+        lemon_iput(l, dino, &ip);
+        fixed++;
+    }
+    for (k = 0; k < nblk; k++) {
+        uint32_t b, j;
+        uint8_t *p;
+        int dirty = 0;
+
+        if (bmap(l, &ip, k, 0, &b) < 0 || !b)
+            continue;
+        p = bget(l, b);
+        for (j = 0; j < LEMON_DPB; j++) {
+            struct lemon_dirent *de = (struct lemon_dirent *)(p + j * LEMON_DSIZE);
+            uint32_t ino = de->ino;
+            int bad, isdir = 0, type;
+
+            if (!ino)
+                continue;
+            bad = ino >= l->sb.ninodes || ino == LEMON_ROOT_INO || !de->namelen ||
+                  de->namelen > LEMON_NAME_MAX || !bm_test(l, l->sb.ibmap_blk, ino);
+            if (!bad) {
+                lemon_iget(l, ino, &child);
+                isdir = (child.mode & LEMON_IFMT) == LEMON_IFDIR;
+                bad = isdir && links[ino];
+            }
+            if (bad) {
+                memset(de, 0, sizeof(*de));
+                dirty = 1;
+                fixed++;
+                continue;
+            }
+            type = isdir ? LEMON_DT_DIR :
+                   (child.mode & LEMON_IFMT) == LEMON_IFLNK ? LEMON_DT_LNK : LEMON_DT_REG;
+            if (de->type != type) {
+                de->type = (uint8_t)type;
+                dirty = 1;
+                fixed++;
+            }
+            links[ino]++;
+            if (isdir)
+                queue[(*tail)++] = ino;
+        }
+        bput(l, b, dirty);
+    }
+    return fixed;
+}
+
+static int lost_found(struct lemon *l, uint32_t *dir, uint32_t *links)
+{
+    int type;
+
+    if (!lemon_dir_lookup(l, LEMON_ROOT_INO, "lost+found", dir, &type))
+        return type == LEMON_DT_DIR ? 0 : -EEXIST;
+    if (lemon_ialloc(l, LEMON_IFDIR | 0700, dir) < 0)
+        return -ENOSPC;
+    if (lemon_dir_add(l, LEMON_ROOT_INO, "lost+found", *dir, LEMON_DT_DIR) < 0) {
+        lemon_ifree(l, *dir);
+        return -ENOSPC;
+    }
+    links[*dir] = 1;
+    return 0;
+}
+
+static int adopt(struct lemon *l, uint32_t ino, const struct lemon_inode *ip, uint32_t *links)
+{
+    char name[12];
+    uint32_t dir, n = ino;
+    int i = sizeof(name) - 1, r;
+    int type = (ip->mode & LEMON_IFMT) == LEMON_IFDIR ? LEMON_DT_DIR :
+               (ip->mode & LEMON_IFMT) == LEMON_IFLNK ? LEMON_DT_LNK : LEMON_DT_REG;
+
+    if ((r = lost_found(l, &dir, links)) < 0)
+        return r;
+    name[i] = 0;
+    do {
+        name[--i] = (char)('0' + n % 10);
+        n /= 10;
+    } while (n);
+    name[--i] = '#';
+    if ((r = lemon_dir_add(l, dir, name + i, ino, type)) < 0)
+        return r;
+    links[ino]++;
+    return 0;
+}
+
+int lemon_repair(struct lemon *l, uint8_t *seen, uint32_t *links, uint32_t *queue)
+{
+    struct lemon_inode ip;
+    uint32_t ino, b, i, head = 0, tail = 0, used = 0, inodes = 0;
+    int fixed = 0, pass;
+
+    if (!bm_test(l, l->sb.ibmap_blk, LEMON_ROOT_INO))
+        return -EIO;
+    lemon_iget(l, LEMON_ROOT_INO, &ip);
+    if ((ip.mode & LEMON_IFMT) != LEMON_IFDIR)
+        return -EIO;
+
+    memset(seen, 0, l->sb.nblocks);
+    memset(links, 0, (size_t)l->sb.ninodes * sizeof(*links));
+    for (ino = 1; ino < l->sb.ninodes; ino++) {
+        int bad = 0;
+
+        if (!bm_test(l, l->sb.ibmap_blk, ino))
+            continue;
+        lemon_iget(l, ino, &ip);
+        if (!type_ok(ip.mode)) {
+            memset(&ip, 0, sizeof(ip));
+            lemon_iput(l, ino, &ip);
+            bm_set(l, l->sb.ibmap_blk, ino, 0);
+            fixed++;
+            continue;
+        }
+        inodes++;
+        for (i = 0; i < LEMON_NDIRECT; i++)
+            bad += take(l, seen, &ip.direct[i]);
+        bad += take(l, seen, &ip.indirect);
+        if (ip.indirect)
+            bad += take_tree(l, seen, ip.indirect, 1);
+        bad += take(l, seen, &ip.dindirect);
+        if (ip.dindirect)
+            bad += take_tree(l, seen, ip.dindirect, 2);
+        if (bad)
+            lemon_iput(l, ino, &ip);
+        fixed += bad;
+    }
+
+    for (b = l->sb.data_blk; b < l->sb.nblocks; b++) {
+        if (bm_test(l, l->sb.bbmap_blk, b) != seen[b]) {
+            bm_set(l, l->sb.bbmap_blk, b, seen[b]);
+            fixed++;
+        }
+        used += seen[b];
+    }
+    b = l->sb.nblocks - l->sb.data_blk - used;
+    fixed += l->sb.free_blocks != b;
+    l->sb.free_blocks = b;
+    i = l->sb.ninodes - 1 - inodes;
+    fixed += l->sb.free_inodes != i;
+    l->sb.free_inodes = i;
+    l->bhint = l->sb.data_blk;
+    l->ihint = 1;
+    sb_sync(l);
+
+    links[LEMON_ROOT_INO] = 1;
+    queue[tail++] = LEMON_ROOT_INO;
+    while (head < tail)
+        fixed += repair_dir(l, queue[head++], links, queue, &tail);
+
+    for (pass = 0; pass < 2; pass++) {
+        for (ino = 2; ino < l->sb.ninodes; ino++) {
+            int isdir, empty;
+
+            if (links[ino] || !bm_test(l, l->sb.ibmap_blk, ino))
+                continue;
+            lemon_iget(l, ino, &ip);
+            isdir = (ip.mode & LEMON_IFMT) == LEMON_IFDIR;
+            if (isdir != !pass)
+                continue;
+            fixed++;
+            empty = isdir ? lemon_dir_empty(l, ino) == 1 : ip.size == 0;
+            if (empty || !ip.nlink) {
+                lemon_ifree(l, ino);
+                continue;
+            }
+            if (adopt(l, ino, &ip, links) < 0)
+                return -ENOSPC;
+            if (isdir) {
+                queue[tail++] = ino;
+                while (head < tail)
+                    fixed += repair_dir(l, queue[head++], links, queue, &tail);
+            }
+        }
+    }
+
+    for (ino = 2; ino < l->sb.ninodes; ino++) {
+        if (!links[ino] || !bm_test(l, l->sb.ibmap_blk, ino))
+            continue;
+        lemon_iget(l, ino, &ip);
+        if ((ip.mode & LEMON_IFMT) == LEMON_IFDIR || ip.nlink == links[ino])
+            continue;
+        ip.nlink = (uint16_t)links[ino];
+        lemon_iput(l, ino, &ip);
+        fixed++;
+    }
+    return fixed;
 }

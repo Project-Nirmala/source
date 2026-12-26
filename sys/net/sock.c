@@ -277,9 +277,28 @@ long sys_sendto(uint64_t fd, uint64_t buf, uint64_t n, uint64_t flags, uint64_t 
     uint32_t a = 0;
     uint16_t p = 0;
 
-    (void)flags;
     if (!s)
         return -EBADF;
+    if (sock_type(s) == 1) {
+        uint64_t done = 0;
+
+        while (done < n) {
+            size_t c = n - done < sizeof(tmp) ? n - done : sizeof(tmp);
+            long r;
+
+            if ((flags & SKM_DONTWAIT) && !(sock_poll(s, POLLOUT) & POLLOUT))
+                return done ? (long)done : -EAGAIN;
+            if (copy_from_user(tmp, buf + done, c) < 0)
+                return done ? (long)done : -EFAULT;
+            r = sock_send(s, tmp, c, 0, 0, 0);
+            if (r < 0)
+                return done ? (long)done : r;
+            done += (uint64_t)r;
+            if ((size_t)r < c)
+                break;
+        }
+        return (long)done;
+    }
     if (n > sizeof(tmp))
         n = sizeof(tmp);
     if (addr_uva) {

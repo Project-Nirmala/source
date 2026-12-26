@@ -204,27 +204,9 @@ unsigned sleep(unsigned sec)
     return (unsigned)rem.tv_sec + (rem.tv_nsec > 0);
 }
 
-int chroot(const char *path)
-{
-    (void)path;
-    errno = ENOSYS;
-    return -1;
-}
-
-int clock_settime(int clock, const struct timespec *ts)
-{
-    (void)clock;
-    (void)ts;
-    errno = ENOSYS;
-    return -1;
-}
-
 int mkfifo(const char *path, mode_t mode)
 {
-    (void)path;
-    (void)mode;
-    errno = ENOSYS;
-    return -1;
+    return mknod(path, (mode & 07777) | S_IFIFO, 0);
 }
 
 int fchmodat(int dirfd, const char *path, mode_t mode, int flags)
@@ -443,41 +425,24 @@ struct group *getgrgid(gid_t gid)
     return grscan(0, (int)gid);
 }
 
-#include <sys/resource.h>
-
-int getpriority(int which, int who)
-{
-    (void)which;
-    (void)who;
-    return 0;
-}
-
-int setpriority(int which, int who, int prio)
-{
-    (void)which;
-    (void)who;
-    (void)prio;
-    errno = ENOSYS;
-    return -1;
-}
+const char *__atpath(int dirfd, const char *path, char *out, size_t n);
 
 int symlinkat(const char *target, int dirfd, const char *path)
 {
-    if (dirfd != AT_FDCWD && path[0] != '/') {
-        errno = ENOSYS;
-        return -1;
-    }
-    return symlink(target, path);
+    char buf[1024];
+    const char *p = __atpath(dirfd, path, buf, sizeof(buf));
+
+    return p ? symlink(target, p) : -1;
 }
 
 int linkat(int fd1, const char *p1, int fd2, const char *p2, int flags)
 {
+    char a[1024], b[1024];
+    const char *from = __atpath(fd1, p1, a, sizeof(a));
+    const char *to = __atpath(fd2, p2, b, sizeof(b));
+
     (void)flags;
-    if ((fd1 != AT_FDCWD && p1[0] != '/') || (fd2 != AT_FDCWD && p2[0] != '/')) {
-        errno = ENOSYS;
-        return -1;
-    }
-    return link(p1, p2);
+    return from && to ? link(from, to) : -1;
 }
 
 int getpagesize(void)

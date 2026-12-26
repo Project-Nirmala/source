@@ -152,6 +152,29 @@ static long sys_read(uint64_t fd, uint64_t buf, uint64_t count)
     return (long)done;
 }
 
+static long sys_prw(uint64_t fd, uint64_t buf, uint64_t count, int64_t off, int wr)
+{
+    struct file *f = fd_get((int)fd);
+    uint64_t saved;
+    int flags;
+    long r;
+
+    if (!f)
+        return -EBADF;
+    if (f->vn->type == VPIPE)
+        return -ESPIPE;
+    if (off < 0)
+        return -EINVAL;
+    saved = f->off;
+    flags = f->flags;
+    f->flags &= ~O_APPEND;
+    f->off = (uint64_t)off;
+    r = wr ? sys_write(fd, buf, count) : sys_read(fd, buf, count);
+    f->off = saved;
+    f->flags = flags;
+    return r;
+}
+
 static long sys_open(uint64_t path_uva, uint64_t flags, uint64_t mode)
 {
     char path[PATH_MAX];
@@ -188,6 +211,11 @@ static long sys_open(uint64_t path_uva, uint64_t flags, uint64_t mode)
         return -ENOTDIR;
     if (acc != O_RDONLY && (!vn->ops || !vn->ops->write))
         return -EROFS;
+    if (vn->type == VCHR && vn->fs) {
+        vn = devfs_by_rdev(vn->rdev);
+        if (!vn)
+            return -ENXIO;
+    }
     if ((flags & O_TRUNC) && acc != O_RDONLY && vn->type == VREG) {
         r = vfs_truncate(vn, 0);
         if (r < 0)
@@ -195,6 +223,11 @@ static long sys_open(uint64_t path_uva, uint64_t flags, uint64_t mode)
     }
     if (vn->ops && vn->ops->open) {
         r = vn->ops->open(&vn);
+        if (r < 0)
+            return r;
+    }
+    if (vn->type == VPIPE && vn->fs) {
+        r = fifo_open(&vn, (int)flags);
         if (r < 0)
             return r;
     }
@@ -395,6 +428,78 @@ static long sys_chdir(uint64_t path_uva)
     if (vfs_perm(vn, VP_X) < 0)
         return -EACCES;
     curproc->cwd = vn;
+    return 0;
+}
+
+static long sys_mknod(uint64_t path_uva, uint64_t mode, uint64_t dev)
+{
+    char path[PATH_MAX];
+    uint32_t type = (uint32_t)mode & 0170000;
+    long r = copy_str_from_user(path, path_uva, sizeof(path));
+
+    if (r < 0)
+        return r;
+    if (!type)
+        type = 0100000;
+    if (type != 0100000 && type != 0010000 && type != 0020000)
+        return -EOPNOTSUPP;
+    if (type == 0020000 && curproc->euid != 0)
+        return -EPERM;
+    return vfs_mknod(path, curproc->cwd, type | ((uint32_t)mode & ~curproc->cmask & 07777), (uint32_t)dev);
+}
+
+static long sys_priority(uint64_t which, int64_t who, int64_t prio, int set)
+{
+    int i, found = 0, best = 20;
+    long err = 0;
+
+    if (which > 2)
+        return -EINVAL;
+    if (!who)
+        who = which == 0 ? curproc->pid : which == 1 ? curproc->pgid : (int64_t)curproc->uid;
+    if (prio < -20)
+        prio = -20;
+    if (prio > 19)
+        prio = 19;
+    for (i = 1; i < MAXPROC; i++) {
+        struct proc *p = proc_slot(i);
+
+        if (!p || p->state == P_UNUSED || p->state == P_ZOMBIE ||
+            (which == 0 ? p->pid != who : which == 1 ? p->pgid != who : (int64_t)p->uid != who))
+            continue;
+        found = 1;
+        if (!set) {
+            if (p->nice < best)
+                best = p->nice;
+        } else if (curproc->euid && curproc->euid != p->uid && curproc->euid != p->euid) {
+            err = -EPERM;
+        } else if (curproc->euid && prio < p->nice) {
+            err = -EACCES;
+        } else {
+            p->nice = (int)prio;
+        }
+    }
+    if (!found)
+        return -ESRCH;
+    return set ? err : 20 - best;
+}
+
+static long sys_chroot(uint64_t path_uva)
+{
+    char path[PATH_MAX];
+    struct vnode *vn;
+    long r = copy_str_from_user(path, path_uva, sizeof(path));
+
+    if (r < 0)
+        return r;
+    if (curproc->euid != 0)
+        return -EPERM;
+    r = vfs_lookup(path, curproc->cwd, &vn);
+    if (r < 0)
+        return r;
+    if (vn->type != VDIR)
+        return -ENOTDIR;
+    curproc->root = vn;
     return 0;
 }
 
@@ -694,13 +799,28 @@ static long sys_ftruncate(uint64_t fd, int64_t len)
     return vfs_truncate(f->vn, (uint64_t)len);
 }
 
-static long sys_access(uint64_t path_uva)
+static long sys_access(uint64_t path_uva, uint64_t mode)
 {
     char path[PATH_MAX];
     struct vnode *vn;
     long r = user_path(path_uva, path);
 
-    return r < 0 ? r : vfs_lookup(path, curproc->cwd, &vn);
+    uint32_t euid = curproc->euid, egid = curproc->egid;
+
+    if (r < 0)
+        return r;
+    if (mode & ~7UL)
+        return -EINVAL;
+    curproc->euid = curproc->uid;
+    curproc->egid = curproc->gid;
+    r = vfs_lookup(path, curproc->cwd, &vn);
+    if (r == 0 && mode)
+        r = vfs_perm(vn, (int)mode);
+    if (r == 0 && (mode & 1) && curproc->uid == 0 && vn->type != VDIR && !(vn->mode & 0111))
+        r = -EACCES;
+    curproc->euid = euid;
+    curproc->egid = egid;
+    return r;
 }
 
 struct kstat {
@@ -722,6 +842,7 @@ static long put_stat(struct vnode *vn, uint64_t st_uva)
         mode = vn->type == VDIR ? 040755 : vn->type == VCHR ? 020620 : vn->type == VBLK ? 060660 :
                vn->type == VPIPE ? 010600 : 0100644;
     st.st_ino = vn->ino;
+    st.st_rdev = vn->rdev;
     st.st_nlink = vn->nlink ? vn->nlink : 1;
     st.st_mode = mode;
     st.st_size = (int64_t)vn->size;
@@ -811,31 +932,15 @@ static long sys_uname(uint64_t uva)
 
 static long sys_kill(int64_t pid, int64_t sig)
 {
-    uint32_t owner, saved;
-
     if (sig < 0 || sig > 31)
-        return -EPERM;
-    if (pid == 0) {
-        if (sig == 0)
-            return 0;
-        pid = -(curproc->pgid ? curproc->pgid : curproc->pid);
-        return proc_signal_pgrp((int)-pid, (int)sig) < 0 ? -ESRCH : 0;
-    }
-    if (pid < -1) {
-        if (sig == 0)
-            return 0;
-        return proc_signal_pgrp((int)-pid, (int)sig) < 0 ? -ESRCH : 0;
-    }
+        return -EINVAL;
+    if (pid == 0)
+        return proc_kill_pgrp(curproc->pgid ? curproc->pgid : curproc->pid, (int)sig);
+    if (pid < -1)
+        return proc_kill_pgrp((int)-pid, (int)sig);
     if (pid <= 1)
         return -EPERM;
-    if (proc_owner((int)pid, &owner, &saved) < 0)
-        return -ESRCH;
-    if (curproc->euid != 0 && curproc->uid != owner && curproc->euid != owner &&
-        curproc->uid != saved && curproc->euid != saved)
-        return -EPERM;
-    if (sig == 0)
-        return proc_signal((int)pid, 0) < 0 ? -ESRCH : 0;
-    return proc_signal((int)pid, (int)sig) < 0 ? -ESRCH : 0;
+    return proc_kill((int)pid, (int)sig);
 }
 
 struct ktimespec {
@@ -938,6 +1043,52 @@ static long sys_setres(uint64_t rid, uint64_t eid, uint64_t sid, int is_gid)
     for (i = 0; i < 3; i++)
         if (want[i] != (uint32_t)-1)
             *slot[i] = want[i];
+    return 0;
+}
+
+static long sys_getgroups(uint64_t size, uint64_t list_uva)
+{
+    int n = curproc->ngroups;
+
+    if ((int)size < 0)
+        return -EINVAL;
+    if (!size)
+        return n;
+    if ((int)size < n)
+        return -EINVAL;
+    if (n && copy_to_user(list_uva, curproc->groups, (size_t)n * sizeof(uint32_t)) < 0)
+        return -EFAULT;
+    return n;
+}
+
+static long sys_setgroups(uint64_t n, uint64_t list_uva)
+{
+    uint32_t tmp[NGROUPS_MAX];
+
+    if (curproc->euid != 0)
+        return -EPERM;
+    if (n > NGROUPS_MAX)
+        return -EINVAL;
+    if (n && copy_from_user(tmp, list_uva, n * sizeof(uint32_t)) < 0)
+        return -EFAULT;
+    memcpy(curproc->groups, tmp, n * sizeof(uint32_t));
+    curproc->ngroups = (int)n;
+    return 0;
+}
+
+static long sys_clock_settime(uint64_t clk, uint64_t ts_uva)
+{
+    struct ktimespec ts;
+
+    if (clk != 0)
+        return -EINVAL;
+    if (curproc->euid != 0)
+        return -EPERM;
+    if (copy_from_user(&ts, ts_uva, sizeof(ts)) < 0)
+        return -EFAULT;
+    if (ts.tv_sec < 0 || ts.tv_nsec < 0 || ts.tv_nsec >= 1000000000L)
+        return -EINVAL;
+    wall_set((uint64_t)ts.tv_sec);
     return 0;
 }
 
@@ -1086,6 +1237,18 @@ void syscall_dispatch(struct trapframe *tf)
     case SYS_write:       r = sys_write(tf->rdi, tf->rsi, tf->rdx); break;
     case SYS_open:        r = sys_open(tf->rdi, tf->rsi, tf->rdx); break;
     case SYS_creat:       r = sys_open(tf->rdi, O_WRONLY | O_CREAT | O_TRUNC, tf->rsi); break;
+    case SYS_pread64:     r = sys_prw(tf->rdi, tf->rsi, tf->rdx, (int64_t)tf->r10, 0); break;
+    case SYS_pwrite64:    r = sys_prw(tf->rdi, tf->rsi, tf->rdx, (int64_t)tf->r10, 1); break;
+    case SYS_getgroups:   r = sys_getgroups(tf->rdi, tf->rsi); break;
+    case SYS_setgroups:   r = sys_setgroups(tf->rdi, tf->rsi); break;
+    case SYS_clock_settime: r = sys_clock_settime(tf->rdi, tf->rsi); break;
+    case SYS_chroot:      r = sys_chroot(tf->rdi); break;
+    case SYS_flock: {
+        struct file *ff = fd_get((int)tf->rdi);
+
+        r = ff ? file_lock(ff, (int)tf->rsi) : -EBADF;
+        break;
+    }
     case SYS_brk:         r = proc_brk(curproc, tf->rdi); break;
     case SYS_mmap:        r = sys_mmap(tf->rdi, tf->rsi, tf->rdx, tf->r10, tf->r8, tf->r9); break;
     case SYS_munmap:      r = sys_munmap(tf->rdi, tf->rsi); break;
@@ -1099,7 +1262,7 @@ void syscall_dispatch(struct trapframe *tf)
     case SYS_symlink:     r = sys_symlink(tf->rdi, tf->rsi); break;
     case SYS_readlink:    r = sys_readlink(tf->rdi, tf->rsi, tf->rdx); break;
     case SYS_fstat:       r = sys_fstat(tf->rdi, tf->rsi); break;
-    case SYS_access:      r = sys_access(tf->rdi); break;
+    case SYS_access:      r = sys_access(tf->rdi, tf->rsi); break;
     case SYS_kill:        r = sys_kill((int64_t)tf->rdi, (int64_t)tf->rsi); break;
     case SYS_rt_sigaction: r = sys_sigaction(tf->rdi, tf->rsi, tf->rdx, tf->r10); break;
     case SYS_rt_sigprocmask: r = sys_sigprocmask(tf->rdi, tf->rsi, tf->rdx, tf->r10); break;
@@ -1115,6 +1278,9 @@ void syscall_dispatch(struct trapframe *tf)
     case SYS_alarm:       r = sys_alarm(tf->rdi); break;
     case SYS_setitimer:   r = sys_setitimer((int)tf->rdi, tf->rsi, tf->rdx); break;
     case SYS_times:       r = sys_times(tf->rdi); break;
+    case SYS_mknod:       r = sys_mknod(tf->rdi, tf->rsi, tf->rdx); break;
+    case SYS_getpriority: r = sys_priority(tf->rdi, (int64_t)tf->rsi, 0, 0); break;
+    case SYS_setpriority: r = sys_priority(tf->rdi, (int64_t)tf->rsi, (int32_t)tf->rdx, 1); break;
     case SYS_uname:       r = sys_uname(tf->rdi); break;
     case SYS_getrandom:   r = sys_getrandom(tf->rdi, tf->rsi, tf->rdx); break;
     case SYS___sysctl:    r = sys_sysctl(tf->rdi, tf->rsi, tf->rdx, tf->r10, tf->r8, tf->r9, hostname); break;

@@ -1,4 +1,4 @@
-#include <net.h>
+#include "inet.h"
 #include <proc.h>
 #include <cpu.h>
 #include <mm.h>
@@ -7,37 +7,19 @@
 
 #define ETH_IP  0x0800
 #define ETH_ARP 0x0806
-#define P_ICMP  1
-#define P_TCP   6
-#define P_UDP   17
-
-#define TF_FIN 1
-#define TF_SYN 2
-#define TF_RST 4
-#define TF_PSH 8
-#define TF_ACK 16
-
-#define MSS    1400
-#define RXSZ   16384
-#define DQ     8
-#define NSOCK  64
-#define BACKLOG_MAX 16
-
-enum { T_CLOSED, T_SYN, T_EST, T_RST, T_LISTEN, T_SYNRCVD };
-enum { S_STREAM = 1, S_DGRAM = 2, S_ICMP = 3 };
+#define ARPN    32
+#define LOQ     128
 
 struct eth { uint8_t dst[6], src[6]; uint16_t type; };
 struct arp { uint16_t htype, ptype; uint8_t hlen, plen; uint16_t op; uint8_t sha[6]; uint8_t spa[4]; uint8_t tha[6]; uint8_t tpa[4]; };
 struct ip4 { uint8_t vihl, tos; uint16_t len, id, frag; uint8_t ttl, proto; uint16_t csum; uint32_t src, dst; };
 struct udph { uint16_t sport, dport, len, csum; };
-struct tcph { uint16_t sport, dport; uint32_t seq, ack; uint8_t off, flags; uint16_t win, csum, urg; };
 struct icmph { uint8_t type, code; uint16_t csum, id, seq; };
 
 _Static_assert(sizeof(struct eth) == 14, "eth size");
 _Static_assert(sizeof(struct arp) == 28, "arp size");
 _Static_assert(sizeof(struct ip4) == 20, "ip4 size");
 _Static_assert(sizeof(struct udph) == 8, "udph size");
-_Static_assert(sizeof(struct tcph) == 20, "tcph size");
 _Static_assert(sizeof(struct icmph) == 8, "icmph size");
 
 static uint32_t ld32(const uint8_t *p)
@@ -53,36 +35,18 @@ static void st32(uint8_t *p, uint32_t v)
     memcpy(p, &v, 4);
 }
 
-struct dgram { uint32_t addr; uint16_t port, len; uint8_t data[]; };
-
-struct sock {
-    int      used, type, state, err, eof, connected;
-    uint32_t laddr, raddr;
-    uint16_t lport, rport;
-    uint32_t snd_una, snd_nxt, rcv_nxt;
-    uint8_t *rx;
-    uint32_t rx_h, rx_n;
-    struct dgram *dq[DQ];
-    int      dq_h, dq_n;
-    int      nonblock, async, syn_tries, rd_shut, wr_shut;
-    int      so_reuse, so_keepalive, so_broadcast, nodelay;
-    uint64_t syn_at;
-    uint32_t rcvtmo, sndtmo;
-    struct sock *parent;
-    int      backlog, incoming;
-    uint32_t order;
-};
-
-static struct sock socks[NSOCK];
+struct sock socks[NSOCK];
 static uint8_t mymac[6];
 static uint32_t my_ip, my_mask, my_gw, my_dns;
 static int nic, configured;
-static uint16_t ip_id, next_port = 49152;
-static struct { uint32_t ip; uint8_t mac[6]; int ok; } arpc[8];
+static uint16_t ip_id, next_port;
+static struct { uint32_t ip; uint8_t mac[6]; int ok; } arpc[ARPN];
 static int arp_next;
-static uint32_t accept_seq;
+static struct { uint8_t *p; size_t len; } loq[LOQ];
+static int lo_h, lo_n;
+static uint64_t renew_at;
 
-static struct { int active; uint32_t xid, ip, server, mask, gw, dns; int got_offer, got_ack; } dh;
+static struct { int active; uint32_t xid, ip, server, mask, gw, dns; int got_offer, got_ack; uint32_t lease; } dh;
 
 static inline uint16_t htons(uint16_t x) { return bswap16(x); }
 static inline uint32_t htonl(uint32_t x) { return bswap32(x); }
@@ -109,28 +73,6 @@ static uint32_t pseudo(uint32_t src, uint32_t dst, uint8_t proto, uint16_t len)
 {
     return (src >> 16) + (src & 0xFFFF) + (dst >> 16) + (dst & 0xFFFF) + proto + len;
 }
-
-#define WAIT(cond, ticks, rv) WAIT_(cond, ticks, rv, sig_ready(curproc))
-
-#define WAIT_(cond, ticks, rv, intr)                                    \
-    do {                                                                \
-        uint64_t _e = pit_ticks() + (uint64_t)(ticks);                  \
-        int _k;                                                         \
-        (rv) = 0;                                                       \
-        for (;;) {                                                      \
-            for (_k = 0; _k < 1000; _k++) {                             \
-                net_poll();                                             \
-                if (cond)                                               \
-                    break;                                              \
-                cpu_pause();               \
-            }                                                           \
-            if (cond)                                                   \
-                break;                                                  \
-            if (intr) { (rv) = -EINTR; break; }                         \
-            if (pit_ticks() >= _e) { (rv) = -ETIMEDOUT; break; }        \
-            proc_sleep_ticks(1);                                        \
-        }                                                               \
-    } while (0)
 
 static void eth_send(const uint8_t *dst, uint16_t type, const void *pl, size_t len)
 {
@@ -161,12 +103,12 @@ static void arp_put(uint32_t ip, const uint8_t *mac)
 {
     int i;
 
-    for (i = 0; i < 8; i++)
+    for (i = 0; i < ARPN; i++)
         if (arpc[i].ok && arpc[i].ip == ip) {
             memcpy(arpc[i].mac, mac, 6);
             return;
         }
-    i = arp_next++ & 7;
+    i = arp_next++ % ARPN;
     arpc[i].ip = ip;
     arpc[i].ok = 1;
     memcpy(arpc[i].mac, mac, 6);
@@ -176,7 +118,7 @@ static int arp_get(uint32_t ip, uint8_t *mac)
 {
     int i;
 
-    for (i = 0; i < 8; i++)
+    for (i = 0; i < ARPN; i++)
         if (arpc[i].ok && arpc[i].ip == ip) {
             memcpy(mac, arpc[i].mac, 6);
             return 1;
@@ -217,34 +159,83 @@ static int arp_resolve(uint32_t ip, uint8_t *mac)
     return -ENETUNREACH;
 }
 
-static int ip_send(uint8_t proto, uint32_t dst, const void *pl, size_t len)
+uint32_t net_csum(uint32_t src, uint32_t dst, uint8_t proto, const void *d, size_t n)
 {
-    static uint8_t pkt[1600];
+    return csum_fin(csum_add(pseudo(src, dst, proto, (uint16_t)n), d, n));
+}
+
+static int is_local(uint32_t ip)
+{
+    return (ip >> 24) == 127 || (my_ip && ip == my_ip);
+}
+
+uint32_t ip_source(uint32_t dst)
+{
+    return (dst >> 24) == 127 ? dst : my_ip;
+}
+
+static uint32_t next_hop(uint32_t dst)
+{
+    return (dst & my_mask) == (my_ip & my_mask) ? dst : my_gw;
+}
+
+int ip_resolve(uint32_t dst)
+{
+    uint8_t mac[6];
+
+    if (is_local(dst) || dst == 0xFFFFFFFFu)
+        return 0;
+    if (!nic || !next_hop(dst))
+        return -ENETUNREACH;
+    return arp_resolve(next_hop(dst), mac);
+}
+
+int ip_output(uint8_t proto, uint32_t src, uint32_t dst, const void *pl, size_t len, int block)
+{
+    uint8_t pkt[1500];
     struct ip4 *h = (struct ip4 *)pkt;
     uint8_t mac[6];
     uint32_t hop;
 
-    if (len > 1500 - sizeof(*h))
+    if (len > sizeof(pkt) - sizeof(*h))
         return -EINVAL;
     memset(h, 0, sizeof(*h));
     h->vihl = 0x45;
     h->len = htons((uint16_t)(sizeof(*h) + len));
     h->id = htons(ip_id++);
+    h->frag = htons(0x4000);
     h->ttl = 64;
     h->proto = proto;
-    h->src = htonl(my_ip);
+    h->src = htonl(src);
     h->dst = htonl(dst);
     h->csum = csum_fin(csum_add(0, h, sizeof(*h)));
     memcpy(pkt + sizeof(*h), pl, len);
+    if (is_local(dst)) {
+        uint8_t *c;
+
+        if (lo_n >= LOQ || !(c = kmalloc(sizeof(*h) + len)))
+            return -ENOBUFS;
+        memcpy(c, pkt, sizeof(*h) + len);
+        loq[(lo_h + lo_n) % LOQ].p = c;
+        loq[(lo_h + lo_n++) % LOQ].len = sizeof(*h) + len;
+        return 0;
+    }
+    if (!nic)
+        return -ENETUNREACH;
     if (dst == 0xFFFFFFFFu) {
         memcpy(mac, bcast, 6);
     } else {
-        hop = (dst & my_mask) == (my_ip & my_mask) ? dst : my_gw;
+        hop = next_hop(dst);
         if (!hop)
             return -ENETUNREACH;
-        {
-            int r = arp_resolve(hop, mac);
+        if (!arp_get(hop, mac)) {
+            int r;
 
+            if (!block) {
+                arp_send(1, bcast, hop);
+                return 0;
+            }
+            r = arp_resolve(hop, mac);
             if (r < 0)
                 return r;
         }
@@ -253,7 +244,7 @@ static int ip_send(uint8_t proto, uint32_t dst, const void *pl, size_t len)
     return 0;
 }
 
-static int udp_out(uint16_t sport, uint16_t dport, uint32_t dst, const void *pl, size_t len)
+static int udp_out(uint16_t sport, uint16_t dport, uint32_t dst, const void *pl, size_t len, int block)
 {
     uint8_t buf[1500];
     struct udph *u = (struct udph *)buf;
@@ -265,10 +256,10 @@ static int udp_out(uint16_t sport, uint16_t dport, uint32_t dst, const void *pl,
     u->len = htons((uint16_t)(sizeof(*u) + len));
     u->csum = 0;
     memcpy(buf + sizeof(*u), pl, len);
-    u->csum = csum_fin(csum_add(pseudo(my_ip, dst, P_UDP, (uint16_t)(sizeof(*u) + len)), buf, sizeof(*u) + len));
+    u->csum = csum_fin(csum_add(pseudo(ip_source(dst), dst, P_UDP, (uint16_t)(sizeof(*u) + len)), buf, sizeof(*u) + len));
     if (!u->csum)
         u->csum = 0xFFFF;
-    return ip_send(P_UDP, dst, buf, sizeof(*u) + len);
+    return ip_output(P_UDP, ip_source(dst), dst, buf, sizeof(*u) + len, block);
 }
 
 static void dhcp_send(int type)
@@ -284,12 +275,18 @@ static void dhcp_send(int type)
     m[5] = (uint8_t)(dh.xid >> 16);
     m[6] = (uint8_t)(dh.xid >> 8);
     m[7] = (uint8_t)dh.xid;
+    if (type == 3 && renew_at) {
+        m[12] = (uint8_t)(my_ip >> 24);
+        m[13] = (uint8_t)(my_ip >> 16);
+        m[14] = (uint8_t)(my_ip >> 8);
+        m[15] = (uint8_t)my_ip;
+    }
     m[10] = 0x80;
     memcpy(m + 28, mymac, 6);
     m[236] = 99; m[237] = 130; m[238] = 83; m[239] = 99;
     o = m + 240;
     *o++ = 53; *o++ = 1; *o++ = (uint8_t)type;
-    if (type == 3) {
+    if (type == 3 && !renew_at) {
         *o++ = 50; *o++ = 4;
         *o++ = (uint8_t)(dh.ip >> 24); *o++ = (uint8_t)(dh.ip >> 16); *o++ = (uint8_t)(dh.ip >> 8); *o++ = (uint8_t)dh.ip;
         *o++ = 54; *o++ = 4;
@@ -297,7 +294,7 @@ static void dhcp_send(int type)
     }
     *o++ = 55; *o++ = 3; *o++ = 1; *o++ = 3; *o++ = 6;
     *o++ = 255;
-    udp_out(68, 67, 0xFFFFFFFFu, m, (size_t)(o - m));
+    udp_out(68, 67, 0xFFFFFFFFu, m, (size_t)(o - m), 0);
 }
 
 static uint32_t rd32(const uint8_t *p)
@@ -309,7 +306,7 @@ static void dhcp_input(const uint8_t *m, size_t len)
 {
     const uint8_t *o, *end = m + len;
     int type = 0;
-    uint32_t mask = 0, gw = 0, dns = 0, server = 0;
+    uint32_t mask = 0, gw = 0, dns = 0, server = 0, lease = 0;
 
     if (!dh.active || len < 244 || m[0] != 2 || rd32(m + 4) != dh.xid || memcmp(m + 28, mymac, 6))
         return;
@@ -328,6 +325,7 @@ static void dhcp_input(const uint8_t *m, size_t len)
         else if (c == 3 && l >= 4) gw = rd32(o + 2);
         else if (c == 6 && l >= 4) dns = rd32(o + 2);
         else if (c == 54 && l >= 4) server = rd32(o + 2);
+        else if (c == 51 && l >= 4) lease = rd32(o + 2);
         o += 2 + l;
     }
     if (type == 2 && !dh.got_offer) {
@@ -338,6 +336,7 @@ static void dhcp_input(const uint8_t *m, size_t len)
         dh.mask = mask;
         dh.gw = gw;
         dh.dns = dns;
+        dh.lease = lease;
         dh.got_ack = 1;
     }
 }
@@ -349,7 +348,7 @@ static int dhcp_run(void)
     memset(&dh, 0, sizeof(dh));
     dh.active = 1;
     dh.xid = 0x4E495230u ^ (uint32_t)pit_ticks();
-    for (t = 0; t < 3; t++) {
+    for (t = 0; t < 5; t++) {
         dhcp_send(1);
         WAIT(dh.got_offer, 100, r);
         if (r == 0)
@@ -371,222 +370,80 @@ out:
     my_mask = dh.mask ? dh.mask : 0xFFFFFF00u;
     my_gw = dh.gw;
     my_dns = dh.dns ? dh.dns : dh.gw;
+    if (dh.lease && dh.lease != 0xFFFFFFFFu)
+        renew_at = pit_ticks() + (uint64_t)dh.lease * pit_hz() / 2;
     return 0;
 }
 
-static struct sock *sock_alloc(void)
+static void dhcp_tick(void)
+{
+    if (!renew_at)
+        return;
+    if (dh.active && dh.got_ack) {
+        dh.active = 0;
+        renew_at = pit_ticks() + (uint64_t)(dh.lease ? dh.lease : 3600) * pit_hz() / 2;
+        return;
+    }
+    if (pit_ticks() < renew_at)
+        return;
+    dh.active = dh.got_offer = 1;
+    dh.got_ack = 0;
+    dh.xid++;
+    dhcp_send(3);
+    renew_at = pit_ticks() + 30 * (uint64_t)pit_hz();
+}
+
+void sock_drop(struct sock *s)
 {
     int i;
 
-    for (i = 0; i < NSOCK; i++)
-        if (!socks[i].used) {
-            memset(&socks[i], 0, sizeof(socks[i]));
-            socks[i].used = 1;
-            return &socks[i];
-        }
-    return NULL;
-}
-
-static uint16_t port_alloc(void)
-{
-    if (next_port < 49152)
-        next_port = 49152;
-    return next_port++;
-}
-
-static int seq_ge(uint32_t a, uint32_t b) { return (int32_t)(a - b) >= 0; }
-
-static void tcp_out(struct sock *s, uint8_t flags, const void *data, size_t len, int syn)
-{
-    uint8_t seg[1500];
-    struct tcph *t = (struct tcph *)seg;
-    size_t hl = syn ? 24 : 20;
-
-    memset(t, 0, hl);
-    t->sport = htons(s->lport);
-    t->dport = htons(s->rport);
-    t->seq = htonl(s->snd_nxt);
-    t->ack = htonl(s->rcv_nxt);
-    t->off = (uint8_t)(hl / 4 << 4);
-    t->flags = flags;
-    t->win = htons((uint16_t)(RXSZ - s->rx_n > 65535 ? 65535 : RXSZ - s->rx_n));
-    if (syn) {
-        seg[20] = 2; seg[21] = 4; seg[22] = MSS >> 8; seg[23] = MSS & 0xFF;
-    }
-    if (len)
-        memcpy(seg + hl, data, len);
-    t->csum = csum_fin(csum_add(pseudo(my_ip, s->raddr, P_TCP, (uint16_t)(hl + len)), seg, hl + len));
-    ip_send(P_TCP, s->raddr, seg, hl + len);
-}
-
-static void tcp_rst(uint32_t src, const struct tcph *in, size_t plen)
-{
-    uint8_t seg[20];
-    struct tcph *t = (struct tcph *)seg;
-    uint32_t ack = bswap32(in->seq) + (uint32_t)plen + ((in->flags & (TF_SYN | TF_FIN)) ? 1 : 0);
-
-    memset(t, 0, sizeof(*t));
-    t->sport = in->dport;
-    t->dport = in->sport;
-    t->off = 5 << 4;
-    if (in->flags & TF_ACK) {
-        t->seq = in->ack;
-        t->flags = TF_RST;
-    } else {
-        t->ack = htonl(ack);
-        t->flags = TF_RST | TF_ACK;
-    }
-    t->csum = csum_fin(csum_add(pseudo(my_ip, src, P_TCP, 20), seg, 20));
-    ip_send(P_TCP, src, seg, 20);
-}
-
-static void sock_drop(struct sock *s)
-{
     if (s->rx)
         kfree(s->rx);
+    if (s->tx)
+        kfree(s->tx);
+    for (i = 0; i < s->dq_n; i++)
+        kfree(s->dq[(s->dq_h + i) % DQ]);
     memset(s, 0, sizeof(*s));
 }
 
-static void synack_send(struct sock *s)
+struct sock *sock_alloc(void)
 {
-    s->snd_nxt = s->snd_una;
-    tcp_out(s, TF_SYN | TF_ACK, NULL, 0, 1);
-    s->snd_nxt = s->snd_una + 1;
-    s->syn_at = pit_ticks() + 100;
-}
-
-static struct sock *find_listener(uint16_t port)
-{
+    struct sock *tw = NULL;
     int i;
 
-    for (i = 0; i < NSOCK; i++)
-        if (socks[i].used && socks[i].state == T_LISTEN && socks[i].lport == port &&
-            (!socks[i].laddr || socks[i].laddr == my_ip))
-            return &socks[i];
-    return NULL;
-}
-
-static void syn_input(struct sock *l, uint32_t src, const struct tcph *t)
-{
-    struct sock *s;
-    int i, queued = 0;
-
-    for (i = 0; i < NSOCK; i++)
-        if (socks[i].used && socks[i].parent == l)
-            queued++;
-    if (queued >= l->backlog || !(s = sock_alloc()))
-        return;
-    s->rx = kmalloc(RXSZ);
-    if (!s->rx) {
-        sock_drop(s);
-        return;
-    }
-    s->type = S_STREAM;
-    s->state = T_SYNRCVD;
-    s->parent = l;
-    s->incoming = 1;
-    s->lport = l->lport;
-    s->raddr = src;
-    s->rport = htons(t->sport);
-    s->rcv_nxt = htonl(t->seq) + 1;
-    s->snd_una = (uint32_t)pit_ticks() * 64000u + 0x1000u;
-    s->so_reuse = l->so_reuse;
-    s->so_keepalive = l->so_keepalive;
-    s->nodelay = l->nodelay;
-    s->rcvtmo = l->rcvtmo;
-    s->sndtmo = l->sndtmo;
-    synack_send(s);
-}
-
-static void tcp_input(uint32_t src, const uint8_t *d, size_t len)
-{
-    const struct tcph *t = (const struct tcph *)d;
-    struct sock *s = NULL;
-    size_t hl, plen;
-    uint32_t seq, ack;
-    const uint8_t *pl;
-    int i;
-
-    if (len < 20)
-        return;
-    hl = (size_t)(t->off >> 4) * 4;
-    if (hl < 20 || hl > len)
-        return;
-    if (csum_fin(csum_add(pseudo(src, my_ip, P_TCP, (uint16_t)len), d, len)))
-        return;
-    plen = len - hl;
-    pl = d + hl;
-    seq = htonl(t->seq);
-    ack = htonl(t->ack);
-    for (i = 0; i < NSOCK; i++)
-        if (socks[i].used && socks[i].type == S_STREAM && socks[i].state != T_CLOSED &&
-            socks[i].state != T_LISTEN && socks[i].state != T_RST &&
-            socks[i].lport == htons(t->dport) && socks[i].rport == htons(t->sport) && socks[i].raddr == src) {
-            s = &socks[i];
+    for (i = 0; i < NSOCK; i++) {
+        if (!socks[i].used)
             break;
-        }
-    if (!s) {
-        struct sock *l = find_listener(htons(t->dport));
+        if (socks[i].orphan && socks[i].state == T_TIMEWAIT && (!tw || socks[i].t_wait < tw->t_wait))
+            tw = &socks[i];
+    }
+    if (i == NSOCK) {
+        if (!tw)
+            return NULL;
+        sock_drop(tw);
+        i = (int)(tw - socks);
+    }
+    memset(&socks[i], 0, sizeof(socks[i]));
+    socks[i].used = 1;
+    return &socks[i];
+}
 
-        if (l && (t->flags & (TF_SYN | TF_ACK | TF_RST)) == TF_SYN) {
-            syn_input(l, src, t);
-            return;
-        }
-        if (!(t->flags & TF_RST))
-            tcp_rst(src, t, plen);
-        return;
-    }
-    if (t->flags & TF_RST) {
-        if (s->parent) {
-            sock_drop(s);
-            return;
-        }
-        s->err = s->state == T_SYN ? ECONNREFUSED : ECONNRESET;
-        s->state = T_RST;
-        return;
-    }
-    if (s->state == T_SYN) {
-        if ((t->flags & (TF_SYN | TF_ACK)) == (TF_SYN | TF_ACK) && ack == s->snd_nxt) {
-            s->rcv_nxt = seq + 1;
-            s->snd_una = ack;
-            s->state = T_EST;
-            tcp_out(s, TF_ACK, NULL, 0, 0);
-        }
-        return;
-    }
-    if (s->state == T_SYNRCVD) {
-        if (t->flags & TF_SYN) {
-            if (seq + 1 == s->rcv_nxt)
-                synack_send(s);
-            return;
-        }
-        if (!(t->flags & TF_ACK) || ack != s->snd_nxt)
-            return;
-        s->snd_una = ack;
-        s->state = T_EST;
-        s->order = ++accept_seq;
-    }
-    if ((t->flags & TF_ACK) && seq_ge(ack, s->snd_una) && seq_ge(s->snd_nxt, ack))
-        s->snd_una = ack;
-    if (plen && seq == s->rcv_nxt) {
-        uint32_t room = RXSZ - s->rx_n, n = plen < room ? (uint32_t)plen : room, k;
+uint16_t port_alloc(void)
+{
+    int tries, i;
 
-        for (k = 0; k < n; k++)
-            s->rx[(s->rx_h + s->rx_n + k) % RXSZ] = pl[k];
-        s->rx_n += n;
-        s->rcv_nxt += n;
-        if (n == plen && (t->flags & TF_FIN)) {
-            s->rcv_nxt++;
-            s->eof = 1;
-        }
-        tcp_out(s, TF_ACK, NULL, 0, 0);
-    } else if (plen) {
-        tcp_out(s, TF_ACK, NULL, 0, 0);
-    } else if ((t->flags & TF_FIN) && seq == s->rcv_nxt) {
-        s->rcv_nxt++;
-        s->eof = 1;
-        tcp_out(s, TF_ACK, NULL, 0, 0);
+    if (!next_port)
+        random_fill(&next_port, sizeof(next_port));
+    for (tries = 0; tries < 16384; tries++) {
+        uint16_t p = (uint16_t)(49152 + next_port++ % 16384);
+
+        for (i = 0; i < NSOCK; i++)
+            if (socks[i].used && socks[i].lport == p)
+                break;
+        if (i == NSOCK)
+            return p;
     }
+    return 0;
 }
 
 static void udp_input(uint32_t src, const uint8_t *d, size_t len)
@@ -627,7 +484,7 @@ static void udp_input(uint32_t src, const uint8_t *d, size_t len)
     }
 }
 
-static void icmp_input(uint32_t src, const uint8_t *d, size_t len)
+static void icmp_input(uint32_t src, uint32_t dst, const uint8_t *d, size_t len)
 {
     uint8_t buf[1500];
     struct icmph *c = (struct icmph *)buf;
@@ -654,13 +511,17 @@ static void icmp_input(uint32_t src, const uint8_t *d, size_t len)
         }
         return;
     }
+    if (d[0] == 3 && d[1] == 4 && len >= 36 && (d[8] >> 4) == 4 && d[17] == P_TCP) {
+        tcp_pmtu(rd32(d + 24), (uint32_t)(d[6] << 8 | d[7]));
+        return;
+    }
     if (d[0] != 8)
         return;
     memcpy(buf, d, len);
     c->type = 0;
     c->csum = 0;
     c->csum = csum_fin(csum_add(0, buf, len));
-    ip_send(P_ICMP, src, buf, len);
+    ip_output(P_ICMP, dst, src, buf, len, 0);
 }
 
 static void ip_input(const uint8_t *p, size_t len)
@@ -679,14 +540,14 @@ static void ip_input(const uint8_t *p, size_t len)
         return;
     dst = htonl(h->dst);
     src = htonl(h->src);
-    if (my_ip && dst != my_ip && dst != 0xFFFFFFFFu && dst != (my_ip | ~my_mask))
+    if (my_ip && dst != my_ip && (dst >> 24) != 127 && dst != 0xFFFFFFFFu && dst != (my_ip | ~my_mask))
         return;
     if (h->proto == P_UDP)
         udp_input(src, p + hl, tl - hl);
-    else if (h->proto == P_TCP && dst == my_ip)
-        tcp_input(src, p + hl, tl - hl);
-    else if (h->proto == P_ICMP && my_ip)
-        icmp_input(src, p + hl, tl - hl);
+    else if (h->proto == P_TCP && is_local(dst))
+        tcp_input(src, dst, p + hl, tl - hl);
+    else if (h->proto == P_ICMP && is_local(dst))
+        icmp_input(src, dst, p + hl, tl - hl);
 }
 
 static void arp_input(const uint8_t *p, size_t len)
@@ -717,18 +578,43 @@ static void rx_frame(const uint8_t *f, size_t len)
 
             arp_put((src & my_mask) == (my_ip & my_mask) ? src : my_gw, e->src);
         }
+        if (len >= sizeof(*e) + sizeof(*h) && ((htonl(h->src) >> 24) == 127 || (htonl(h->dst) >> 24) == 127))
+            return;
         ip_input(f + sizeof(*e), len - sizeof(*e));
     }
 }
 
 void net_poll(void)
 {
+    static int busy;
+    int budget = 256;
+
+    if (busy)
+        return;
+    busy = 1;
     if (nic == 1)
         vnet_poll(rx_frame);
     else if (nic == 2)
         e1000_poll(rx_frame);
     else if (nic == 3)
         pcnet_poll(rx_frame);
+    while (lo_n && budget--) {
+        uint8_t *p = loq[lo_h].p;
+        size_t len = loq[lo_h].len;
+
+        lo_h = (lo_h + 1) % LOQ;
+        lo_n--;
+        ip_input(p, len);
+        kfree(p);
+    }
+    busy = 0;
+}
+
+void net_tick(void)
+{
+    net_poll();
+    tcp_timers();
+    dhcp_tick();
 }
 
 void net_init(void)
@@ -800,131 +686,24 @@ struct sock *sock_new(int type)
     return s;
 }
 
-static int tcp_xmit(struct sock *s, uint8_t flags, const void *data, size_t len, int syn, int tries, int tmo)
-{
-    uint32_t seq = s->snd_nxt;
-    int t, r = 0;
-
-    for (t = 0; t < tries; t++) {
-        s->snd_nxt = seq;
-        tcp_out(s, flags, data, len, syn);
-        s->snd_nxt = seq + (uint32_t)len + ((flags & (TF_SYN | TF_FIN)) ? 1 : 0);
-        if (syn) {
-            WAIT(s->state != T_SYN, tmo, r);
-        } else {
-            WAIT_(s->err || seq_ge(s->snd_una, s->snd_nxt), tmo, r, 0);
-        }
-        if (r == -EINTR)
-            return r;
-        if (s->err)
-            return -s->err;
-        if (r == 0)
-            return 0;
-    }
-    return -ETIMEDOUT;
-}
-
-static uint64_t ms_ticks(uint32_t ms)
-{
-    return ((uint64_t)ms * pit_hz() + 999) / 1000;
-}
-
-static void syn_send(struct sock *s)
-{
-    s->snd_nxt = s->snd_una;
-    tcp_out(s, TF_SYN, NULL, 0, 1);
-    s->snd_nxt = s->snd_una + 1;
-    s->syn_at = pit_ticks() + 100;
-    s->syn_tries++;
-}
-
-static void sock_tick(struct sock *s)
-{
-    if (s->state == T_SYNRCVD) {
-        if (pit_ticks() >= s->syn_at) {
-            if (++s->syn_tries >= 5)
-                sock_drop(s);
-            else
-                synack_send(s);
-        }
-        return;
-    }
-    if (!s->async || s->state != T_SYN || pit_ticks() < s->syn_at)
-        return;
-    if (s->syn_tries >= 5) {
-        s->err = ETIMEDOUT;
-        s->state = T_RST;
-        return;
-    }
-    syn_send(s);
-}
-
-static struct sock *accept_peek(struct sock *l)
-{
-    struct sock *best = NULL;
-    int i;
-
-    for (i = 0; i < NSOCK; i++) {
-        struct sock *c = &socks[i];
-
-        if (!c->used || c->parent != l)
-            continue;
-        if (c->state == T_SYNRCVD)
-            sock_tick(c);
-        else if (!best || (int32_t)(c->order - best->order) < 0)
-            best = c;
-    }
-    return best;
-}
-
 int sock_listen(struct sock *s, int backlog)
 {
-    int i;
-
-    if (s->type != S_STREAM)
-        return -EOPNOTSUPP;
-    if (s->state != T_CLOSED && s->state != T_LISTEN)
-        return -EINVAL;
-    if (!s->lport)
-        s->lport = port_alloc();
-    for (i = 0; i < NSOCK; i++)
-        if (&socks[i] != s && socks[i].used && socks[i].state == T_LISTEN && socks[i].lport == s->lport)
-            return -EADDRINUSE;
-    s->backlog = backlog < 1 ? 1 : backlog > BACKLOG_MAX ? BACKLOG_MAX : backlog;
-    s->state = T_LISTEN;
-    return 0;
+    return s->type == S_STREAM ? tcp_listen(s, backlog) : -EOPNOTSUPP;
 }
 
 int sock_accept(struct sock *l, struct sock **out)
 {
-    uint64_t end;
-
-    if (l->type != S_STREAM)
-        return -EOPNOTSUPP;
-    end = l->rcvtmo ? pit_ticks() + ms_ticks(l->rcvtmo) : 0;
-    for (;;) {
-        struct sock *c;
-
-        if (!l->used || l->state != T_LISTEN)
-            return -EINVAL;
-        net_poll();
-        c = accept_peek(l);
-        if (c) {
-            c->parent = NULL;
-            *out = c;
-            return 0;
-        }
-        if (l->nonblock || (end && pit_ticks() >= end))
-            return -EAGAIN;
-        if (sig_ready(curproc))
-            return -EINTR;
-        proc_sleep_ticks(1);
-    }
+    return l->type == S_STREAM ? tcp_accept(l, out) : -EOPNOTSUPP;
 }
 
 void sock_set_nonblock(struct sock *s, int on)
 {
     s->nonblock = on;
+}
+
+int sock_type(struct sock *s)
+{
+    return s->type;
 }
 
 int sock_avail(struct sock *s)
@@ -938,45 +717,25 @@ int sock_poll(struct sock *s, int events)
 {
     int r = 0;
 
-    sock_tick(s);
-    if (s->type != S_STREAM) {
-        if ((events & POLLIN) && s->dq_n > 0)
-            r |= POLLIN;
-        if (events & POLLOUT)
-            r |= POLLOUT;
-        return r;
-    }
-    switch (s->state) {
-    case T_LISTEN:
-        return accept_peek(s) ? events & POLLIN : 0;
-    case T_SYN:
-        return 0;
-    case T_RST:
-        return POLLERR | POLLHUP | (events & (POLLIN | POLLOUT));
-    case T_CLOSED:
-        return POLLHUP | (events & POLLOUT);
-    default:
-        break;
-    }
-    if ((events & POLLIN) && (s->rx_n > 0 || s->eof || s->rd_shut))
+    if (s->type == S_STREAM)
+        return tcp_poll(s, events);
+    if ((events & POLLIN) && s->dq_n > 0)
         r |= POLLIN;
-    if ((events & POLLOUT) && !s->wr_shut)
+    if (events & POLLOUT)
         r |= POLLOUT;
-    if (s->eof && s->wr_shut)
-        r |= POLLHUP;
     return r;
 }
 
 int sock_name(struct sock *s, int peer, uint32_t *addr, uint16_t *port)
 {
     if (peer) {
-        if (s->type == S_STREAM ? s->state != T_EST : !s->connected)
+        if (s->type == S_STREAM ? s->state < T_EST || s->state == T_DEAD : !s->connected)
             return -ENOTCONN;
         *addr = s->raddr;
         *port = s->rport;
         return 0;
     }
-    *addr = s->state == T_LISTEN || !s->lport ? s->laddr : my_ip;
+    *addr = s->state == T_LISTEN || s->laddr || !s->lport ? s->laddr : my_ip;
     *port = s->lport;
     return 0;
 }
@@ -1015,9 +774,9 @@ int sock_getopt(struct sock *s, int level, int opt, int *val)
         switch (opt) {
         case 2:  *val = s->so_reuse; return 0;
         case 3:  *val = s->type; return 0;
-        case 4:  *val = s->err; return 0;
+        case 4:  *val = s->err; s->err = 0; return 0;
         case 6:  *val = s->so_broadcast; return 0;
-        case 7:  *val = 4 * MSS; return 0;
+        case 7:  *val = TXSZ; return 0;
         case 8:  *val = RXSZ; return 0;
         case 9:  *val = s->so_keepalive; return 0;
         case 13: *val = 0; return 0;
@@ -1041,44 +800,19 @@ int sock_getopt(struct sock *s, int level, int opt, int *val)
 
 int sock_shutdown(struct sock *s, int how)
 {
-    int r = 0;
-
     if (how < 0 || how > 2)
         return -EINVAL;
-    if (s->type != S_STREAM) {
-        if (!s->connected)
-            return -ENOTCONN;
-        return 0;
-    }
-    if (s->state != T_EST)
-        return -ENOTCONN;
-    if (how != 1)
-        s->rd_shut = 1;
-    if (how != 0 && !s->wr_shut) {
-        s->wr_shut = 1;
-        r = tcp_xmit(s, TF_FIN | TF_ACK, NULL, 0, 0, 2, 30);
-    }
-    return r;
+    if (s->type != S_STREAM)
+        return s->connected ? 0 : -ENOTCONN;
+    return tcp_shutdown(s, how);
 }
 
 void sock_free(struct sock *s)
 {
-    int i;
-
-    if (s->state == T_LISTEN)
-        for (i = 0; i < NSOCK; i++)
-            if (socks[i].used && socks[i].parent == s) {
-                tcp_out(&socks[i], TF_RST | TF_ACK, NULL, 0, 0);
-                sock_drop(&socks[i]);
-            }
-    if (s->type == S_STREAM && s->state == T_EST && !s->wr_shut)
-        tcp_xmit(s, TF_FIN | TF_ACK, NULL, 0, 0, 2, 30);
-    s->state = T_CLOSED;
-    if (s->rx)
-        kfree(s->rx);
-    for (i = 0; i < s->dq_n; i++)
-        kfree(s->dq[(s->dq_h + i) % DQ]);
-    memset(s, 0, sizeof(*s));
+    if (s->type == S_STREAM)
+        tcp_close(s);
+    else
+        sock_drop(s);
 }
 
 int sock_bind(struct sock *s, uint32_t addr, uint16_t port)
@@ -1092,7 +826,7 @@ int sock_bind(struct sock *s, uint32_t addr, uint16_t port)
 
     for (i = 0; i < NSOCK; i++)
         if (socks[i].used && &socks[i] != s && socks[i].type == s->type && socks[i].lport == port && port &&
-            !(s->so_reuse && socks[i].incoming))
+            !(s->so_reuse && (socks[i].incoming || socks[i].orphan || socks[i].state >= T_DEAD)))
             return -EADDRINUSE;
     s->laddr = addr;
     s->lport = port ? port : port_alloc();
@@ -1101,65 +835,17 @@ int sock_bind(struct sock *s, uint32_t addr, uint16_t port)
 
 int sock_connect(struct sock *s, uint32_t addr, uint16_t port)
 {
-    int r;
-
     if (s->type == S_DGRAM) {
         s->raddr = addr;
         s->rport = port;
         s->connected = 1;
         return 0;
     }
-    if (s->type != S_STREAM)
-        return -EOPNOTSUPP;
-    if (s->async) {
-        sock_tick(s);
-        if (s->state == T_SYN)
-            return -EALREADY;
-        if (s->state == T_RST) {
-            r = -s->err;
-            s->async = 0;
-            s->state = T_CLOSED;
-            return r;
-        }
-        return -EISCONN;
-    }
-    if (s->state != T_CLOSED)
-        return -EISCONN;
-    if (!s->rx) {
-        s->rx = kmalloc(RXSZ);
-        if (!s->rx)
-            return -ENOMEM;
-    }
-    s->rx_h = s->rx_n = 0;
-    s->eof = 0;
-    s->err = 0;
-    s->wr_shut = s->rd_shut = 0;
-    s->raddr = addr;
-    s->rport = port;
-    s->lport = port_alloc();
-    s->snd_una = s->snd_nxt = (uint32_t)pit_ticks() * 64000u + 0x1000u;
-    s->state = T_SYN;
-    if (s->nonblock) {
-        s->async = 1;
-        s->syn_tries = 0;
-        syn_send(s);
-        return -EINPROGRESS;
-    }
-    r = tcp_xmit(s, TF_SYN, NULL, 0, 1, 5, 100);
-    if (r == 0 && s->state != T_EST)
-        r = s->err ? -s->err : -ETIMEDOUT;
-    if (r < 0) {
-        s->state = T_CLOSED;
-        s->err = 0;
-    }
-    return r;
+    return s->type == S_STREAM ? tcp_connect(s, addr, port) : -EOPNOTSUPP;
 }
 
 long sock_send(struct sock *s, const void *buf, size_t n, uint32_t addr, uint16_t port, int hasdst)
 {
-    const uint8_t *p = buf;
-    size_t done = 0;
-
     if (s->type == S_ICMP) {
         uint8_t m[1500];
         int r;
@@ -1169,7 +855,7 @@ long sock_send(struct sock *s, const void *buf, size_t n, uint32_t addr, uint16_
         memcpy(m, buf, n);
         m[2] = m[3] = 0;
         *(uint16_t *)(m + 2) = csum_fin(csum_add(0, m, n));
-        r = ip_send(P_ICMP, addr, m, n);
+        r = ip_output(P_ICMP, ip_source(addr), addr, m, n, 1);
         return r < 0 ? r : (long)n;
     }
     if (s->type == S_DGRAM) {
@@ -1183,30 +869,18 @@ long sock_send(struct sock *s, const void *buf, size_t n, uint32_t addr, uint16_
         }
         if (!s->lport)
             s->lport = port_alloc();
-        r = udp_out(s->lport, port, addr, buf, n);
+        r = udp_out(s->lport, port, addr, buf, n, 1);
         return r < 0 ? r : (long)n;
     }
-    if (s->state == T_RST)
-        return -s->err;
-    if (s->state != T_EST)
-        return -ENOTCONN;
-    if (s->wr_shut)
-        return -EPIPE;
-    while (done < n) {
-        size_t c = n - done < MSS ? n - done : MSS;
-        int r = tcp_xmit(s, TF_PSH | TF_ACK, p + done, c, 0, 6, 50);
-
-        if (r < 0)
-            return done ? (long)done : r;
-        done += c;
-    }
-    return (long)done;
+    return tcp_send(s, buf, n);
 }
 
 long sock_recv(struct sock *s, void *buf, size_t n, uint32_t *addr, uint16_t *port, int flags)
 {
     int r, nb = s->nonblock || (flags & SKM_DONTWAIT);
 
+    if (s->type == S_STREAM)
+        return tcp_recv(s, buf, n, flags);
     if (s->type == S_DGRAM || s->type == S_ICMP) {
         struct dgram *g;
         size_t c;
@@ -1234,37 +908,5 @@ long sock_recv(struct sock *s, void *buf, size_t n, uint32_t *addr, uint16_t *po
         }
         return (long)c;
     }
-    if (s->rd_shut)
-        return 0;
-    if (s->state == T_CLOSED || s->state == T_SYN)
-        return -ENOTCONN;
-    if (nb) {
-        net_poll();
-        if (s->rx_n == 0 && !s->eof && !s->err)
-            return -EAGAIN;
-    } else {
-        do {
-            WAIT(s->rx_n > 0 || s->eof || s->err, s->rcvtmo ? ms_ticks(s->rcvtmo) : 6000, r);
-        } while (r == -ETIMEDOUT && !s->rcvtmo);
-        if (r == -ETIMEDOUT && s->rcvtmo)
-            r = -EAGAIN;
-        if (r < 0)
-            return r;
-    }
-    if (s->rx_n == 0)
-        return s->err && !s->eof ? -s->err : 0;
-    {
-        uint8_t *o = buf;
-        uint32_t c = s->rx_n < n ? s->rx_n : (uint32_t)n, k, before = s->rx_n;
-
-        for (k = 0; k < c; k++)
-            o[k] = s->rx[(s->rx_h + k) % RXSZ];
-        if (flags & SKM_PEEK)
-            return (long)c;
-        s->rx_h = (s->rx_h + c) % RXSZ;
-        s->rx_n -= c;
-        if (s->state == T_EST && before > RXSZ - 2 * MSS)
-            tcp_out(s, TF_ACK, NULL, 0, 0);
-        return (long)c;
-    }
+    return -EOPNOTSUPP;
 }

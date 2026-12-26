@@ -28,6 +28,8 @@ void vnet_poll(void (*rx)(const uint8_t *, size_t));
 
 void net_init(void);
 void net_poll(void);
+void net_tick(void);
+int  sock_type(struct sock *s);
 int  net_up(void);
 void net_info(struct netinfo *out);
 int  net_set_static(uint32_t ip, uint32_t mask, uint32_t gw, uint32_t dns);

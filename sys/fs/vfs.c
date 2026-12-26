@@ -110,6 +110,15 @@ void vfs_init(const void *image, size_t size)
     }
     if (!dev)
         dev = ramdisk_with_fs();
+    if (persistent && !fresh && cmdline_value("fsck", spec, sizeof(spec)) && !strcmp(spec, "repair")) {
+        int n = lemonfs_repair(dev);
+
+        if (n < 0)
+            kprintf("lemonfs: repair failed: error %d\n", -n);
+        else
+            kprintf("lemonfs: repair fixed %d problems\n", n);
+        blk_sync_all();
+    }
     root_vnode = lemonfs_mount(dev);
     if (persistent) {
         int bad = fresh ? 0 : lemonfs_check();
@@ -132,6 +141,11 @@ struct vnode *vfs_root(void)
     return root_vnode;
 }
 
+static struct vnode *proc_root(void)
+{
+    return curproc && curproc->root ? curproc->root : root_vnode;
+}
+
 static uint32_t cred_uid(void)
 {
     return curproc ? curproc->euid : 0;
@@ -142,6 +156,18 @@ static uint32_t cred_gid(void)
     return curproc ? curproc->egid : 0;
 }
 
+static bool in_group(uint32_t gid)
+{
+    int i;
+
+    if (gid == cred_gid())
+        return true;
+    for (i = 0; curproc && i < curproc->ngroups; i++)
+        if (curproc->groups[i] == gid)
+            return true;
+    return false;
+}
+
 /*
  * Classic owner/group/other check. Nodes that carry no mode (pipes, the
  * console) get the same defaults stat() reports, except that character
@@ -150,7 +176,7 @@ static uint32_t cred_gid(void)
  */
 int vfs_perm(const struct vnode *vn, int want)
 {
-    uint32_t mode = vn->mode & 0777, uid = cred_uid(), gid = cred_gid();
+    uint32_t mode = vn->mode & 0777, uid = cred_uid();
     int have;
 
     if (!vn->mode) {
@@ -162,7 +188,7 @@ int vfs_perm(const struct vnode *vn, int want)
         return 0;
     if (uid == vn->uid)
         have = (int)((mode >> 6) & 7);
-    else if (gid == vn->gid)
+    else if (in_group(vn->gid))
         have = (int)((mode >> 3) & 7);
     else
         have = (int)(mode & 7);
@@ -190,7 +216,7 @@ int vfs_chattr(struct vnode *vn, int32_t mode, int64_t uid, int64_t gid)
             return -EPERM;
         if (cu != vn->uid)
             return -EPERM;
-        if (gid != -1 && (uint32_t)gid != cred_gid())
+        if (gid != -1 && !in_group((uint32_t)gid))
             return -EPERM;
     }
     /* A change of owner must not hand the new owner a set-id program. */
@@ -218,7 +244,7 @@ static int step(struct vnode *dir, const char *name, struct vnode **out)
         return 0;
     }
     if (!strcmp(name, "..")) {
-        *out = dir->parent ? dir->parent : dir;
+        *out = dir != proc_root() && dir->parent ? dir->parent : dir;
         return 0;
     }
     if (dir == root_vnode && !strcmp(name, "dev")) {
@@ -233,7 +259,7 @@ static int step(struct vnode *dir, const char *name, struct vnode **out)
 static int walk(const char *path, struct vnode *cwd, int follow, struct vnode **out)
 {
     char buf[PATH_MAX], tgt[PATH_MAX], comp[NAME_MAX + 1];
-    struct vnode *cur = path[0] == '/' ? root_vnode : cwd, *prev;
+    struct vnode *cur = path[0] == '/' ? proc_root() : cwd, *prev;
     size_t len = strlen(path), n;
     const char *p;
     int links = 0, r;
@@ -285,7 +311,7 @@ static int walk(const char *path, struct vnode *cwd, int follow, struct vnode **
             }
             memcpy(buf, tgt, strlen(tgt) + 1);
             p = buf;
-            cur = tgt[0] == '/' ? root_vnode : prev;
+            cur = tgt[0] == '/' ? proc_root() : prev;
         }
     }
     *out = cur;
@@ -370,6 +396,31 @@ int vfs_create(const char *path, struct vnode *cwd, uint32_t mode, int excl, str
     if (vfs_perm(dir, VP_W | VP_X) < 0)
         return -EACCES;
     return dir->fs->create(dir, name, mode, 0, out);
+}
+
+int vfs_mknod(const char *path, struct vnode *cwd, uint32_t mode, uint32_t rdev)
+{
+    struct vnode *dir, *v;
+    char name[NAME_MAX + 1];
+    int r = lookup_parent(path, cwd, &dir, name);
+
+    if (r == -EINVAL)
+        return -EEXIST;
+    if (r < 0)
+        return r;
+    if (!dir->fs || !dir->fs->create || !dir->fs->lookup)
+        return -EPERM;
+    r = dir->fs->lookup(dir, name, &v);
+    if (r == 0)
+        return -EEXIST;
+    if (r != -ENOENT)
+        return r;
+    if (vfs_perm(dir, VP_W | VP_X) < 0)
+        return -EACCES;
+    r = dir->fs->create(dir, name, mode, 0, &v);
+    if (r < 0 || v->type != VCHR)
+        return r;
+    return v->fs ? lemonfs_set_rdev(v, rdev) : -EPERM;
 }
 
 int vfs_mkdir(const char *path, struct vnode *cwd, uint32_t mode)
@@ -569,7 +620,7 @@ long vfs_getpath(struct vnode *vn, char *buf, size_t size)
     struct vnode *chain[32];
     size_t depth = 0, len = 0, i;
 
-    for (; vn && vn != root_vnode; vn = vn->parent) {
+    for (; vn && vn != proc_root(); vn = vn->parent) {
         if (depth == 32)
             return -ENAMETOOLONG;
         chain[depth++] = vn;

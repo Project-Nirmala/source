@@ -15,6 +15,8 @@
 #define LEMON_ROOT_INO 1u
 
 #define LEMON_IFMT  0170000u
+#define LEMON_IFIFO 0010000u
+#define LEMON_IFCHR 0020000u
 #define LEMON_IFDIR 0040000u
 #define LEMON_IFREG 0100000u
 #define LEMON_IFLNK 0120000u
@@ -50,7 +52,8 @@ struct lemon_inode {
     uint32_t direct[LEMON_NDIRECT];
     uint32_t indirect;
     uint32_t dindirect;
-    uint8_t  pad[40];
+    uint32_t rdev;
+    uint8_t  pad[36];
 };
 
 struct lemon_dirent {
@@ -97,5 +100,6 @@ int  lemon_dir_empty(struct lemon *l, uint32_t dino);
 struct blkdev *ramdisk_create(uint32_t nblocks);
 
 int  lemon_check(struct lemon *l, uint8_t *scratch);
+int  lemon_repair(struct lemon *l, uint8_t *seen, uint32_t *links, uint32_t *queue);
 
 #endif
