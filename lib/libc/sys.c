@@ -600,7 +600,6 @@ int fstatat(int dirfd, const char *path, struct stat *st, int flags)
 
 int utimensat(int dirfd, const char *path, const struct timespec times[2], int flags)
 {
-    (void)flags;
     struct utimbuf u;
 
     char buf[1024];
@@ -612,6 +611,8 @@ int utimensat(int dirfd, const char *path, const struct timespec times[2], int f
     struct stat st;
     time_t now = time(0);
 
+    if ((flags & AT_SYMLINK_NOFOLLOW) && lstat(path, &st) == 0 && S_ISLNK(st.st_mode))
+        return 0;
     if (!times)
         return utime(path, 0);
     if (times[0].tv_nsec == UTIME_OMIT || times[1].tv_nsec == UTIME_OMIT) {

@@ -371,6 +371,15 @@ void proc_sleep_ticks(uint64_t ticks)
     sig_stop_pending(curproc);
 }
 
+static char poll_chan;
+
+void proc_poll_sleep(void)
+{
+    curproc->wchan = &poll_chan;
+    proc_sleep_ticks(1);
+    curproc->wchan = NULL;
+}
+
 void proc_wait_on(void *chan)
 {
     if (sig_stop_pending(curproc))
@@ -389,7 +398,7 @@ void proc_wakeup(void *chan)
 
     for (i = 1; i < MAXPROC; i++) {
         struct proc *p = ptab[i];
-        if (p && p->state == P_SLEEPING && p->wchan == chan) {
+        if (p && p->state == P_SLEEPING && (p->wchan == chan || p->wchan == &poll_chan)) {
             p->wchan = NULL;
             p->state = P_RUNNABLE;
             woke = true;

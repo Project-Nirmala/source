@@ -81,7 +81,7 @@ long sys_poll(uint64_t fds_uva, uint64_t nfds, int timeout)
         }
         if (timeout > 0 && pit_ticks() >= deadline)
             break;
-        proc_sleep_ticks(1);
+        proc_poll_sleep();
     }
     r = nfds && copy_to_user(fds_uva, p, nfds * sizeof(*p)) < 0 ? -EFAULT : ready;
     kfree(p);

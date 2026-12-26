@@ -130,6 +130,7 @@ long sys_times(uint64_t uva);
 long proc_brk(struct proc *p, uint64_t addr);
 long proc_wait(int pid, int options, int *wstatus);
 void proc_sleep_ticks(uint64_t ticks);
+void proc_poll_sleep(void);
 void proc_wait_on(void *chan);
 void proc_wakeup(void *chan);
 int  proc_signal(int pid, int sig);

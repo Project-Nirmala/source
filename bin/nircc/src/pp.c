@@ -247,10 +247,30 @@ static void build_stamp(char *buf, int date)
 
 static void expand(const char *s, struct sb *out, int depth, int line);
 
+/* prefixes a macro name that must never be expanded again */
+#define NOEXP '\001'
+
+static void unpaint(struct sb *b)
+{
+	size_t i;
+	size_t j;
+
+	for (i = j = 0; i < b->len; i++)
+		if (b->data[i] != NOEXP)
+			b->data[j++] = b->data[i];
+	b->len = j;
+	if (b->data)
+		b->data[j] = '\0';
+}
+
 static void stringize(struct sb *out, const char *a)
 {
 	sb_add(out, "\"", 1);
 	while (*a) {
+		if (*a == NOEXP) {
+			a++;
+			continue;
+		}
 		if (*a == '"' || *a == '\\')
 			sb_add(out, "\\", 1);
 		sb_add(out, a, 1);
@@ -318,7 +338,11 @@ static void substitute(struct macro *m, char **args, struct sb *out,
 				look = ws(b);
 				raw = pasted || (look[0] == '#' && look[1] == '#');
 				if (raw) {
-					sb_add(out, args[i], strlen(args[i]));
+					const char *a;
+
+					for (a = args[i]; *a; a++)
+						if (*a != NOEXP)
+							sb_add(out, a, 1);
 				} else {
 					sb_init(&tmp);
 					expand(args[i], &tmp, depth + 1, line);
@@ -348,6 +372,11 @@ static void expand(const char *s, struct sb *out, int depth, int line)
 		if (*s == '"' || *s == '\'') {
 			start = s;
 			s = skip_str(s);
+			sb_add(out, start, (size_t)(s - start));
+		} else if (*s == NOEXP) {
+			start = s++;
+			while (is_id_char(*s))
+				s++;
 			sb_add(out, start, (size_t)(s - start));
 		} else if (is_id_start(*s)) {
 			start = s;
@@ -390,6 +419,11 @@ static void expand(const char *s, struct sb *out, int depth, int line)
 				continue;
 			}
 			m = find_macro(start, (size_t)(s - start));
+			if (m && m->busy) {
+				char mark = NOEXP;
+
+				sb_add(out, &mark, 1);
+			}
 			if (!m || m->busy || depth >= MAX_EXPAND) {
 				sb_add(out, start, (size_t)(s - start));
 				continue;
@@ -905,6 +939,7 @@ static int eval_if(const char *s, int line)
 	}
 	sb_init(&x);
 	expand(b.data, &x, 0, line);
+	unpaint(&x);
 	e.p = x.data;
 	e.line = line;
 	e.noeval = 0;
@@ -1255,6 +1290,7 @@ char *preprocess(const char *src, const char *path)
 				if (*q != '"' && *q != '<') {
 					sb_init(&tmp);
 					expand(q, &tmp, 0, lineno);
+					unpaint(&tmp);
 					q = skip_ws(tmp.data);
 				}
 				if (*q != '"' && *q != '<')
@@ -1286,6 +1322,7 @@ char *preprocess(const char *src, const char *path)
 
 				sb_init(&tmp);
 				expand(skip_ws(q + 4), &tmp, 0, lineno);
+				unpaint(&tmp);
 				q = skip_ws(tmp.data);
 				if (!isdigit((unsigned char)*q))
 					die_at(lineno, "bad #line");
@@ -1334,6 +1371,7 @@ char *preprocess(const char *src, const char *path)
 			tmp.cap = 0;
 			sb_add(&tmp, "", 0);
 			expand(line.data, &tmp, 0, lineno);
+			unpaint(&tmp);
 			sb_add(&out, tmp.data, tmp.len);
 			free(tmp.data);
 			while (extra-- > 0)

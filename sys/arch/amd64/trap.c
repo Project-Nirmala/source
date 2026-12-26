@@ -127,6 +127,7 @@ void trap_dispatch(struct trapframe *tf)
             if (me)
                 me->in_irq--;
         }
+        sched_resched(tf);
         return;
     }
 

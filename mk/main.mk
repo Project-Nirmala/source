@@ -127,6 +127,7 @@ test-toolchain: $(INITRD)
 	$(Q)sh tests/toolchain_test.sh
 
 repo: iso
+	$(Q)scripts/sync-checksum.sh
 	$(LOG) "REPO" "$(BUILD)/repo"
 	$(Q)scripts/mkrepo.sh . $(BUILD) $(BUILD)/repo
 
