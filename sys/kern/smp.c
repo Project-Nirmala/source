@@ -84,7 +84,7 @@ void smp_tick_others(void)
         send_ipi(VEC_TICK, false);
 }
 
-/* Something became runnable: nudge CPUs that are sitting in the idle loop. */
+/* Kick idle CPUs. */
 void smp_kick(void)
 {
     if (ncpus > 1)

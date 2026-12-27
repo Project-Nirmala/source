@@ -38,7 +38,7 @@ static void smep_init(void)
         write_cr4(read_cr4() | (1UL << 20));
 }
 
-/* Per-CPU MSR setup. Runs on the CPU being initialised, after gdt_init_cpu(). */
+/* Per-CPU MSRs. Call on that CPU, after gdt_init_cpu(). */
 void cpu_setup(struct cpu *c)
 {
     pat_init();

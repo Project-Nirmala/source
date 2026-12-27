@@ -884,7 +884,7 @@ __attribute__((weak)) int nice(int inc)
 
 __attribute__((weak)) int issetugid(void)
 {
-    return 0;
+    return getuid() != geteuid() || getgid() != getegid();
 }
 
 ssize_t getrandom(void *buf, size_t n, unsigned int flags)

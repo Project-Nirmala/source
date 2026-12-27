@@ -18,7 +18,7 @@ static void pit_irq(struct trapframe *tf)
     if (ticks % 10 == 0)
         power_button_poll();
     net_tick();
-    smp_tick_others();      /* before sched_tick(): that may switch away for a long time */
+    smp_tick_others();      /* before sched_tick(), which may switch away */
     sched_tick(tf);
 }
 

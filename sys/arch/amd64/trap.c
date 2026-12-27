@@ -68,7 +68,7 @@ void trap_dispatch(struct trapframe *tf)
 {
     uint64_t v = tf->vector;
 
-    /* Another CPU panicked and sent us an NMI: stop, without touching any lock. */
+    /* Panic NMI from another CPU: halt, take no locks. */
     if (v == 2 && panic_active()) {
         cli();
         for (;;)

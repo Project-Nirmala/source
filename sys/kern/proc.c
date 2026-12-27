@@ -12,7 +12,7 @@ static struct proc *ptab[MAXPROC];
 static struct proc  idle_procs[MAXCPU];
 static int          next_pid = 1;
 
-/* Each CPU has its own idle process; it is what runs when nothing else can. */
+/* One idle process per CPU. */
 void proc_cpu_idle_init(struct cpu *c)
 {
     struct proc *idle = &idle_procs[c->id];
@@ -353,7 +353,7 @@ void sched_tick(struct trapframe *tf)
     }
 }
 
-/* IPI from smp_kick(): if this CPU is idle, go and look for work. */
+/* smp_kick() IPI: wake an idle CPU. */
 void sched_resched(struct trapframe *tf)
 {
     (void)tf;
@@ -571,7 +571,7 @@ static _Noreturn void exit_common(int wstatus)
     p->wstatus = wstatus;
     p->state = P_ZOMBIE;
 
-    /* stopped jobs that just lost their last outside parent must not hang */
+    /* Don't strand newly orphaned stopped jobs. */
     for (i = 1; i < MAXPROC; i++) {
         struct proc *q = ptab[i];
 

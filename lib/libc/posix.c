@@ -69,9 +69,8 @@ int cfsetospeed(struct termios *t, speed_t s)
 
 int cfsetispeed(struct termios *t, speed_t s)
 {
-    (void)t;
-    (void)s;
-    return 0;
+    /* one speed field for both directions; 0 means "same as output" */
+    return s ? cfsetospeed(t, s) : 0;
 }
 
 #include <libgen.h>
@@ -226,10 +225,6 @@ int fchmodat(int dirfd, const char *path, mode_t mode, int flags)
 }
 
 
-char *getlogin(void)
-{
-    return 0;
-}
 
 static int tty_match(const char *dir, const struct stat *want, char *out, size_t size)
 {
@@ -395,7 +390,7 @@ static struct group *grscan(const char *name, int id)
 {
     static struct group gr;
     static char line[512];
-    static char *mem[1];
+    static char *mem[32];
     FILE *f = fopen("/etc/group", "r");
     char *p, *n, *pw, *g;
 
@@ -409,13 +404,23 @@ static struct group *grscan(const char *name, int id)
         g = p;
         p = strchr(g, ':');
         if (p)
-            *p = 0;
+            *p++ = 0;
         if ((name && !strcmp(n, name)) || (!name && atoi(g) == id)) {
             fclose(f);
             gr.gr_name = n;
             gr.gr_passwd = pw;
             gr.gr_gid = atoi(g);
-            mem[0] = 0;
+            {
+                int i = 0;
+
+                while (p && *p && i < 31) {
+                    mem[i++] = p;
+                    p = strchr(p, ',');
+                    if (p)
+                        *p++ = 0;
+                }
+                mem[i] = 0;
+            }
             gr.gr_mem = mem;
             return &gr;
         }

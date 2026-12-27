@@ -63,7 +63,7 @@ static void set_seg(struct gdt_img *g, int i, uint8_t access, uint8_t gran)
     g->e[i].base_hi  = 0;
 }
 
-/* Sets the ring-0 stack of the TSS of the CPU we are running on. */
+/* Set this CPU's TSS ring-0 stack. */
 void tss_set_rsp0(uint64_t rsp0)
 {
     tss_put64(&tsses[this_cpu()->id], TSS_RSP0, rsp0);

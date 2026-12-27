@@ -195,7 +195,7 @@ int vfs_perm(const struct vnode *vn, int want)
     return (have & want) == want ? 0 : -EACCES;
 }
 
-/* May the caller remove or rename 'victim' out of 'dir'? (sticky directories) */
+/* Sticky-bit check for unlink/rename. */
 static int sticky_ok(const struct vnode *dir, const struct vnode *victim)
 {
     uint32_t uid = cred_uid();
@@ -219,7 +219,7 @@ int vfs_chattr(struct vnode *vn, int32_t mode, int64_t uid, int64_t gid)
         if (gid != -1 && !in_group((uint32_t)gid))
             return -EPERM;
     }
-    /* A change of owner must not hand the new owner a set-id program. */
+    /* Drop set-id bits on chown. */
     if (mode == -1 && (uid != -1 || gid != -1) && (vn->mode & 06000))
         mode = (int32_t)(vn->mode & 01777);
     if (vn->fs)

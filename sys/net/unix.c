@@ -90,7 +90,7 @@ static long u_pull(struct vnode *vn, void *buf, size_t n)
             return -EINTR;
         proc_wait_on(s);
     }
-    /* never read past the next batch of passed descriptors */
+    /* Stop before the next batch of passed fds. */
     for (i = 1; i < s->nfds; i++) {
         if (s->fdat[i] > s->fdat[0]) {
             if (s->fdat[i] > s->rxseq && n > s->fdat[i] - s->rxseq)

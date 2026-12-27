@@ -1270,49 +1270,67 @@ __attribute__((weak)) size_t strxfrm(char *dst, const char *src, size_t n)
     return len;
 }
 
+#include <syslog.h>
 #include <pwd.h>
 #include <grp.h>
 
-__attribute__((weak)) void setpwent(void)
-{
-}
-
-__attribute__((weak)) void endpwent(void)
-{
-}
-
-__attribute__((weak)) struct passwd *getpwent(void)
-{
-    return NULL;
-}
-
-__attribute__((weak)) void setgrent(void)
-{
-}
-
-__attribute__((weak)) void endgrent(void)
-{
-}
-
-__attribute__((weak)) struct group *getgrent(void)
-{
-    return NULL;
-}
-
 static int log_mask = 0xff;
+
+#ifndef LOG_PATH
+#define LOG_PATH "/var/log/messages"
+#endif
+
+static char log_ident[32];
+static int log_opt, log_fac = LOG_USER;
 
 __attribute__((weak)) void openlog(const char *ident, int option, int facility)
 {
-    (void)ident;
-    (void)option;
-    (void)facility;
+    snprintf(log_ident, sizeof(log_ident), "%s", ident ? ident : "");
+    log_opt = option;
+    if (facility)
+        log_fac = facility;
 }
 
 __attribute__((weak)) void vsyslog(int priority, const char *fmt, va_list ap)
 {
-    (void)priority;
-    (void)fmt;
-    (void)ap;
+    char f[512], msg[768], line[900];
+    int saved = errno, fd, n;
+    size_t i, o = 0;
+
+    if (!(log_mask & LOG_MASK(priority & LOG_PRIMASK)))
+        return;
+    /* expand %m before vsnprintf sees it */
+    for (i = 0; fmt[i] && o < sizeof(f) - 1; i++) {
+        if (fmt[i] == '%' && fmt[i + 1] == 'm') {
+            const char *e = strerror(saved);
+
+            while (*e && o < sizeof(f) - 1)
+                f[o++] = *e++;
+            i++;
+            continue;
+        }
+        if (fmt[i] == '%' && fmt[i + 1] == '%' && o < sizeof(f) - 2)
+            f[o++] = fmt[i++];
+        f[o++] = fmt[i];
+    }
+    f[o] = 0;
+    vsnprintf(msg, sizeof(msg), f, ap);
+    if (log_opt & LOG_PID)
+        n = snprintf(line, sizeof(line), "%s[%d]: %s\n", log_ident, (int)getpid(), msg);
+    else
+        n = snprintf(line, sizeof(line), "%s: %s\n", log_ident, msg);
+    if (n >= (int)sizeof(line))
+        n = sizeof(line) - 1;
+    if (log_opt & LOG_PERROR)
+        write(2, line, n);
+    fd = open(LOG_PATH, O_WRONLY | O_APPEND | O_CREAT, 0600);
+    if (fd < 0)
+        fd = open("/dev/console", O_WRONLY);
+    if (fd >= 0) {
+        write(fd, line, n);
+        close(fd);
+    }
+    errno = saved;
 }
 
 __attribute__((weak)) void syslog(int priority, const char *fmt, ...)

@@ -43,7 +43,7 @@ void lapic_init(void)
 
     lapic = vmm_map_mmio(LAPIC_PHYS, PAGE_SIZE);
     if (x2apic)
-        return;     /* registers are MSRs now; we stay uniprocessor */
+        return;     /* MSR-based registers; stay uniprocessor. */
 
     wr(LAPIC_SVR, SVR_ENABLE | SPURIOUS_VEC);
     wr(LAPIC_LVT_LINT0, LVT_EXTINT);
