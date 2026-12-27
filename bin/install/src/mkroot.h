@@ -3,7 +3,9 @@
 
 #include <stdint.h>
 
-#define MKROOT_MAX_ACCOUNTS 4
+#define MKROOT_MAX_ACCOUNTS 8
+
+enum { MOTD_DEFAULT, MOTD_NONE, MOTD_CUSTOM };
 
 struct account {
     char     name[32];
@@ -11,6 +13,7 @@ struct account {
     uint32_t uid, gid;
     char     home[64];
     char     shell[32];
+    int      admin, audio;
 };
 
 /* System-wide settings the installer stores under /etc of the new system. */
@@ -22,6 +25,9 @@ struct sysconfig {
     int  net_static;     /* /etc/network  : "dhcp" or "static IP MASK GATEWAY DNS" */
     char ip[16], mask[16], gw[16], dns[16];
     char swap_partuuid[37]; /* /etc/swap    : "PARTUUID=<guid>" of the swap partition, if any */
+    int  motd_mode;
+    char motd[128];
+    char repo[192];
 };
 
 /*

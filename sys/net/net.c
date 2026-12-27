@@ -93,6 +93,8 @@ static void eth_send(const uint8_t *dst, uint16_t type, const void *pl, size_t l
         e1000_send(frame, len + sizeof(*e));
     else if (nic == 3)
         pcnet_send(frame, len + sizeof(*e));
+    else if (nic == 4)
+        tulip_send(frame, len + sizeof(*e));
     else
         vnet_send(frame, len + sizeof(*e));
 }
@@ -598,6 +600,8 @@ void net_poll(void)
         e1000_poll(rx_frame);
     else if (nic == 3)
         pcnet_poll(rx_frame);
+    else if (nic == 4)
+        tulip_poll(rx_frame);
     while (lo_n && budget--) {
         uint8_t *p = loq[lo_h].p;
         size_t len = loq[lo_h].len;
@@ -628,6 +632,9 @@ void net_init(void)
     } else if (pcnet_probe(mymac)) {
         nic = 3;
         kprintf("[ok] net: pcnet %x:%x:%x:%x:%x:%x\n", mymac[0], mymac[1], mymac[2], mymac[3], mymac[4], mymac[5]);
+    } else if (tulip_probe(mymac)) {
+        nic = 4;
+        kprintf("[ok] net: tulip %x:%x:%x:%x:%x:%x\n", mymac[0], mymac[1], mymac[2], mymac[3], mymac[4], mymac[5]);
     }
 }
 
@@ -644,7 +651,6 @@ int net_up(void)
         my_dns = 0x0A000203u;
     }
     configured = 1;
-    kprintf("net: ip %u.%u.%u.%u\n", my_ip >> 24, (my_ip >> 16) & 255, (my_ip >> 8) & 255, my_ip & 255);
     return 0;
 }
 
@@ -659,7 +665,6 @@ int net_set_static(uint32_t ip, uint32_t mask, uint32_t gw, uint32_t dns)
     my_gw = gw;
     my_dns = dns;
     configured = 1;
-    kprintf("net: static ip %u.%u.%u.%u\n", my_ip >> 24, (my_ip >> 16) & 255, (my_ip >> 8) & 255, my_ip & 255);
     return 0;
 }
 

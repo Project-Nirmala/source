@@ -53,19 +53,6 @@ static void status_line(char *line)
         status_cb(p, status_ctx);
 }
 
-void inst_set_packages(const char *meta, const char *repo_url)
-{
-    if (meta)
-        snprintf(pkg_meta, sizeof(pkg_meta), "%s", meta);
-    if (repo_url)
-        snprintf(pkg_repo, sizeof(pkg_repo), "%s", repo_url);
-}
-
-const char *inst_get_packages(void)
-{
-    return pkg_meta[0] ? pkg_meta : NULL;
-}
-
 /* The installer keeps hashes in /etc/shadow; an older repository's login cannot read them. */
 static int image_has_shadow(const char *path)
 {
@@ -432,21 +419,47 @@ static int put_file(struct fat32 *fs, const char *dest, const char *src_path)
     return r;
 }
 
-int inst_run(const char *name, const struct inst_layout *lay, const struct account *acc, unsigned nacc,
-             const struct sysconfig *cfg, inst_progress cb, void *ctx, char *err, size_t errsz)
+static size_t boot_entry(char *out, size_t size, const char *title, const char *guid, const char *args)
 {
-    char path[24], guid[37], conf[512];
+    return (size_t)snprintf(out, size,
+                            "\n/%s\n    protocol: limine\n    path: boot():/boot/nirmala\n"
+                            "    module_path: boot():/boot/initrd.tar\n    cmdline: root=PARTUUID=%s%s\n",
+                            title, guid, args);
+}
+
+static void boot_config(const struct inst_profile *prof, const char *guid, char *out, size_t size)
+{
+    char args[32] = "";
+    size_t n;
+
+    if (prof->maxcpus)
+        snprintf(args, sizeof(args), " maxcpus=%u", prof->maxcpus);
+    n = (size_t)snprintf(out, size, "timeout: %u\nserial: %s\n", prof->timeout, prof->serial ? "yes" : "no");
+    n += boot_entry(out + n, size - n, "NirmalaSYS", guid, args);
+    if (prof->recovery)
+        boot_entry(out + n, size - n, "NirmalaSYS (recovery)", guid, " nosmp fsck=repair");
+}
+
+int inst_run(const struct inst_profile *prof, const struct inst_layout *lay, inst_progress cb, void *ctx, char *err,
+             size_t errsz)
+{
+    char path[24], guid[37], conf[768];
     struct gpt_part p[3], *rp;
-    struct sysconfig local;
-    const struct sysconfig *scfg = cfg;
+    struct sysconfig local = prof->sys;
     struct fat32 *fs;
     unsigned np = 1;
     int fd, root = 0;
     const char *efi_src = "/usr/share/limine/BOOTX64.EFI", *kernel_src = "/dev/kernel", *initrd_src = "/dev/initrd";
 
-    if (cfg && inst_config_check(cfg, err, errsz) < 0)
+    if (inst_config_check(&prof->sys, err, errsz) < 0)
         return -1;
-    snprintf(path, sizeof(path), "/dev/%s", name);
+    pkg_meta[0] = 0;
+    pkg_repo[0] = 0;
+    if (prof->source == SOURCE_NETWORK) {
+        snprintf(pkg_meta, sizeof(pkg_meta), "%s %s", prof->base, prof->extra);
+        snprintf(pkg_repo, sizeof(pkg_repo), "%s", prof->sys.repo);
+    }
+    snprintf(path, sizeof(path), "/dev/%s", prof->disk);
     fd = open(path, O_RDWR);
     if (fd < 0) {
         snprintf(err, errsz, "Cannot open %s.", path);
@@ -483,12 +496,7 @@ int inst_run(const char *name, const struct inst_layout *lay, const struct accou
         p[np].first = lay->swap_first;
         p[np].last = lay->swap_first + lay->swap_sectors - 1;
         strcpy(p[np].name, "nirmala-swap");
-        if (cfg)
-            local = *cfg;
-        else
-            memset(&local, 0, sizeof(local));
         gpt_guid_format(p[np].guid, local.swap_partuuid);
-        scfg = &local;
         np++;
     }
     rp = &p[np];
@@ -515,9 +523,7 @@ int inst_run(const char *name, const struct inst_layout *lay, const struct accou
         goto fail;
     }
     gpt_guid_format(rp->guid, guid);
-    snprintf(conf, sizeof(conf),
-             "timeout: 3\nserial: yes\n\n/NirmalaSYS\n    protocol: limine\n    path: boot():/boot/nirmala\n"
-             "    module_path: boot():/boot/initrd.tar\n    cmdline: root=PARTUUID=%s\n", guid);
+    boot_config(prof, guid, conf, sizeof(conf));
 
     cb(3, ctx);
     if (put_file(fs, "/EFI/BOOT/BOOTX64.EFI", efi_src) < 0 ||
@@ -544,7 +550,7 @@ int inst_run(const char *name, const struct inst_layout *lay, const struct accou
     }
 
     cb(6, ctx);
-    if (mkroot(fd, rp->first, lay->root_sectors, acc, nacc, scfg) < 0) {
+    if (mkroot(fd, rp->first, lay->root_sectors, prof->acc, prof->nacc, &local) < 0) {
         zero_range(fd, rp->first, 1u << 20);
         snprintf(err, errsz, "Cannot create the root filesystem.");
         goto fail;

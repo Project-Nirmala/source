@@ -42,3 +42,6 @@ The glyph data in sys/dev/font8x16.c is derived from the koi8x16 font of the
 X.Org font-misc-cyrillic package, which is distributed with the statement
 "May be distributed and modified without restrictions." The data is converted
 by tools/gen_font.py; only ASCII 0x20-0x7E is used.
+
+DEC Tulip driver (sys/dev/tulip.c), based on OpenBSD dc(4)
+  This product includes software developed by Bill Paul.

@@ -6,20 +6,22 @@
 #include "engine.h"
 #include "ui.h"
 
-static int readline(char *buf, size_t size)
+static int readline(const char *prompt, char *buf, size_t size)
 {
     size_t n = 0;
     char c;
     long r = 1;
 
-    fflush(stdout);    /* show the prompt before waiting */
-    while (n + 1 < size && (r = read(0, &c, 1)) == 1 && c != '\n')
-        buf[n++] = c;
+    printf("%s", prompt);
+    fflush(stdout);
+    while ((r = read(0, &c, 1)) == 1 && c != '\n')
+        if (n + 1 < size)
+            buf[n++] = c;
     buf[n] = 0;
     return r <= 0 && n == 0 ? -1 : (int)n;
 }
 
-static int readsecret(char *buf, size_t size)
+static int readsecret(const char *prompt, char *buf, size_t size)
 {
     struct termios t, raw;
     int n;
@@ -28,106 +30,124 @@ static int readsecret(char *buf, size_t size)
     raw = t;
     raw.c_lflag &= ~(unsigned)ECHO;
     tcsetattr(0, TCSANOW, &raw);
-    n = readline(buf, size);
+    n = readline(prompt, buf, size);
     tcsetattr(0, TCSANOW, &t);
     printf("\n");
     return n;
 }
 
-static int ask_password(const char *who, char *out, size_t size)
+static void ask_password(struct account *a)
 {
-    char again[128];
-    int tries;
+    char pw[sizeof(a->password)], again[sizeof(a->password)];
 
-    for (tries = 0; tries < 3; tries++) {
-        printf("Password for %s: ", who);
-        if (readsecret(out, size) < 0)
-            return -1;
-        if (!out[0]) {
-            printf("The password cannot be empty.\n");
-            continue;
-        }
-        printf("Retype the password: ");
-        if (readsecret(again, sizeof(again)) < 0)
-            return -1;
-        if (!strcmp(out, again)) {
-            memset(again, 0, sizeof(again));
-            return 0;
-        }
-        printf("The passwords do not match.\n");
-    }
+    printf("Password for %s\n", a->name);
+    if (readsecret("  New password: ", pw, sizeof(pw)) > 0 && readsecret("  Retype: ", again, sizeof(again)) > 0 &&
+        !strcmp(pw, again))
+        snprintf(a->password, sizeof(a->password), "%s", pw);
+    else
+        printf("Password not changed (empty or not matching).\n");
+    memset(pw, 0, sizeof(pw));
     memset(again, 0, sizeof(again));
-    return -1;
 }
 
-static int collect_accounts(struct account *acc)
+static int ask_yes(const char *prompt, int def)
 {
-    char name[64];
-    int tries;
+    char b[8];
 
-    memset(acc, 0, sizeof(*acc) * MKROOT_MAX_ACCOUNTS);
-    snprintf(acc[0].name, sizeof(acc[0].name), "root");
-    snprintf(acc[0].home, sizeof(acc[0].home), "/root");
-    snprintf(acc[0].shell, sizeof(acc[0].shell), "/bin/oksh");
-    printf("\nSet up the administrator account.\n");
-    if (ask_password("root", acc[0].password, sizeof(acc[0].password)) < 0)
-        return -1;
+    if (readline(prompt, b, sizeof(b)) <= 0)
+        return def;
+    return b[0] == 'y' || b[0] == 'Y';
+}
 
-    for (tries = 0; tries < 3; tries++) {
-        printf("\nUsername for a regular account (leave empty to skip): ");
-        if (readline(name, sizeof(name)) < 0)
-            return -1;
-        if (!name[0])
-            return 1;
-        if (inst_valid_username(name))
-            break;
-        printf("Use 1-31 characters from a-z, 0-9, '_' and '-', starting with a letter or '_' (not \"root\").\n");
+static void pick_shell(struct account *a)
+{
+    char b[8];
+    int i;
+
+    for (i = 0; shell_choice(i); i++)
+        printf("  %d) %s\n", i + 1, shell_choice(i));
+    if (readline("Shell: ", b, sizeof(b)) <= 0)
+        return;
+    i = atoi(b) - 1;
+    if (i >= 0 && i < 2)
+        snprintf(a->shell, sizeof(a->shell), "%s", shell_choice(i));
+}
+
+static void users(struct inst_profile *p)
+{
+    char b[64];
+    unsigned i;
+    int n;
+
+    for (;;) {
+        printf("\nUsers\n");
+        for (i = 0; i < p->nacc; i++)
+            printf("  %u) %-12s %-10s %s%s%s\n", i + 1, p->acc[i].name, p->acc[i].shell,
+                   p->acc[i].password[0] ? "password set" : "NO PASSWORD", i && p->acc[i].admin ? ", admin" : "",
+                   i && p->acc[i].audio ? ", audio" : "");
+        if (readline("Number to edit, a = add, r = remove, Enter = back: ", b, sizeof(b)) <= 0)
+            return;
+        if (!strcmp(b, "a")) {
+            if (readline("Username: ", b, sizeof(b)) <= 0)
+                continue;
+            n = profile_add_user(p, b);
+            if (n < 0) {
+                printf("Invalid or duplicate name, or the user limit is reached.\n");
+                continue;
+            }
+            ask_password(&p->acc[n]);
+            p->acc[n].admin = ask_yes("Allow administration with doas? [Y/n] ", 1);
+            p->acc[n].audio = ask_yes("Allow audio access? [Y/n] ", 1);
+        } else if (!strcmp(b, "r")) {
+            if (readline("Remove which number? ", b, sizeof(b)) > 0 && atoi(b) > 1)
+                profile_remove_user(p, (unsigned)atoi(b) - 1);
+        } else if ((n = atoi(b) - 1) >= 0 && n < (int)p->nacc) {
+            ask_password(&p->acc[n]);
+            pick_shell(&p->acc[n]);
+            if (n) {
+                p->acc[n].admin = ask_yes("Allow administration with doas? [y/N] ", 0);
+                p->acc[n].audio = ask_yes("Allow audio access? [y/N] ", 0);
+            }
+        }
     }
-    if (tries == 3)
-        return -1;
-    snprintf(acc[1].name, sizeof(acc[1].name), "%s", name);
-    snprintf(acc[1].home, sizeof(acc[1].home), "/home/%s", name);
-    snprintf(acc[1].shell, sizeof(acc[1].shell), "/bin/oksh");
-    acc[1].uid = acc[1].gid = 1000;
-    if (ask_password(name, acc[1].password, sizeof(acc[1].password)) < 0)
-        return -1;
-    return 2;
 }
 
-static unsigned ask_mib(const char *prompt, unsigned def)
+static void edit(struct inst_profile *p, const struct field *f)
 {
-    char buf[32];
-    int tries;
+    struct inst_disk disks[INST_MAX_DISKS];
+    char b[256];
+    const char *c;
+    int i, n;
 
-    for (tries = 0; tries < 3; tries++) {
-        char *e;
-        unsigned long v;
-
-        printf("%s [%u]: ", prompt, def);
-        if (readline(buf, sizeof(buf)) < 0)
-            return def;
-        if (!buf[0])
-            return def;
-        v = strtoul(buf, &e, 10);
-        if (*e == 0 && v <= 0x7FFFFFFFul)
-            return (unsigned)v;
-        printf("Enter a whole number of MiB.\n");
+    printf("\n%s: %s\n", f->label, f->help);
+    if (f->kind == F_DISK) {
+        n = inst_list(disks, INST_MAX_DISKS);
+        for (i = 0; i < n; i++)
+            printf("  %d) %-8s %8lu MiB  %s%s\n", i + 1, disks[i].name, (unsigned long)disks[i].mib, disks[i].model,
+                   disks[i].busy ? "  (in use)" : "");
+        if (readline("Disk number: ", b, sizeof(b)) <= 0)
+            return;
+        i = atoi(b) - 1;
+        if (i >= 0 && i < n && !disks[i].busy)
+            snprintf(p->disk, sizeof(p->disk), "%s", disks[i].name);
+        else
+            printf("That disk cannot be used.\n");
+        return;
     }
-    return def;
-}
-
-static int valid_pkgs(const char *s)
-{
-    for (; *s; s++)
-        if (!((*s >= 'a' && *s <= 'z') || (*s >= '0' && *s <= '9') || strchr(" -_.@", *s)))
-            return 0;
-    return 1;
-}
-
-static const char *pkgs_join(const char *extra, char *out, size_t size)
-{
-    snprintf(out, size, "base %s", extra);
-    return out;
+    if (f->choice) {
+        for (n = 0; (c = f->choice(n)) != NULL; n++)
+            printf("  %d) %s\n", n + 1, c);
+        if (readline("Choice: ", b, sizeof(b)) <= 0)
+            return;
+        i = atoi(b) - 1;
+        if (i >= 0 && i < n)
+            field_set(p, f, f->choice(i));
+        return;
+    }
+    if (readline(f->kind == F_BOOL ? "yes or no: " : "New value (- to clear): ", b, sizeof(b)) <= 0)
+        return;
+    if (field_set(p, f, strcmp(b, "-") ? b : "") < 0)
+        printf("That value is not valid.\n");
 }
 
 static void status(const char *line, void *ctx)
@@ -143,97 +163,80 @@ static void progress(int step, void *ctx)
         printf("[%d/%d] %s\n", step + 1, INST_STEPS, inst_step_names[step]);
 }
 
-int ui_text_run(const char *target)
+static int perform(struct inst_profile *p)
 {
-    struct inst_disk disks[INST_MAX_DISKS];
-    struct account acc[MKROOT_MAX_ACCOUNTS];
     struct inst_layout lay;
-    struct sysconfig cfg;
-    char answer[64], choice[16], err[128], jbuf[260];
-    unsigned esp_mib = 0, swap_mib = 0, root_mib = 0;
-    int count, nacc, i, r;
+    char err[160];
 
-    printf("NirmalaSYS installer\n\n");
-    count = inst_list(disks, INST_MAX_DISKS);
-    if (count == 0) {
-        dprintf(2, "install: no disks found\n");
+    if (inst_plan_ex(p->disk, p->esp_mib, p->swap_mib, p->root_mib, &lay, err, sizeof(err)) < 0) {
+        dprintf(2, "install: %s\n", err);
         return 1;
     }
-    for (i = 0; i < count; i++)
-        printf("  %d) %-8s %8lu MiB  %s%s\n", i + 1, disks[i].name, (unsigned long)disks[i].mib, disks[i].model,
-               disks[i].busy ? "  (in use, cannot be installed to)" : "");
-    if (!target) {
-        printf("\nInstall to which disk (number or name)? ");
-        if (readline(answer, sizeof(answer)) < 0)
-            return 1;
-        if (answer[0] >= '1' && answer[0] <= '9' && atoi(answer) <= count)
-            snprintf(choice, sizeof(choice), "%s", disks[atoi(answer) - 1].name);
-        else
-            snprintf(choice, sizeof(choice), "%s", answer);
-        target = choice;
+    inst_set_status(status, NULL);
+    if (inst_run(p, &lay, progress, NULL, err, sizeof(err)) < 0) {
+        dprintf(2, "install: %s\n", err);
+        return 1;
     }
-    if (!inst_get_packages()) {
-        printf("\nInstall from\n  1) Network packages (pkg)\n  2) The live image\nChoice [1]: ");
-        if (readline(answer, sizeof(answer)) < 0)
-            return 1;
-        if (answer[0] != '2') {
-            char pk[240];
+    printf("\nInstallation finished.\nRemove the install media and boot this disk in UEFI mode.\n");
+    if (p->finish != FINISH_ASK) {
+        sync();
+        inst_power(p->finish == FINISH_POWEROFF);
+    }
+    return 0;
+}
 
-            printf("Extra packages to install (space separated, empty = none): ");
-            if (readline(pk, sizeof(pk)) < 0)
-                return 1;
-            if (!valid_pkgs(pk)) {
-                dprintf(2, "install: invalid package list\n");
-                return 1;
+int ui_run_unattended(struct inst_profile *p)
+{
+    char err[160];
+
+    if (profile_check(p, err, sizeof(err)) < 0) {
+        dprintf(2, "install: %s\n", err);
+        return 1;
+    }
+    return perform(p);
+}
+
+int ui_text_run(struct inst_profile *p)
+{
+    int map[64], i, s, n;
+    char b[160], v[256], err[160];
+
+    for (;;) {
+        printf("\nNirmalaSYS installer\n");
+        n = 0;
+        for (s = 0; s < SEC_COUNT; s++) {
+            if (s == SEC_USERS)
+                continue;
+            printf("\n %s\n", section_names[s]);
+            for (i = 0; i < nfields; i++) {
+                if (fields[i].section != s || field_hidden(p, &fields[i]))
+                    continue;
+                field_get(p, &fields[i], v, sizeof(v));
+                map[n++] = i;
+                printf("  %2d) %-18s %s\n", n, fields[i].label, v);
             }
-            inst_set_packages(pk[0] ? pkgs_join(pk, jbuf, sizeof(jbuf)) : "base", NULL);
+        }
+        printf("\n   u) Users (%u)   s) Save   l) Load   i) Install   q) Quit\n", p->nacc);
+        if (readline("> ", b, sizeof(b)) < 0 || !strcmp(b, "q"))
+            return 1;
+        if (!strcmp(b, "u")) {
+            users(p);
+        } else if (!strcmp(b, "s")) {
+            if (readline("Save to: ", b, sizeof(b)) > 0)
+                printf(profile_save(p, b) < 0 ? "Cannot save.\n" : "Saved. Passwords are not stored.\n");
+        } else if (!strcmp(b, "l")) {
+            if (readline("Load from: ", b, sizeof(b)) > 0 && profile_load(p, b, err, sizeof(err)) < 0)
+                printf("%s\n", err);
+        } else if (!strcmp(b, "i")) {
+            if (profile_check(p, err, sizeof(err)) < 0) {
+                printf("\nCannot install: %s\n", err);
+                continue;
+            }
+            printf("\nAll data on %s will be erased. ", p->disk);
+            if (readline("Type yes to continue: ", b, sizeof(b)) >= 0 && !strcmp(b, "yes"))
+                return perform(p);
+        } else if ((i = atoi(b) - 1) >= 0 && i < n) {
+            edit(p, &fields[map[i]]);
         }
     }
-    printf("\nPartitioning\n  1) Automatic (%u MiB boot, the rest root, no swap)\n  2) Manual (choose sizes, optional swap)\n"
-           "Choice [1]: ", INST_ESP_MIB);
-    if (readline(answer, sizeof(answer)) < 0)
-        return 1;
-    if (answer[0] == '2') {
-        esp_mib = ask_mib("Boot (EFI) partition size in MiB", INST_ESP_MIB);
-        swap_mib = ask_mib("Swap partition size in MiB (0 = none)", 0);
-        root_mib = ask_mib("Root partition size in MiB (0 = use the rest of the disk)", 0);
-    }
-    if (inst_plan_ex(target, esp_mib, swap_mib, root_mib, &lay, err, sizeof(err)) < 0) {
-        dprintf(2, "install: %s\n", err);
-        return 1;
-    }
-
-    nacc = collect_accounts(acc);
-    if (nacc < 0) {
-        dprintf(2, "install: account setup failed\n");
-        memset(acc, 0, sizeof(acc));
-        return 1;
-    }
-
-    printf("\nInstallation summary\n"
-           "  Disk:         %s (%lu MiB, GPT)\n"
-           "  Partition 1:  EFI System, %lu MiB, FAT32 (boot loader, kernel)\n",
-           target, (unsigned long)(lay.total / 2048), (unsigned long)(lay.esp_sectors / 2048));
-    if (lay.swap_sectors)
-        printf("  Partition 2:  nirmala-swap, %lu MiB, swap\n", (unsigned long)(lay.swap_sectors / 2048));
-    printf("  Partition %d:  nirmala-root, %lu MiB, lemonfs (/)\n", lay.swap_sectors ? 3 : 2,
-           (unsigned long)(lay.root_sectors / 2048));
-    printf("  Accounts:     %s%s%s\n", acc[0].name, nacc > 1 ? ", " : "", nacc > 1 ? acc[1].name : "");
-    printf("\nAll data on %s will be erased. Type yes to continue: ", target);
-    if (readline(answer, sizeof(answer)) < 0 || strcmp(answer, "yes")) {
-        printf("Cancelled.\n");
-        memset(acc, 0, sizeof(acc));
-        return 1;
-    }
-    inst_config_defaults(&cfg);
-    inst_set_status(status, NULL);
-    r = inst_run(target, &lay, acc, (unsigned)nacc, &cfg, progress, NULL, err, sizeof(err));
-    memset(acc, 0, sizeof(acc));
-    if (r < 0) {
-        dprintf(2, "install: %s\n", err);
-        return 1;
-    }
-    printf("\nInstallation finished.\n"
-           "Shut down, remove the install media and boot this disk in UEFI mode.\n");
-    return 0;
 }

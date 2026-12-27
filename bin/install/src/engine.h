@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "mkroot.h"
+#include "profile.h"
 
 #define INST_MAX_DISKS 16
 #define INST_NAME_MAX 16
@@ -45,9 +46,6 @@ int  inst_config_check(const struct sysconfig *cfg, char *err, size_t errsz);
 /* off=0: restart, off=1: power off. Needs root; only returns on failure. */
 int  inst_power(int off);
 
-/* Install from network packages (a nirpkg meta package such as "base") instead of the live image. */
-void inst_set_packages(const char *meta, const char *repo_url);
-const char *inst_get_packages(void);
 void inst_set_status(inst_status cb, void *ctx);
 
 int inst_check_system(void);
@@ -57,7 +55,7 @@ int inst_plan(const char *name, struct inst_layout *lay, char *err, size_t errsz
 /* Sizes in MiB. esp_mib 0 = default, swap_mib 0 = no swap, root_mib 0 = all remaining space. */
 int inst_plan_ex(const char *name, unsigned esp_mib, unsigned swap_mib, unsigned root_mib, struct inst_layout *lay,
                  char *err, size_t errsz);
-int inst_run(const char *name, const struct inst_layout *lay, const struct account *acc, unsigned nacc,
-             const struct sysconfig *cfg, inst_progress cb, void *ctx, char *err, size_t errsz);
+int inst_run(const struct inst_profile *prof, const struct inst_layout *lay, inst_progress cb, void *ctx, char *err,
+             size_t errsz);
 
 #endif

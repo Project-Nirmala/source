@@ -59,10 +59,12 @@ int main(void)
     strcpy(acc[0].name, "root"); strcpy(acc[0].password, "rootpw"); strcpy(acc[0].home, "/root"); strcpy(acc[0].shell, "/bin/sh");
     strcpy(acc[1].name, "alice"); strcpy(acc[1].password, "s3cret pass"); strcpy(acc[1].home, "/home/alice");
     strcpy(acc[1].shell, "/bin/sh"); acc[1].uid = acc[1].gid = 1000;
+    acc[1].admin = acc[1].audio = 1;
     memset(&cfg, 0, sizeof(cfg));
     strcpy(cfg.keymap, "dvorak"); strcpy(cfg.locale, "id_ID.UTF-8"); strcpy(cfg.timezone, "Asia/Makassar");
     strcpy(cfg.hostname, "bali1"); cfg.net_static = 1;
     strcpy(cfg.ip, "10.0.2.50"); strcpy(cfg.mask, "255.255.255.0"); strcpy(cfg.gw, "10.0.2.2"); strcpy(cfg.dns, "10.0.2.3");
+    cfg.motd_mode = MOTD_CUSTOM; strcpy(cfg.motd, "hello"); strcpy(cfg.repo, "https://example.org/APPINDEX");
     CHECK(mkroot(fd, first, nsect, acc, 2, &cfg) == 0);
 
     f.fd = fd; f.base = first * 512;
@@ -87,6 +89,21 @@ int main(void)
             memset(got, 0, sizeof(got));
             n = lemon_read(&l, ino, 0, got, sizeof(got) - 1);
             CHECK(n == (long)strlen(want[k]) && !strcmp(got, want[k]));
+        }
+    }
+    {
+        static const char *const names[] = { "group", "hosts", "motd", "nirpkg.conf", "doas.conf" };
+        static const char *const want[] = { "audio:x:63:alice\n", "127.0.0.1 localhost bali1\n", "hello\n",
+                                            "APPINDEX_URL:=https://example.org/APPINDEX", "permit alice\n" };
+        unsigned k;
+
+        for (k = 0; k < 5; k++) {
+            char got[256];
+
+            CHECK(lemon_dir_lookup(&l, etc, names[k], &ino, NULL) == 0);
+            memset(got, 0, sizeof(got));
+            CHECK(lemon_read(&l, ino, 0, got, sizeof(got) - 1) > 0);
+            CHECK(strstr(got, want[k]));
         }
     }
     CHECK(lemon_dir_lookup(&l, etc, "passwd", &ino, NULL) == 0);

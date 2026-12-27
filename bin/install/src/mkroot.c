@@ -265,6 +265,39 @@ static int write_settings(struct lemon *l, const struct sysconfig *c)
     return write_line(l, "network", net);
 }
 
+static int write_extras(struct lemon *l, const struct account *acc, unsigned nacc, const struct sysconfig *c)
+{
+    char group[1024], text[256];
+    size_t n;
+    unsigned i;
+    int first = 1;
+
+    n = (size_t)snprintf(group, sizeof(group), "root:x:0:\nsshd:x:74:\naudio:x:63:");
+    for (i = 1; i < nacc; i++)
+        if (acc[i].audio) {
+            n += (size_t)snprintf(group + n, sizeof(group) - n, "%s%s", first ? "" : ",", acc[i].name);
+            first = 0;
+        }
+    n += (size_t)snprintf(group + n, sizeof(group) - n, "\n");
+    for (i = 1; i < nacc; i++)
+        n += (size_t)snprintf(group + n, sizeof(group) - n, "%s:x:%u:\n", acc[i].name, (unsigned)acc[i].gid);
+    if (write_file(l, "/etc", "group", 0644, group, n) < 0)
+        return -1;
+    if (!c)
+        return 0;
+    if (c->hostname[0]) {
+        n = (size_t)snprintf(text, sizeof(text), "127.0.0.1 localhost %s\n", c->hostname);
+        if (write_file(l, "/etc", "hosts", 0644, text, n) < 0)
+            return -1;
+    }
+    if (c->repo[0]) {
+        n = (size_t)snprintf(text, sizeof(text), ": ${APPINDEX_URL:=%s}\n", c->repo);
+        if (n >= sizeof(text) || write_file(l, "/etc", "nirpkg.conf", 0644, text, n) < 0)
+            return -1;
+    }
+    return 0;
+}
+
 static const char sshd_account[] = "sshd:x:*:74:74:/var/empty:/bin/false\n";
 
 static const char installed_motd[] =
@@ -284,7 +317,7 @@ int mkroot(int fd, uint64_t first, uint64_t nsect, const struct account *acc, un
     struct udev *u = calloc(1, sizeof(*u));
     struct blkdev dev;
     struct lemon l;
-    char db[1024], shadow[1024], doas[512] = "permit nopass root\n";
+    char db[2048], shadow[2048], doas[512] = "permit nopass root\n";
     size_t dblen = 0, shlen = 0, dlen = strlen(doas);
     uint8_t *seen;
     uint32_t nblocks = (uint32_t)(nsect / (LEMON_BSIZE / 512)), ninodes;
@@ -334,8 +367,8 @@ int mkroot(int fd, uint64_t first, uint64_t nsect, const struct account *acc, un
         }
         dblen += (size_t)n;
         shlen += strlen(shadow + shlen);
-        /* users other than root may use doas with their own password */
-        if (acc[i].uid != 0)
+        /* administrators may use doas with their own password */
+        if (acc[i].uid != 0 && acc[i].admin)
             dlen += (size_t)snprintf(doas + dlen, sizeof(doas) - dlen, "permit %s\n", acc[i].name);
         if (strcmp(acc[i].home, "/root") && make_dir(&l, acc[i].home, 0700, acc[i].uid, acc[i].gid) < 0) {
             dprintf(2, "install: cannot create %s\n", acc[i].home);
@@ -354,8 +387,24 @@ int mkroot(int fd, uint64_t first, uint64_t nsect, const struct account *acc, un
         dprintf(2, "install: cannot write /etc/passwd\n");
         goto out;
     }
-    if (write_file(&l, "/etc", "motd", 0644, installed_motd, sizeof(installed_motd) - 1) < 0) {
-        dprintf(2, "install: cannot write /etc/motd\n");
+    {
+        const void *motd = installed_motd;
+        size_t mlen = sizeof(installed_motd) - 1;
+        char custom[sizeof(cfg->motd) + 2];
+
+        if (cfg && cfg->motd_mode == MOTD_NONE) {
+            mlen = 0;
+        } else if (cfg && cfg->motd_mode == MOTD_CUSTOM) {
+            mlen = (size_t)snprintf(custom, sizeof(custom), "%s\n", cfg->motd);
+            motd = custom;
+        }
+        if (write_file(&l, "/etc", "motd", 0644, motd, mlen) < 0) {
+            dprintf(2, "install: cannot write /etc/motd\n");
+            goto out;
+        }
+    }
+    if (write_extras(&l, acc, nacc, cfg) < 0) {
+        dprintf(2, "install: cannot write the group, hosts or repository files\n");
         goto out;
     }
     if (cfg && write_settings(&l, cfg) < 0) {
