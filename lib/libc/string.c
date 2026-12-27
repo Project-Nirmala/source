@@ -3,12 +3,10 @@
 
 void *memcpy(void *d, const void *s, size_t n)
 {
-    unsigned char *dp = d;
-    const unsigned char *sp = s;
+    void *r = d;
 
-    while (n--)
-        *dp++ = *sp++;
-    return d;
+    __asm__ volatile("rep movsb" : "+D"(d), "+S"(s), "+c"(n) : : "memory");
+    return r;
 }
 
 void *memmove(void *d, const void *s, size_t n)
@@ -17,8 +15,7 @@ void *memmove(void *d, const void *s, size_t n)
     const unsigned char *sp = s;
 
     if (dp < sp) {
-        while (n--)
-            *dp++ = *sp++;
+        memcpy(d, s, n);
     } else {
         dp += n;
         sp += n;

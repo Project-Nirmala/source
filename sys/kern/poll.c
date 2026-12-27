@@ -17,6 +17,20 @@ struct upollfd {
     int16_t revents;
 };
 
+/* Only network sockets depend on net_poll() to make progress. */
+static int poll_wants_net(const struct upollfd *p, uint64_t n)
+{
+    uint64_t i;
+
+    for (i = 0; i < n; i++) {
+        struct file *f = p[i].fd < 0 ? NULL : fd_get(p[i].fd);
+
+        if (f && sock_is_inet(f->vn))
+            return 1;
+    }
+    return 0;
+}
+
 static int poll_scan(struct upollfd *p, uint64_t n)
 {
     uint64_t i;
@@ -51,7 +65,7 @@ long sys_poll(uint64_t fds_uva, uint64_t nfds, int timeout)
 {
     struct upollfd *p;
     uint64_t deadline = 0;
-    int ready = 0, k;
+    int ready = 0, k, spin;
     long r;
 
     if (nfds > POLL_MAX)
@@ -65,8 +79,13 @@ long sys_poll(uint64_t fds_uva, uint64_t nfds, int timeout)
     }
     if (timeout > 0)
         deadline = pit_ticks() + ((uint64_t)timeout * pit_hz() + 999) / 1000;
+    /*
+     * We hold the big kernel lock with interrupts off, so spinning cannot
+     * make a pipe, tty or unix socket ready. It only stalls the other CPUs.
+     */
+    spin = timeout != 0 && poll_wants_net(p, nfds) ? POLL_SPIN : 1;
     for (;;) {
-        for (k = 0; k < POLL_SPIN; k++) {
+        for (k = 0; k < spin; k++) {
             net_poll();
             ready = poll_scan(p, nfds);
             if (ready)

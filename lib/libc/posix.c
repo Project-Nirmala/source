@@ -209,11 +209,20 @@ int mkfifo(const char *path, mode_t mode)
     return mknod(path, (mode & 07777) | S_IFIFO, 0);
 }
 
+const char *__atpath(int dirfd, const char *path, char *out, size_t n);
+
 int fchmodat(int dirfd, const char *path, mode_t mode, int flags)
 {
-    (void)dirfd;
-    (void)flags;
-    return chmod(path, mode);
+    char buf[1024];
+    const char *p = __atpath(dirfd, path, buf, sizeof(buf));
+    struct stat st;
+
+    if (!p)
+        return -1;
+    /* a symlink has no mode of its own to change: leave its target alone */
+    if ((flags & AT_SYMLINK_NOFOLLOW) && lstat(p, &st) == 0 && S_ISLNK(st.st_mode))
+        return 0;
+    return chmod(p, mode);
 }
 
 

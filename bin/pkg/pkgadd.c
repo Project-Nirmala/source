@@ -91,7 +91,7 @@ add_one(const char *artifact, int force)
 	stage = xasprintf("%s/add.%s.%ld", tmpbase, pkg, (long)getpid());
 	rm_rf(stage);
 	mkdir_p(stage);
-	if (run_sh("gzip -dc \"$1\" 2>/dev/null | tar -x -C \"$2\" -f - 2>/dev/null", artifact, stage, ""))
+	if (run_sh("gzip -dc \"$1\" 2>/dev/null | tar -x -p -C \"$2\" -f - 2>/dev/null", artifact, stage, ""))
 		die("cannot unpack %s", artifact);
 	list_manifest(stage, &fresh);
 	if (!fresh.n)
@@ -124,7 +124,7 @@ add_one(const char *artifact, int force)
 		die("refusing to install %s (use -f to override)", pkg);
 	mkdir_p(*root ? root : "/");
 	errf = xasprintf("%s.err", stage);
-	run_sh("tar -c -C \"$1\" -f - . | tar -x -C \"$2\" -f - 2>\"$3\"", stage, *root ? root : "/", errf);
+	run_sh("tar -c -C \"$1\" -f - . | tar -x -p -C \"$2\" -f - 2>\"$3\"", stage, *root ? root : "/", errf);
 	if ((err = slurp(errf))) {
 		char *line, *save = NULL;
 

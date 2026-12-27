@@ -24,6 +24,7 @@
 #include "scrnintstr.h"
 #include "servermd.h"
 #include "fb.h"
+#include "shadow.h"
 #include "colormapst.h"
 #include "gcstruct.h"
 #include "input.h"
@@ -69,6 +70,8 @@ static const char *mouse_path = "/dev/mouse";
 static int fb_fd = -1;
 static unsigned char *fb_mem;
 static size_t fb_len;
+static unsigned char *shadow_mem;
+static CreateScreenResourcesProcPtr saved_create_resources;
 static struct nfb_var fbv;
 static struct nfb_fix fbf;
 static CloseScreenProcPtr saved_close_screen;
@@ -93,14 +96,51 @@ static miPointerScreenFuncRec nirPointerCursorFuncs = {
     miPointerWarpCursor
 };
 
+static void
+nirShadowUpdate(ScreenPtr pScreen, shadowBufPtr pBuf)
+{
+    RegionPtr damage = DamageRegion(pBuf->pDamage);
+    BoxPtr box = RegionRects(damage);
+    int count = RegionNumRects(damage);
+    size_t stride = (size_t) fbv.xres * 4;
+
+    while (count--) {
+        size_t left = (size_t) box->x1 * 4;
+        size_t width = (size_t) (box->x2 - box->x1) * 4;
+        int y;
+
+        for (y = box->y1; y < box->y2; y++)
+            memcpy(fb_mem + y * (size_t) fbf.line_length + left,
+                   shadow_mem + y * stride + left, width);
+        box++;
+    }
+}
+
+static Bool
+nirCreateScreenResources(ScreenPtr pScreen)
+{
+    Bool ok;
+
+    pScreen->CreateScreenResources = saved_create_resources;
+    ok = pScreen->CreateScreenResources(pScreen);
+    pScreen->CreateScreenResources = nirCreateScreenResources;
+    return ok && shadowAdd(pScreen, pScreen->GetScreenPixmap(pScreen),
+                           nirShadowUpdate, NULL, 0, NULL);
+}
+
 static Bool
 nirCloseScreen(ScreenPtr pScreen)
 {
+    Bool ok;
+
     pScreen->CloseScreen = saved_close_screen;
     if (pScreen->devPrivate)
         (*pScreen->DestroyPixmap) (pScreen->devPrivate);
     pScreen->devPrivate = NULL;
-    return pScreen->CloseScreen(pScreen);
+    ok = pScreen->CloseScreen(pScreen);
+    free(shadow_mem);
+    shadow_mem = NULL;
+    return ok;
 }
 
 static Bool
@@ -147,15 +187,24 @@ nirScreenInit(ScreenPtr pScreen, int argc, char **argv)
     gmask = ((1UL << fbv.green.length) - 1) << fbv.green.offset;
     bmask = ((1UL << fbv.blue.length) - 1) << fbv.blue.offset;
 
+    shadow_mem = calloc((size_t) fbv.xres * fbv.yres, 4);
+    if (!shadow_mem)
+        return FALSE;
+
     miSetVisualTypesAndMasks(24, ((1 << TrueColor) | (1 << DirectColor)),
                              8, TrueColor, rmask, gmask, bmask);
     miSetPixmapDepths();
 
-    if (!fbScreenInit(pScreen, fb_mem, fbv.xres, fbv.yres, dpi, dpi,
-                      fbf.line_length / 4, 32))
+    if (!fbScreenInit(pScreen, shadow_mem, fbv.xres, fbv.yres, dpi, dpi,
+                      fbv.xres, 32))
         return FALSE;
     if (!noRenderExtension)
         fbPictureInit(pScreen, 0, 0);
+
+    if (!shadowSetup(pScreen))
+        return FALSE;
+    saved_create_resources = pScreen->CreateScreenResources;
+    pScreen->CreateScreenResources = nirCreateScreenResources;
 
     miDCInitialize(pScreen, &nirPointerCursorFuncs);
 

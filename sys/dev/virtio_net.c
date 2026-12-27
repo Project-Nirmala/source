@@ -160,7 +160,6 @@ void vnet_poll(void (*rx)(const uint8_t *, size_t))
 {
     if (!ready)
         return;
-    (void)inb((uint16_t)(io + REG_ISR));
     while (rxq.used[1] != rxq.last_used) {
         uint8_t *e = (uint8_t *)rxq.used + 4 + 8u * (rxq.last_used % rxq.qsz);
         uint32_t id = *(volatile uint32_t *)e, len = *(volatile uint32_t *)(e + 4);

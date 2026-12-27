@@ -176,7 +176,6 @@ void e1000_poll(void (*rx)(const uint8_t *, size_t))
 {
     if (!ready)
         return;
-    (void)rd(REG_ICR);
     while (rxr[rx_cur].status & 1) {
         unsigned len = rxr[rx_cur].len;
 

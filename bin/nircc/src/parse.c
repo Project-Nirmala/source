@@ -3794,7 +3794,7 @@ static struct node *function(struct type *ft, char *name, int line)
 	fn = new_node(N_FUNC, line);
 	fn->name = name;
 	fn->ty = ret;
-	fn->op = cur_static;
+	fn->op = cur_static || find_func(name)->is_static;
 	cur_fn = name;
 	ref_from = find_func(name);
 	gsave = syms;

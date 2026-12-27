@@ -246,7 +246,7 @@ cmd_image(int argc, char **argv)
 		meta = slurp(xasprintf("%s.meta", art));
 		rm_rf(stage);
 		mkdir_p(stage);
-		if (run_sh("gzip -dc \"$1\" | tar -x -C \"$2\" -f - 2>/dev/null; cd \"$2\" && tar -c -f - . | tar -x -C \"$3\" -f - 2>/dev/null; :",
+		if (run_sh("gzip -dc \"$1\" | tar -x -p -C \"$2\" -f - 2>/dev/null; cd \"$2\" && tar -c -f - . | tar -x -p -C \"$3\" -f - 2>/dev/null; :",
 			   art, stage, tree))
 			die("cannot unpack %s", art);
 		list_manifest(stage, &files);

@@ -66,6 +66,8 @@ void    *vmm_map_mmio(uint64_t pa, size_t len);
 void    *vmm_map_mmio_wc(uint64_t pa, size_t len);
 
 void  kheap_init(void);
+/* A heap bounce buffer (up to 16 KiB) for large transfers, else the stack one. */
+void *io_buf(void *small, size_t small_len, uint64_t want, size_t *cap);
 void *kmalloc(size_t n);
 void *kzalloc(size_t n);
 void  kfree(void *p);

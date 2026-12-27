@@ -98,6 +98,11 @@ static const struct vnops sock_ops = {
     .setfl = sk_setfl,
 };
 
+int sock_is_inet(const struct vnode *vn)
+{
+    return vn && vn->ops && vn->ops->poll == sk_poll;
+}
+
 static struct sock *get_sock(uint64_t fd)
 {
     struct file *f = fd_get((int)fd);

@@ -265,6 +265,8 @@ static int write_settings(struct lemon *l, const struct sysconfig *c)
     return write_line(l, "network", net);
 }
 
+static const char sshd_account[] = "sshd:x:*:74:74:/var/empty:/bin/false\n";
+
 static const char installed_motd[] =
     " o  .-\"\"\"\"-.\n"
     "  o/        \\      NirmalaSYS x86_64\n"
@@ -340,6 +342,12 @@ int mkroot(int fd, uint64_t first, uint64_t nsect, const struct account *acc, un
             goto out;
         }
     }
+    if (sizeof(db) - dblen <= strlen(sshd_account)) {
+        dprintf(2, "install: too many accounts for /etc/passwd\n");
+        goto out;
+    }
+    memcpy(db + dblen, sshd_account, strlen(sshd_account));
+    dblen += strlen(sshd_account);
     if (write_file(&l, "/etc", "passwd", 0644, db, dblen) < 0 ||
         write_file(&l, "/etc", "shadow", 0600, shadow, shlen) < 0 ||
         write_file(&l, "/etc", "doas.conf", 0600, doas, dlen) < 0) {

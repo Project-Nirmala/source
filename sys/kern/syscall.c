@@ -99,8 +99,10 @@ static long copy_strv(uint64_t uva, char ***out)
 static long sys_write(uint64_t fd, uint64_t buf, uint64_t count)
 {
     struct file *f = fd_get((int)fd);
-    char tmp[IO_CHUNK];
+    char small[IO_CHUNK], *tmp;
+    size_t cap;
     uint64_t done = 0;
+    long err = 0;
 
     if (!f)
         return -EBADF;
@@ -108,48 +110,65 @@ static long sys_write(uint64_t fd, uint64_t buf, uint64_t count)
         return -EBADF;
     if ((f->flags & O_APPEND) && f->vn->type == VREG)
         f->off = f->vn->size;
+    tmp = io_buf(small, sizeof(small), count, &cap);
     while (done < count) {
-        size_t n = count - done < sizeof(tmp) ? count - done : sizeof(tmp);
+        size_t n = count - done < cap ? count - done : cap;
         long r = copy_from_user(tmp, buf + done, n);
 
         if (r == 0)
             r = vnode_write(f->vn, f->off, tmp, n);
         if (r < 0)
-            return done ? (long)done : r;
+        {
+            err = r;
+            break;
+        }
         f->off += (uint64_t)r;
         done += (uint64_t)r;
         if ((size_t)r < n)
             break;
     }
-    return (long)done;
+    if (tmp != small)
+        kfree(tmp);
+    return done ? (long)done : err;
 }
 
 static long sys_read(uint64_t fd, uint64_t buf, uint64_t count)
 {
     struct file *f = fd_get((int)fd);
-    char tmp[IO_CHUNK];
+    char small[IO_CHUNK], *tmp;
+    size_t cap;
     uint64_t done = 0;
+    long err = 0;
 
     if (!f)
         return -EBADF;
     if ((f->flags & O_ACCMODE) == O_WRONLY)
         return -EBADF;
+    tmp = io_buf(small, sizeof(small), count, &cap);
     while (done < count) {
-        size_t n = count - done < sizeof(tmp) ? count - done : sizeof(tmp);
+        size_t n = count - done < cap ? count - done : cap;
         long r = vnode_read(f->vn, f->off, tmp, n);
 
         if (r < 0)
-            return done ? (long)done : r;
+        {
+            err = r;
+            break;
+        }
         if (r == 0)
             break;
         if (copy_to_user(buf + done, tmp, (size_t)r) < 0)
-            return done ? (long)done : -EFAULT;
+        {
+            err = -EFAULT;
+            break;
+        }
         f->off += (uint64_t)r;
         done += (uint64_t)r;
         if ((size_t)r < n || f->vn->type == VCHR || f->vn->type == VPIPE)
             break;
     }
-    return (long)done;
+    if (tmp != small)
+        kfree(tmp);
+    return done ? (long)done : err;
 }
 
 static long sys_prw(uint64_t fd, uint64_t buf, uint64_t count, int64_t off, int wr)
@@ -845,6 +864,8 @@ static long put_stat(struct vnode *vn, uint64_t st_uva)
     st.st_rdev = vn->rdev;
     st.st_nlink = vn->nlink ? vn->nlink : 1;
     st.st_mode = mode;
+    st.st_uid = vn->uid;
+    st.st_gid = vn->gid;
     st.st_size = (int64_t)vn->size;
     st.st_blksize = 4096;
     st.st_blocks = (int64_t)((vn->size + 511) / 512);
@@ -1092,7 +1113,7 @@ static long sys_clock_settime(uint64_t clk, uint64_t ts_uva)
     return 0;
 }
 
-static long sys_chown_path(uint64_t path_uva, int64_t uid, int64_t gid)
+static long sys_chown_path(uint64_t path_uva, int64_t uid, int64_t gid, int follow)
 {
     char path[PATH_MAX];
     struct vnode *vn;
@@ -1100,7 +1121,8 @@ static long sys_chown_path(uint64_t path_uva, int64_t uid, int64_t gid)
 
     if (r < 0)
         return r;
-    r = vfs_lookup(path, curproc->cwd, &vn);
+    r = follow ? vfs_lookup(path, curproc->cwd, &vn)
+               : vfs_lookup_nofollow(path, curproc->cwd, &vn);
     return r < 0 ? r : vfs_chattr(vn, -1, uid, gid);
 }
 
@@ -1299,8 +1321,8 @@ void syscall_dispatch(struct trapframe *tf)
         r = ff ? vfs_chattr(ff->vn, (int32_t)(tf->rsi & 07777), -1, -1) : -EBADF;
         break;
     }
-    case SYS_chown:
-    case SYS_lchown:      r = sys_chown_path(tf->rdi, (int32_t)tf->rsi, (int32_t)tf->rdx); break;
+    case SYS_chown:       r = sys_chown_path(tf->rdi, (int32_t)tf->rsi, (int32_t)tf->rdx, 1); break;
+    case SYS_lchown:      r = sys_chown_path(tf->rdi, (int32_t)tf->rsi, (int32_t)tf->rdx, 0); break;
     case SYS_fchown: {
         struct file *ff = fd_get((int)tf->rdi);
 

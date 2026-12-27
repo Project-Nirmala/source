@@ -1,6 +1,6 @@
 pkgname=links
 pkgver=2.8
-pkgrel=4
+pkgrel=5
 pkgdesc="Links, web browser accessible from terminal"
 depends="devel zlib bzip2 bearssl"
 source="https://github.com/wcizmowski/links/archive/fc907dd7d0af86aaa9952e5e5f650f78bdf9e9c1.tar.gz"
@@ -29,7 +29,6 @@ build() {
     cat > config.h << 'EOF'
 #define PACKAGE "links"
 #define VERSION "2.8"
-#define HAVE_TYPEOF 1
 #define HAVE_STDLIB_H_X 1
 #define HAVE_SOCKLEN_T 1
 #define HAVE_VOLATILE 1
@@ -39,6 +38,7 @@ build() {
 #define HAVE_SIGSETJMP 1
 #define HAVE_POW 1
 #define HAVE_GETADDRINFO 1
+#define HAVE_FREEADDRINFO 1
 #define SUPPORT_IPV6 1
 #define DEBUGLEVEL 0
 #define HAVE_ZLIB_H 1

@@ -130,3 +130,12 @@ void kfree(void *p)
     nx = next_of(b);
     if (nx) nx->prev_size = b->size;
 }
+
+void *io_buf(void *small, size_t small_len, uint64_t want, size_t *cap)
+{
+    size_t n = want < 16384 ? (size_t)want : 16384;
+    void *p = n > small_len ? kmalloc(n) : NULL;
+
+    *cap = p ? n : small_len;
+    return p ? p : small;
+}

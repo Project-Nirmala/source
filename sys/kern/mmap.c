@@ -3,6 +3,7 @@
 #include <kern.h>
 #include <file.h>
 #include <vfs.h>
+#include <sys/fcntl.h>
 #include <sys/errno.h>
 
 #define PROT_READ_BIT  1
@@ -58,6 +59,9 @@ long sys_mmap(uint64_t addr, uint64_t len, uint64_t prot, uint64_t flags, uint64
             devmap = 1;
         else if (f->vn->type != VREG)
             return -ENODEV;
+        /* a mapping reads the file, so the descriptor must be readable */
+        if ((f->flags & O_ACCMODE) == O_WRONLY)
+            return -EACCES;
         if (!devmap && (flags & MAP_SHARED_BIT) && (prot & PROT_WRITE_BIT))
             return -ENOSYS;
     }

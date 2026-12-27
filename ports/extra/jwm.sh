@@ -19,6 +19,7 @@ build() {
 #define SYSTEM_CONFIG "/etc/system.jwmrc"
 #define USE_SHAPE 1
 #define USE_XINERAMA 1
+#define USE_XBM 1
 EOT
     sed "/^ *tzset();$/d" timing.c > timing.c.new
     mv timing.c.new timing.c

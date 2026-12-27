@@ -166,9 +166,9 @@ struct proc *proc_create_exec(const char *path, char *const argv[], char *const 
     if (slot < 0)
         return NULL;
     p = kzalloc(sizeof(*p));
-    p->cmask = 022;
     if (!p)
         return NULL;
+    p->cmask = 022;
 
     r = exec_prepare(path, vfs_root(), argv, envp, &img);
     if (r < 0) {

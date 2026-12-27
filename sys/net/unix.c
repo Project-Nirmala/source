@@ -9,7 +9,7 @@
 #include <sys/fcntl.h>
 #include <sys/termios.h>
 
-#define UBUF      16384
+#define UBUF      65536
 #define UBACKLOG  16
 #define UPATH     108
 #define UMAXLIST  32
@@ -71,6 +71,7 @@ static long u_pull(struct vnode *vn, void *buf, size_t n)
     struct usock *s = vn->priv;
     uint8_t *out = buf;
     size_t got = 0;
+    int i;
 
     if (s->state == U_LISTEN)
         return -EINVAL;
@@ -89,11 +90,26 @@ static long u_pull(struct vnode *vn, void *buf, size_t n)
             return -EINTR;
         proc_wait_on(s);
     }
+    /* never read past the next batch of passed descriptors */
+    for (i = 1; i < s->nfds; i++) {
+        if (s->fdat[i] > s->fdat[0]) {
+            if (s->fdat[i] > s->rxseq && n > s->fdat[i] - s->rxseq)
+                n = s->fdat[i] - s->rxseq;
+            break;
+        }
+    }
     while (got < n && s->count > 0) {
-        out[got++] = s->buf[s->head];
-        s->head = (s->head + 1) % UBUF;
-        s->count--;
-        s->rxseq++;
+        size_t c = n - got;
+
+        if (c > s->count)
+            c = s->count;
+        if (c > UBUF - s->head)
+            c = UBUF - s->head;
+        memcpy(out + got, s->buf + s->head, c);
+        got += c;
+        s->head = (s->head + c) % UBUF;
+        s->count -= c;
+        s->rxseq += c;
     }
     if (s->peer)
         proc_wakeup(s->peer);
@@ -134,8 +150,15 @@ static long u_write(struct vnode *vn, uint64_t off, const void *buf, size_t n)
             continue;
         }
         while (done < n && p->count < UBUF) {
-            p->buf[(p->head + p->count) % UBUF] = in[done++];
-            p->count++;
+            size_t tail = (p->head + p->count) % UBUF, c = n - done;
+
+            if (c > UBUF - p->count)
+                c = UBUF - p->count;
+            if (c > UBUF - tail)
+                c = UBUF - tail;
+            memcpy(p->buf + tail, in + done, c);
+            done += c;
+            p->count += c;
         }
         proc_wakeup(p);
     }
@@ -589,35 +612,44 @@ long unix_getsockopt(struct vnode *vn, uint64_t level, uint64_t opt, uint64_t va
 
 long unix_send(struct vnode *vn, uint64_t uva, uint64_t n)
 {
-    char tmp[1024];
+    char small[1024], *tmp;
+    size_t cap;
     uint64_t done = 0;
+    long r = 0;
 
+    tmp = io_buf(small, sizeof(small), n, &cap);
     while (done < n) {
-        uint64_t c = n - done < sizeof(tmp) ? n - done : sizeof(tmp);
-        long r;
+        uint64_t c = n - done < cap ? n - done : cap;
 
         if (copy_from_user(tmp, uva + done, c) < 0)
-            return done ? (long)done : -EFAULT;
+        {
+            r = -EFAULT;
+            break;
+        }
         r = u_write(vn, 0, tmp, c);
         if (r < 0)
-            return done ? (long)done : r;
+            break;
         done += (uint64_t)r;
         if ((uint64_t)r < c)
             break;
     }
-    return (long)done;
+    if (tmp != small)
+        kfree(tmp);
+    return done ? (long)done : r;
 }
 
 long unix_recv(struct vnode *vn, uint64_t uva, uint64_t n)
 {
-    char tmp[1024];
+    char small[1024], *tmp;
+    size_t cap;
     long r;
 
-    if (n > sizeof(tmp))
-        n = sizeof(tmp);
-    r = u_read(vn, 0, tmp, n);
+    tmp = io_buf(small, sizeof(small), n, &cap);
+    r = u_read(vn, 0, tmp, n < cap ? n : cap);
     if (r > 0 && copy_to_user(uva, tmp, (size_t)r) < 0)
-        return -EFAULT;
+        r = -EFAULT;
+    if (tmp != small)
+        kfree(tmp);
     return r;
 }
 
@@ -721,18 +753,22 @@ long unix_recvmsg(struct vnode *vn, uint64_t uva)
     struct ucmsg c;
     struct uiov v;
     struct file *f;
-    char tmp[1024];
+    char small[1024], *tmp;
+    size_t cap;
     int nf = 0;
     long r;
 
     r = u_msg(&m, &v, uva);
     if (r < 0)
         return r;
-    r = u_pull(vn, tmp, v.len < sizeof(tmp) ? v.len : sizeof(tmp));
+    tmp = io_buf(small, sizeof(small), v.len, &cap);
+    r = u_pull(vn, tmp, v.len < cap ? v.len : cap);
+    if (r > 0 && copy_to_user(v.base, tmp, (size_t)r) < 0)
+        r = -EFAULT;
+    if (tmp != small)
+        kfree(tmp);
     if (r < 0)
         return r;
-    if (r > 0 && copy_to_user(v.base, tmp, (size_t)r) < 0)
-        return -EFAULT;
     m.flags = 0;
     while ((f = u_takefd(s)) != NULL) {
         int fd = -1;

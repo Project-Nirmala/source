@@ -52,7 +52,7 @@ static int
 unpack(const char *decomp, const char *file, const char *dest, const char *errfile)
 {
 	char *list = xasprintf("%s 2>/dev/null | tar -t -f - 2>/dev/null", decomp);
-	char *script = xasprintf("%s 2>/dev/null | tar -x -v -C \"$2\" -f - 2>\"$3\"", decomp);
+	char *script = xasprintf("%s 2>/dev/null | tar -x -p -v -C \"$2\" -f - 2>\"$3\"", decomp);
 	size_t total = 0, done;
 	int rc;
 

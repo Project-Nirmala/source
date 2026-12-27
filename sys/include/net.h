@@ -43,6 +43,8 @@ int          sock_accept(struct sock *l, struct sock **out);
 long         sock_send(struct sock *s, const void *buf, size_t n, uint32_t addr, uint16_t port, int hasdst);
 long         sock_recv(struct sock *s, void *buf, size_t n, uint32_t *addr, uint16_t *port, int flags);
 int          sock_poll(struct sock *s, int events);
+struct vnode;
+int          sock_is_inet(const struct vnode *vn);
 int          sock_shutdown(struct sock *s, int how);
 int          sock_name(struct sock *s, int peer, uint32_t *addr, uint16_t *port);
 int          sock_setopt(struct sock *s, int level, int opt, int val);

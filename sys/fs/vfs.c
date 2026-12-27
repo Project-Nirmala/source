@@ -10,7 +10,7 @@
 #define ROOT_INODES     8192
 #define RAMDISK_MIN     4096
 #define RAMDISK_MAX     32768
-#define DISK_CACHE_BUFS 128
+#define DISK_CACHE_BUFS 4096
 
 static struct vnode *root_vnode;
 static uint64_t ino_counter = 100000;

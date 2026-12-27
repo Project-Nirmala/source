@@ -317,7 +317,7 @@ int inst_valid_username(const char *s)
     for (i = 1; i < n; i++)
         if (!(s[i] >= 'a' && s[i] <= 'z') && !(s[i] >= '0' && s[i] <= '9') && s[i] != '_' && s[i] != '-')
             return 0;
-    return strcmp(s, "root") != 0;
+    return strcmp(s, "root") != 0 && strcmp(s, "sshd") != 0;
 }
 
 int inst_plan(const char *name, struct inst_layout *lay, char *err, size_t errsz)

@@ -565,7 +565,7 @@ int creat(const char *path, mode_t mode)
 
 int lchown(const char *path, uid_t uid, gid_t gid)
 {
-    return chown(path, uid, gid);
+    return (int)fix(raw(SYS_lchown, (long)path, (long)uid, (long)gid));
 }
 
 ssize_t readlink(const char *path, char *buf, size_t n)
@@ -687,13 +687,12 @@ int fchown(int fd, uid_t uid, gid_t gid)
 
 int fchownat(int dirfd, const char *path, uid_t uid, gid_t gid, int flags)
 {
-    (void)flags;
     char buf[1024];
     const char *p = __atpath(dirfd, path, buf, sizeof(buf));
 
     if (!p)
         return -1;
-    return chown(p, uid, gid);
+    return (flags & AT_SYMLINK_NOFOLLOW) ? lchown(p, uid, gid) : chown(p, uid, gid);
 }
 
 int faccessat(int dirfd, const char *path, int mode, int flags)
