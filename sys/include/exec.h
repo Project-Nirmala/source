@@ -7,7 +7,7 @@
 #include <elf.h>
 
 #define EXEC_MAX_ARGS    4096
-#define EXEC_MAX_ARGLEN  1024
+#define EXEC_MAX_ARGLEN  131072
 #define EXEC_MAX_STRBYTES 131072
 
 struct proc;

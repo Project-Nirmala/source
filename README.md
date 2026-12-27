@@ -9,6 +9,6 @@ curl tar gzip yacc (or bison) xargs, and one of makefs, xorriso, genisoimage or 
 'make'
 
 ## ToDo
-- make it suck less
 - improve package manager
-- finish installer and release an isos
+- finish installer and release an iso
+

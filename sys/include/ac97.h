@@ -11,7 +11,7 @@ struct ac97_codec {
 };
 
 int      ac97_attach(struct ac97_codec *c);
-unsigned ac97_set_rate(struct ac97_codec *c, unsigned rate);
+unsigned ac97_set_rate(struct ac97_codec *c, int dir, unsigned rate);
 void     ac97_set_volume(struct ac97_codec *c, int port, unsigned left, unsigned right);
 
 #endif

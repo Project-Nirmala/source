@@ -56,4 +56,21 @@ double frexp(double x, int *e);
 double ldexp(double x, int e);
 double copysign(double x, double y);
 
+static inline int __islessgreater(double x, double y)
+{
+    return x < y || x > y;
+}
+
+static inline int __isunordered(double x, double y)
+{
+    return x != x || y != y;
+}
+
+#define isgreater(x, y)      ((x) > (y))
+#define isgreaterequal(x, y) ((x) >= (y))
+#define isless(x, y)         ((x) < (y))
+#define islessequal(x, y)    ((x) <= (y))
+#define islessgreater(x, y)  __islessgreater((x), (y))
+#define isunordered(x, y)    __isunordered((x), (y))
+
 #endif

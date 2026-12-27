@@ -72,3 +72,22 @@ void pci_enable_io_master(const struct pci_dev *d)
     cmd |= 0x1 | 0x4 | 0x400;
     pci_write32(d->bus, d->dev, d->fn, 0x04, cmd);
 }
+
+void pci_enable_mem_master(const struct pci_dev *d)
+{
+    uint32_t cmd = pci_read32(d->bus, d->dev, d->fn, 0x04);
+
+    cmd |= 0x2 | 0x4;
+    pci_write32(d->bus, d->dev, d->fn, 0x04, cmd);
+}
+
+int pci_enable_intx(const struct pci_dev *d)
+{
+    uint32_t cmd = pci_read32(d->bus, d->dev, d->fn, 0x04);
+    int irq = (int)(pci_read32(d->bus, d->dev, d->fn, 0x3C) & 0xff);
+
+    if (irq != 3 && irq != 5 && irq != 7 && irq != 9 && irq != 10 && irq != 11)
+        return -1;
+    pci_write32(d->bus, d->dev, d->fn, 0x04, cmd & ~0x400u);
+    return irq;
+}

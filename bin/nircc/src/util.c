@@ -93,6 +93,14 @@ char *read_file(const char *path)
 		die("out of memory");
 	if (fread(buf, 1, (size_t)len, f) != (size_t)len)
 		die("cannot read '%s'", path);
+	{
+		long i, j;
+
+		for (i = j = 0; i < len; i++)
+			if (buf[i] != '\r' || i + 1 == len || buf[i + 1] != '\n')
+				buf[j++] = buf[i];
+		len = j;
+	}
 	buf[len] = '\0';
 	fclose(f);
 	return buf;

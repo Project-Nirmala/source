@@ -34,6 +34,10 @@
 #define AC97_REG_RESET              0x00
 #define AC97_REG_MASTER_VOLUME      0x02
 #define AC97_REG_PCMOUT_VOLUME      0x18
+#define AC97_REG_MIC_VOLUME         0x0e
+#define AC97_REG_RECORD_SELECT      0x1a
+#define AC97_REG_RECORD_GAIN        0x1c
+#define AC97_REG_PCM_LR_ADC_RATE    0x32
 #define AC97_REG_POWER              0x26
 #define AC97_REG_EXT_AUDIO_ID       0x28
 #define AC97_REG_EXT_AUDIO_CTRL     0x2a
@@ -57,23 +61,32 @@ void ac97_set_volume(struct ac97_codec *c, int port, unsigned left, unsigned rig
     bool pcm = port == AUDIO_PORT_PCM;
     unsigned l = pcm ? 8 + (100 - left) * 23 / 100 : (100 - left) * 31 / 100;
     unsigned r = pcm ? 8 + (100 - right) * 23 / 100 : (100 - right) * 31 / 100;
-    uint16_t val = (uint16_t)(l << 8 | r);
+    uint8_t reg = pcm ? AC97_REG_PCMOUT_VOLUME : AC97_REG_MASTER_VOLUME;
+    uint16_t val;
 
+    if (port == AUDIO_PORT_REC) {
+        reg = AC97_REG_RECORD_GAIN;
+        l = left * 15 / 100;
+        r = right * 15 / 100;
+    }
+    val = (uint16_t)(l << 8 | r);
     if (!left && !right)
         val |= AC97_MUTE;
-    ac97_write(c, pcm ? AC97_REG_PCMOUT_VOLUME : AC97_REG_MASTER_VOLUME, val);
+    ac97_write(c, reg, val);
 }
 
-unsigned ac97_set_rate(struct ac97_codec *c, unsigned rate)
+unsigned ac97_set_rate(struct ac97_codec *c, int dir, unsigned rate)
 {
+    uint8_t reg = dir == AUDIO_RECORD ? AC97_REG_PCM_LR_ADC_RATE : AC97_REG_PCM_FRONT_DAC_RATE;
+
     if (!c->vra)
         return AC97_SINGLE_RATE;
     if (rate < 8000)
         rate = 8000;
     if (rate > AC97_SINGLE_RATE)
         rate = AC97_SINGLE_RATE;
-    ac97_write(c, AC97_REG_PCM_FRONT_DAC_RATE, (uint16_t)rate);
-    return ac97_read(c, AC97_REG_PCM_FRONT_DAC_RATE);
+    ac97_write(c, reg, (uint16_t)rate);
+    return ac97_read(c, reg);
 }
 
 int ac97_attach(struct ac97_codec *c)
@@ -94,5 +107,7 @@ int ac97_attach(struct ac97_codec *c)
     if (c->vra)
         ac97_write(c, AC97_REG_EXT_AUDIO_CTRL,
                    ac97_read(c, AC97_REG_EXT_AUDIO_CTRL) | AC97_EXT_AUDIO_VRA);
+    ac97_write(c, AC97_REG_MIC_VOLUME, AC97_MUTE);
+    ac97_write(c, AC97_REG_RECORD_SELECT, 0);
     return 0;
 }

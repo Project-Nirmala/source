@@ -38,21 +38,28 @@
 #include <types.h>
 
 #define AUDIO_BLKSZ       4096
+#define AUDIO_NBLKS       32
+
+#define AUDIO_PLAY        0
+#define AUDIO_RECORD      1
+#define AUDIO_NDIRS       2
 
 #define AUDIO_PORT_MASTER 0
 #define AUDIO_PORT_PCM    1
-#define AUDIO_NPORTS      2
+#define AUDIO_PORT_REC    2
+#define AUDIO_NPORTS      3
 
 struct audio_hw_if {
-    unsigned nblks;
-    unsigned (*set_rate)(void *hdl, unsigned rate);
-    void    *(*get_block)(void *hdl);
-    void     (*start_output)(void *hdl, size_t len);
-    unsigned (*queued)(void *hdl);
-    void     (*halt_output)(void *hdl);
+    unsigned (*set_rate)(void *hdl, int dir, unsigned rate);
+    void    *(*buffer)(void *hdl, int dir);
+    void     (*trigger)(void *hdl, int dir);
+    void     (*halt)(void *hdl, int dir);
+    unsigned (*position)(void *hdl, int dir);
     void     (*set_volume)(void *hdl, int port, unsigned left, unsigned right);
 };
 
+bool audio_present(void);
 void audio_attach(const struct audio_hw_if *hw, void *hdl);
+void audio_intr(void);
 
 #endif

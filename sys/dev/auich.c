@@ -30,20 +30,27 @@
 #include <pci.h>
 #include <ac97.h>
 #include <audio_if.h>
+#include <cpu.h>
 
 #define AUICH_NAMBAR        0
 #define AUICH_NABMBAR       1
 
+#define AUICH_PCMI          0x00
 #define AUICH_PCMO          0x10
-#define AUICH_BDBAR         (AUICH_PCMO + 0x00)
-#define AUICH_CIV           (AUICH_PCMO + 0x04)
-#define AUICH_LVI           (AUICH_PCMO + 0x05)
-#define AUICH_STS           (AUICH_PCMO + 0x06)
-#define   AUICH_DCH         0x01
-#define AUICH_PICB          (AUICH_PCMO + 0x08)
-#define AUICH_CTRL          (AUICH_PCMO + 0x0b)
-#define   AUICH_RR          0x02
+#define AUICH_BDBAR         0x00
+#define AUICH_CIV           0x04
+#define AUICH_LVI           0x05
+#define AUICH_STS           0x06
+#define   AUICH_LVBCI       0x04
+#define   AUICH_BCIS        0x08
+#define   AUICH_FIFOE       0x10
+#define AUICH_PICB          0x08
+#define AUICH_CTRL          0x0b
 #define   AUICH_RPBM        0x01
+#define   AUICH_RR          0x02
+#define   AUICH_FEIE        0x08
+#define   AUICH_IOCE        0x10
+#define AUICH_IOC           0x80000000u
 
 #define AUICH_GCTRL         0x2c
 #define   AUICH_SIS_PCM246_MASK 0x0000c0
@@ -60,8 +67,6 @@
 #define ICH_SIS_NV_CTL      0x4c
 #define   ICH_SIS_CTL_UNMUTE 0x01
 
-#define AUICH_NBLKS         32
-
 struct auich_dmalist {
     uint32_t base;
     uint32_t len;
@@ -69,11 +74,9 @@ struct auich_dmalist {
 
 struct auich_softc {
     uint16_t mix, aud;
-    struct auich_dmalist *ring;
-    uint8_t *bufs;
-    paddr_t ring_pa;
-    unsigned tail;
-    bool running;
+    struct auich_dmalist *ring[AUDIO_NDIRS];
+    uint8_t *bufs[AUDIO_NDIRS];
+    paddr_t ring_pa[AUDIO_NDIRS];
     bool sis;
     struct ac97_codec codec;
 };
@@ -139,62 +142,53 @@ static int auich_reset_codec(struct auich_softc *sc)
     return 0;
 }
 
-static void auich_halt_output(void *v)
+static uint16_t auich_chan(const struct auich_softc *sc, int dir)
+{
+    return (uint16_t)(sc->aud + (dir == AUDIO_PLAY ? AUICH_PCMO : AUICH_PCMI));
+}
+
+static void auich_halt(void *v, int dir)
 {
     struct auich_softc *sc = v;
+    uint16_t chan = auich_chan(sc, dir);
     int i;
 
-    outb(sc->aud + AUICH_CTRL, 0);
-    outb(sc->aud + AUICH_CTRL, AUICH_RR);
-    for (i = 0; i < 100000 && (inb(sc->aud + AUICH_CTRL) & AUICH_RR); i++)
+    outb(chan + AUICH_CTRL, 0);
+    outb(chan + AUICH_CTRL, AUICH_RR);
+    for (i = 0; i < 100000 && (inb(chan + AUICH_CTRL) & AUICH_RR); i++)
         io_wait();
-    outl(sc->aud + AUICH_BDBAR, (uint32_t)sc->ring_pa);
-    sc->tail = 0;
-    sc->running = false;
 }
 
-static void *auich_get_block(void *v)
+static void *auich_buffer(void *v, int dir)
 {
     struct auich_softc *sc = v;
 
-    return sc->bufs + sc->tail * AUDIO_BLKSZ;
+    return sc->bufs[dir];
 }
 
-static bool auich_idle(struct auich_softc *sc)
-{
-    return !sc->running || (inw(sc->aud + (sc->sis ? AUICH_PICB : AUICH_STS)) & AUICH_DCH);
-}
-
-static void auich_start_output(void *v, size_t len)
+static void auich_trigger(void *v, int dir)
 {
     struct auich_softc *sc = v;
-    bool idle = auich_idle(sc);
+    uint16_t chan = auich_chan(sc, dir);
 
-    sc->ring[sc->tail].len = (uint32_t)(sc->sis ? len : len / 2);
-    __asm__ volatile("" ::: "memory");
-    if (idle)
-        outb(sc->aud + AUICH_CTRL, 0);
-    outb(sc->aud + AUICH_LVI, (uint8_t)sc->tail);
-    if (idle)
-        outb(sc->aud + AUICH_CTRL, AUICH_RPBM);
-    sc->tail = (sc->tail + 1) % AUICH_NBLKS;
-    sc->running = true;
+    auich_halt(sc, dir);
+    outl(chan + AUICH_BDBAR, (uint32_t)sc->ring_pa[dir]);
+    outb(chan + AUICH_LVI, AUDIO_NBLKS - 1);
+    outb(chan + AUICH_CTRL, AUICH_IOCE | AUICH_FEIE | AUICH_RPBM);
 }
 
-static unsigned auich_queued(void *v)
+static unsigned auich_position(void *v, int dir)
 {
     struct auich_softc *sc = v;
 
-    if (auich_idle(sc))
-        return 0;
-    return (sc->tail - inb(sc->aud + AUICH_CIV)) % AUICH_NBLKS;
+    return inb(auich_chan(sc, dir) + AUICH_CIV) % AUDIO_NBLKS;
 }
 
-static unsigned auich_set_rate(void *v, unsigned rate)
+static unsigned auich_set_rate(void *v, int dir, unsigned rate)
 {
     struct auich_softc *sc = v;
 
-    return ac97_set_rate(&sc->codec, rate);
+    return ac97_set_rate(&sc->codec, dir, rate);
 }
 
 static void auich_set_volume(void *v, int port, unsigned left, unsigned right)
@@ -204,15 +198,55 @@ static void auich_set_volume(void *v, int port, unsigned left, unsigned right)
     ac97_set_volume(&sc->codec, port, left, right);
 }
 
+static void auich_intr(struct trapframe *tf)
+{
+    struct auich_softc *sc = &auich_sc;
+    bool ours = false;
+    int dir;
+
+    (void)tf;
+    for (dir = 0; dir < AUDIO_NDIRS; dir++) {
+        uint16_t chan = auich_chan(sc, dir);
+        uint16_t sts = (uint16_t)(chan + (sc->sis ? AUICH_PICB : AUICH_STS));
+        uint16_t st = inw(sts) & (AUICH_LVBCI | AUICH_BCIS | AUICH_FIFOE);
+
+        if (!st)
+            continue;
+        outb(chan + AUICH_LVI, (uint8_t)((inb(chan + AUICH_CIV) + AUDIO_NBLKS - 1) % AUDIO_NBLKS));
+        outw(sts, st);
+        ours = true;
+    }
+    if (ours)
+        audio_intr();
+}
+
 static const struct audio_hw_if auich_hw_if = {
-    .nblks        = AUICH_NBLKS,
-    .set_rate     = auich_set_rate,
-    .get_block    = auich_get_block,
-    .start_output = auich_start_output,
-    .queued       = auich_queued,
-    .halt_output  = auich_halt_output,
-    .set_volume   = auich_set_volume,
+    .set_rate   = auich_set_rate,
+    .buffer     = auich_buffer,
+    .trigger    = auich_trigger,
+    .halt       = auich_halt,
+    .position   = auich_position,
+    .set_volume = auich_set_volume,
 };
+
+static int auich_alloc(struct auich_softc *sc, int dir)
+{
+    paddr_t ring_pa = pmm_alloc_contig(1);
+    paddr_t buf_pa = pmm_alloc_contig(AUDIO_NBLKS * AUDIO_BLKSZ / PAGE_SIZE);
+    unsigned i;
+
+    if (!ring_pa || !buf_pa || ring_pa > 0xffffffffUL ||
+        buf_pa + AUDIO_NBLKS * AUDIO_BLKSZ > 0xffffffffUL)
+        return -1;
+    sc->ring_pa[dir] = ring_pa;
+    sc->ring[dir] = P2V(ring_pa);
+    sc->bufs[dir] = P2V(buf_pa);
+    for (i = 0; i < AUDIO_NBLKS; i++) {
+        sc->ring[dir][i].base = (uint32_t)(buf_pa + i * AUDIO_BLKSZ);
+        sc->ring[dir][i].len = AUICH_IOC | (sc->sis ? AUDIO_BLKSZ : AUDIO_BLKSZ / 2);
+    }
+    return 0;
+}
 
 static const char *auich_match(struct pci_dev *d)
 {
@@ -231,10 +265,9 @@ void auich_init(void)
     struct auich_softc *sc = &auich_sc;
     struct pci_dev d;
     const char *name = auich_match(&d);
-    paddr_t buf_pa;
-    unsigned i;
+    int irq;
 
-    if (!name)
+    if (!name || audio_present())
         return;
     if (!(d.bar[AUICH_NAMBAR] & 1) || !(d.bar[AUICH_NABMBAR] & 1)) {
         kprintf("auich: no I/O BARs\n");
@@ -251,21 +284,10 @@ void auich_init(void)
     }
     if (sc->sis)
         outl(sc->aud + ICH_SIS_NV_CTL, inl(sc->aud + ICH_SIS_NV_CTL) | ICH_SIS_CTL_UNMUTE);
-
-    sc->ring_pa = pmm_alloc_contig(1);
-    buf_pa = pmm_alloc_contig(AUICH_NBLKS * AUDIO_BLKSZ / PAGE_SIZE);
-    if (!sc->ring_pa || !buf_pa || sc->ring_pa > 0xffffffffUL ||
-        buf_pa + AUICH_NBLKS * AUDIO_BLKSZ > 0xffffffffUL) {
+    if (auich_alloc(sc, AUDIO_PLAY) < 0 || auich_alloc(sc, AUDIO_RECORD) < 0) {
         kprintf("auich: no DMA memory below 4 GiB\n");
         return;
     }
-    sc->ring = P2V(sc->ring_pa);
-    sc->bufs = P2V(buf_pa);
-    for (i = 0; i < AUICH_NBLKS; i++) {
-        sc->ring[i].base = (uint32_t)(buf_pa + i * AUDIO_BLKSZ);
-        sc->ring[i].len = 0;
-    }
-
     sc->codec.cookie = sc;
     sc->codec.read = auich_read_codec;
     sc->codec.write = auich_write_codec;
@@ -273,7 +295,13 @@ void auich_init(void)
         kprintf("auich: no AC'97 codec\n");
         return;
     }
-    auich_halt_output(sc);
+    auich_halt(sc, AUDIO_PLAY);
+    auich_halt(sc, AUDIO_RECORD);
+    if ((irq = pci_enable_intx(&d)) < 0) {
+        kprintf("auich: no usable IRQ\n");
+        return;
+    }
+    irq_register(irq, auich_intr);
     audio_attach(&auich_hw_if, sc);
-    kprintf("[ok] audio: auich (%s)%s\n", name, sc->codec.vra ? "" : ", 48 kHz only");
+    kprintf("[ok] audio: auich (%s) irq %d%s\n", name, irq, sc->codec.vra ? "" : ", 48 kHz only");
 }

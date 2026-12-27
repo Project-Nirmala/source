@@ -43,8 +43,15 @@
 #define _SIOWR(g, n, t)         _SIOC(_SIOC_IN | _SIOC_OUT, g, n, sizeof(t))
 
 #define AFMT_QUERY              0x00000000
+#define AFMT_MU_LAW             0x00000001
+#define AFMT_A_LAW              0x00000002
+#define AFMT_IMA_ADPCM          0x00000004
 #define AFMT_U8                 0x00000008
 #define AFMT_S16_LE             0x00000010
+#define AFMT_S16_BE             0x00000020
+#define AFMT_S8                 0x00000040
+#define AFMT_U16_LE             0x00000080
+#define AFMT_U16_BE             0x00000100
 #define AFMT_S16_NE             AFMT_S16_LE
 
 typedef struct audio_buf_info {
@@ -66,15 +73,19 @@ typedef struct audio_buf_info {
 #define SNDCTL_DSP_SETFRAGMENT  _SIOWR('P', 10, int)
 #define SNDCTL_DSP_GETFMTS      _SIOR('P', 11, int)
 #define SNDCTL_DSP_GETOSPACE    _SIOR('P', 12, audio_buf_info)
+#define SNDCTL_DSP_GETISPACE    _SIOR('P', 13, audio_buf_info)
 #define SNDCTL_DSP_NONBLOCK     _SIO('P', 14)
 #define SNDCTL_DSP_GETCAPS      _SIOR('P', 15, int)
 #define SNDCTL_DSP_GETODELAY    _SIOR('P', 23, int)
 #define SNDCTL_DSP_SAMPLESIZE   SNDCTL_DSP_SETFMT
 
+#define PCM_CAP_DUPLEX          0x00000100
 #define PCM_CAP_BATCH           0x00000400
 
 #define SOUND_MIXER_VOLUME      0
 #define SOUND_MIXER_PCM         4
+#define SOUND_MIXER_MIC         7
+#define SOUND_MIXER_RECLEV      11
 #define SOUND_MIXER_RECSRC      0xff
 #define SOUND_MIXER_DEVMASK     0xfe
 #define SOUND_MIXER_RECMASK     0xfd
@@ -83,6 +94,9 @@ typedef struct audio_buf_info {
 
 #define SOUND_MASK_VOLUME       (1 << SOUND_MIXER_VOLUME)
 #define SOUND_MASK_PCM          (1 << SOUND_MIXER_PCM)
+
+#define SOUND_MASK_MIC          (1 << SOUND_MIXER_MIC)
+#define SOUND_MASK_RECLEV       (1 << SOUND_MIXER_RECLEV)
 
 #define MIXER_READ(dev)         _SIOR('M', dev, int)
 #define MIXER_WRITE(dev)        _SIOWR('M', dev, int)

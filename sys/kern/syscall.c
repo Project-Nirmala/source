@@ -58,12 +58,16 @@ static void free_strv(char **v)
 static long copy_strv(uint64_t uva, char ***out)
 {
     char **v = kzalloc((EXEC_MAX_ARGS + 1) * sizeof(char *));
-    char tmp[EXEC_MAX_ARGLEN];
+    char *tmp = kmalloc(EXEC_MAX_ARGLEN);
+    size_t total = 0;
     long r = 0;
     int n = 0;
 
-    if (!v)
+    if (!v || !tmp) {
+        kfree(v);
+        kfree(tmp);
         return -ENOMEM;
+    }
     while (uva) {
         uint64_t p;
         long len;
@@ -75,9 +79,14 @@ static long copy_strv(uint64_t uva, char ***out)
         r = copy_from_user(&p, uva + (uint64_t)n * 8, 8);
         if (r < 0 || !p)
             break;
-        len = copy_str_from_user(tmp, p, sizeof(tmp));
+        len = copy_str_from_user(tmp, p, EXEC_MAX_ARGLEN);
         if (len < 0) {
             r = len == -ENAMETOOLONG ? -E2BIG : len;
+            break;
+        }
+        total += (size_t)len + 1;
+        if (total > EXEC_MAX_STRBYTES) {
+            r = -E2BIG;
             break;
         }
         v[n] = kmalloc((size_t)len + 1);
@@ -88,6 +97,7 @@ static long copy_strv(uint64_t uva, char ***out)
         memcpy(v[n], tmp, (size_t)len + 1);
         n++;
     }
+    kfree(tmp);
     if (r < 0) {
         free_strv(v);
         return r;
@@ -256,6 +266,8 @@ static long sys_open(uint64_t path_uva, uint64_t flags, uint64_t mode)
             vn->ops->release(vn);
         return -ENOMEM;
     }
+    if ((flags & O_NONBLOCK) && vn->type == VCHR && vn->ops && vn->ops->setfl)
+        vn->ops->setfl(vn, (int)flags);
     fd = fd_install(curproc, f);
     if (fd >= 0 && (flags & O_CLOEXEC))
         curproc->fdflags[fd] = FD_CLOEXEC;
