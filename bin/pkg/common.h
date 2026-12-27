@@ -89,6 +89,9 @@ char *installed_ver(const char *pkg);
 char *installed_handle(const char *pkg);
 char *handle_owner(const char *handle);
 char *recipe_version(const struct recipe *r);
+char *dep_name(const char *dep);
+int version_cmp(const char *a, const char *b);
+int dep_satisfied(const char *dep, const char *ver);
 
 int env_on(const char *name);
 int verbose(void);

@@ -70,6 +70,83 @@ put(const char *dir, const char *name, const char *val)
 	free(t);
 }
 
+static int
+is_config(const char *f)
+{
+	return !strncmp(f, "etc/", 4) && strncmp(f, "etc/ssl/", 8) && strcmp(f, "etc/release");
+}
+
+/* Keep edited config files. The shipped copy goes to <file>.pkgnew. */
+static void
+keep_configs(const char *pkg, const char *stage, const struct strv *fresh)
+{
+	size_t i;
+
+	for (i = 0; i < fresh->n; i++) {
+		const char *f = fresh->v[i];
+		char *live, *staged, *orig, *dir, *next;
+		int keep;
+
+		if (ends_slash(f) || !is_config(f))
+			continue;
+		live = xasprintf("%s/%s", root, f);
+		staged = xasprintf("%s/%s", stage, f);
+		orig = xasprintf("%s/installed/%s/pristine/%s", dbdir, pkg, f);
+		keep = lexists(live) && !same_file(live, staged) &&
+		    !(lexists(orig) && same_file(live, orig));
+		dir = xstrdup(orig);
+		*strrchr(dir, '/') = 0;
+		mkdir_p(dir);
+		if (copy_file(staged, orig))
+			die("cannot save %s", orig);
+		if (keep) {
+			next = xasprintf("%s.pkgnew", staged);
+			if (rename(staged, next))
+				die("cannot keep /%s", f);
+			msg("kept your /%s, new version is /%s.pkgnew", f, f);
+		}
+		free(live);
+		free(staged);
+		free(orig);
+		free(dir);
+	}
+}
+
+/* The installer's ESP is partition 1 of the root disk; Limine boots from it. */
+static const char esp_script[] =
+	"set -e\n"
+	"dev=\n"
+	"while read -r name size start flag rest; do [ \"$flag\" = root ] && dev=$name; done <<E\n"
+	"$(lsblk)\n"
+	"E\n"
+	"case $dev in nvme*p*) esp=/dev/${dev%p*}p1 ;; sd?*|vd?*) esp=/dev/${dev%%[0-9]*}1 ;; *) exit 2 ;; esac\n"
+	"t=/tmp/esp.$$; mkdir -p $t; trap 'rm -rf $t' EXIT\n"
+	"fat $esp cat /limine.conf > $t/conf\n"
+	"fat $esp cat /boot/nirmala > $t/old\n"
+	"cmp -s $t/old \"$1\" && exit 0\n"
+	"fat $esp put $t/old /boot/nirmala.old\n"
+	"if ! grep -q nirmala.old $t/conf; then\n"
+	"  { cat $t/conf; printf '\\n/NirmalaSYS (previous kernel)\\n'\n"
+	"    sed -n '/^\\/NirmalaSYS$/,/cmdline:/{/^ /s|/boot/nirmala$|/boot/nirmala.old|;/^ /p;}' $t/conf; } > $t/new\n"
+	"  fat $esp put $t/new /limine.conf\n"
+	"fi\n"
+	"fat $esp put \"$1\" /boot/nirmala\n"
+	"fat $esp cat /boot/nirmala > $t/check\n"
+	"cmp -s $t/check \"$1\"\n";
+
+static void
+update_boot(void)
+{
+	char *k;
+
+	if (*root && strcmp(root, "/"))
+		return;
+	k = xasprintf("%s/usr/share/nirmala/boot/nirmala", root);
+	if (run_sh(esp_script, k, "", ""))
+		die("kernel NOT written to the boot partition; do not reboot, retry: pkg -i nirmala-kernel");
+	msg("boot partition updated, previous kernel kept in the boot menu");
+}
+
 static void
 add_one(const char *artifact, int force)
 {
@@ -122,6 +199,7 @@ add_one(const char *artifact, int force)
 	}
 	if (bad && !force)
 		die("refusing to install %s (use -f to override)", pkg);
+	keep_configs(pkg, stage, &fresh);
 	mkdir_p(*root ? root : "/");
 	errf = xasprintf("%s.err", stage);
 	run_sh("tar -c -C \"$1\" -f - . | tar -x -p -C \"$2\" -f - 2>\"$3\"", stage, *root ? root : "/", errf);
@@ -145,7 +223,7 @@ add_one(const char *artifact, int force)
 		free(live);
 	}
 	for (i = 0; i < mine.n; i++)
-		if (!sv_find(&fresh, mine.v[i]))
+		if (!sv_find(&fresh, mine.v[i]) && !is_config(mine.v[i]))
 			sv_add(&stale, mine.v[i]);
 	for (i = stale.n; i > 0; i--) {
 		char *live = xasprintf("%s/%s", root, stale.v[i - 1]);
@@ -182,6 +260,8 @@ add_one(const char *artifact, int force)
 	free(dir);
 	vmsg("installed %lu entries", (unsigned long)fresh.n);
 	msg("installed %s %s", pkg, ver);
+	if (!strcmp(pkg, "nirmala-kernel"))
+		update_boot();
 	rm_rf(stage);
 }
 

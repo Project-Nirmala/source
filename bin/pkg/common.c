@@ -968,6 +968,64 @@ recipe_version(const struct recipe *r)
 	return *r->pkgrel ? xasprintf("%s-%s", r->pkgver, r->pkgrel) : xstrdup(r->pkgver);
 }
 
+/* "name@repo>=1.2" -> "name@repo" */
+char *
+dep_name(const char *dep)
+{
+	return xasprintf("%.*s", (int)strcspn(dep, "<>="), dep);
+}
+
+/* Digit runs compare as numbers, everything else byte by byte. */
+int
+version_cmp(const char *a, const char *b)
+{
+	while (*a || *b) {
+		if (*a >= '0' && *a <= '9' && *b >= '0' && *b <= '9') {
+			char *ea, *eb;
+			unsigned long x = strtoul(a, &ea, 10), y = strtoul(b, &eb, 10);
+
+			if (x != y)
+				return x < y ? -1 : 1;
+			a = ea;
+			b = eb;
+		} else if (*a != *b)
+			return (unsigned char)*a < (unsigned char)*b ? -1 : 1;
+		else {
+			a++;
+			b++;
+		}
+	}
+	return 0;
+}
+
+int
+dep_satisfied(const char *dep, const char *ver)
+{
+	const char *op = dep + strcspn(dep, "<>="), *want;
+	char *v;
+	int c, eq;
+
+	if (!*op)
+		return 1;
+	eq = op[1] == '=';
+	want = op + 1 + eq;
+	if (!*want)
+		die("bad dependency: %s", dep);
+	if (!ver || !strcmp(ver, "adopted"))
+		return 0;
+	v = xstrdup(ver);
+	/* without a release in the constraint, ignore the package release */
+	if (!strchr(want, '-') && strrchr(v, '-'))
+		*strrchr(v, '-') = 0;
+	c = version_cmp(v, want);
+	free(v);
+	if (*op == '>')
+		return c > 0 || (eq && c == 0);
+	if (*op == '<')
+		return c < 0 || (eq && c == 0);
+	return c == 0;
+}
+
 int
 is_installed(const char *pkg)
 {

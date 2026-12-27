@@ -290,12 +290,19 @@ adopt_one(const char *name, const char *section)
 
 	if (!index_lookup(name, &e))
 		return;
+	size_t have = 0, total = 0;
+
 	for (line = strtok_r(copy, "\n", &save); line; line = strtok_r(NULL, "\n", &save))
-		if (line[strlen(line) - 1] != '/' && !lexists(xasprintf("%s/%s", root, line)))
-			return;
+		if (line[strlen(line) - 1] != '/') {
+			total++;
+			have += lexists(xasprintf("%s/%s", root, line));
+		}
+	/* newer releases may add files, so most of them is enough */
+	if (!have || have * 2 < total)
+		return;
 	script = fetch_script(name, &e);
 	if (!recipe_load(script, &r) && recipe_version(&r))
-		record(dbdir, name, section, recipe_version(&r), r.depends, r.handle, script, e.repo);
+		record(dbdir, name, section, "adopted", r.depends, r.handle, script, e.repo);
 }
 
 void

@@ -1,1 +1,0 @@
-/* Nirmala: no interface enumeration */

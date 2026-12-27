@@ -116,11 +116,15 @@ cmd_install(int argc, char **argv)
 	}
 	adopt_live();
 	if (upgrade) {
-		upgrade_plan(&todo);
-		if (!todo.n) {
+		struct strv changed = { 0 };
+
+		upgrade_plan(&changed);
+		if (!changed.n) {
 			msg("everything is up to date");
 			return 0;
 		}
+		/* also pull in dependencies the new versions added */
+		resolve_plan(1, (int)changed.n, changed.v, &todo);
 	} else
 		resolve_plan(1, argc - i, argv + i, &todo);
 	{

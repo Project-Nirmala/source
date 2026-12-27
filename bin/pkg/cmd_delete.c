@@ -30,7 +30,13 @@ remove_one(const char *pkg, int force)
 		dp = xasprintf("%s/%s/depends", p, e->d_name);
 		deps = slurp(dp);
 		if (deps) {
+			size_t k;
+
 			sv_split(&dv, deps);
+			for (k = 0; k < dv.n; k++) {
+				dv.v[k][strcspn(dv.v[k], "<>=")] = 0;
+				dv.v[k][strcspn(dv.v[k], "@")] = 0;
+			}
 			if ((sv_has(&dv, pkg) || sv_has(&dv, handle)) && !force)
 				die("%s depends on %s", e->d_name, pkg);
 		}
