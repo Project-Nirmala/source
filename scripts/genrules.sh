@@ -3,7 +3,7 @@ set -e
 LC_ALL=C
 export LC_ALL
 
-PROGS="sbin/init bin/login bin/ptytest bin/fbtest bin/lsblk bin/gpt bin/fat bin/ping bin/ar bin/clear bin/resize bin/df bin/reboot bin/loadkeys bin/ttydemo bin/utest bin/selftest bin/swapon bin/mkswap bin/unixtest"
+PROGS="sbin/init bin/login bin/ptytest bin/fbtest bin/lsblk bin/gpt bin/fat bin/ping bin/ar bin/clear bin/resize bin/df bin/reboot bin/loadkeys bin/ttydemo bin/utest bin/selftest bin/swapon bin/mkswap bin/unixtest bin/wavplay"
 MPROGS="bin/sysctl bin/nirmake bin/nirld bin/nircc bin/niras bin/install"
 ARCH=amd64
 

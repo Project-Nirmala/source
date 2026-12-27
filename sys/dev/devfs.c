@@ -393,7 +393,7 @@ void devfs_add_chr(struct vnode *vn)
 
 extern void pty_init(void);
 extern void nulldev_init(void);
-extern void ac97_init(void);
+extern void auich_init(void);
 
 void devfs_init(void)
 {
@@ -415,7 +415,7 @@ void devfs_init(void)
     devfs_add_chr(&console_vnode);
     devfs_add_chr(&kbd_vnode);
     nulldev_init();
-    ac97_init();
+    auich_init();
     pty_init();
     if (mouse_present())
         devfs_add_chr(&mouse_vnode);
