@@ -10,6 +10,7 @@
 #define REQ_VERSION        0x00010001u
 #define REQ_GET_MOUSE      1u
 #define REQ_SET_MOUSE      2u
+#define REQ_HOST_TIME      10u
 #define REQ_REPORT_GUEST   50u
 #define GUEST_IFACE_VER    0x00010004u
 
@@ -36,6 +37,11 @@ struct req_mouse {
     uint32_t          features;
     int32_t           x;
     int32_t           y;
+};
+
+struct req_time {
+    struct req_header hdr;
+    uint64_t          msec;
 };
 
 static struct {
@@ -116,4 +122,48 @@ bool vmmdev_pointer(uint32_t *x, uint32_t *y)
     *x = (uint32_t)r->x & 0xFFFF;
     *y = (uint32_t)r->y & 0xFFFF;
     return true;
+}
+
+bool vmmdev_time(uint64_t *sec)
+{
+    static paddr_t page;
+    struct req_time *r;
+    int32_t rc;
+
+    if (!vm.present)
+        return false;
+    if (!page) {
+        page = pmm_alloc();
+        if (!page)
+            return false;
+        if (page >> 32) {
+            pmm_free(page);
+            page = 0;
+            return false;
+        }
+    }
+    r = P2V(page);
+    fill(&r->hdr, sizeof(*r), REQ_HOST_TIME);
+    r->hdr.rc = -1;
+    outl(vm.port, (uint32_t)page);
+    cpu_barrier();
+    rc = ((volatile struct req_header *)&r->hdr)->rc;
+    if (rc < 0)
+        return false;
+    *sec = r->msec / 1000;
+    return true;
+}
+
+bool vmmdev_submit(paddr_t page)
+{
+    if (!vm.present)
+        return false;
+    outl(vm.port, (uint32_t)page);
+    cpu_barrier();
+    return true;
+}
+
+bool vmmdev_present(void)
+{
+    return vm.present;
 }

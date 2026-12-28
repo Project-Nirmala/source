@@ -104,6 +104,12 @@ int main(int argc, char **argv, char **envp)
     mkdir("/root", 0700);
     apply_settings();
 
+    if (!access("/bin/guest-shim", X_OK)) {
+        static char *const shim_argv[] = { "guest-shim", 0 };
+
+        spawn("/bin/guest-shim", shim_argv, envp);
+    }
+
     login = spawn("/bin/login", login_argv, envp);
     for (;;) {
         pid = wait(&st);

@@ -10,6 +10,7 @@
 #include <tty.h>
 #include <mouse.h>
 #include <vmmdev.h>
+#include <hosttime.h>
 #include <fbcon.h>
 #include <svga.h>
 #include <sys/version.h>
@@ -127,6 +128,7 @@ void kmain(void)
     net_init();
     vfs_init(module_req.response->modules[0]->address, module_req.response->modules[0]->size);
     kprintf("[ok] vfs: initrd %lu bytes\n", module_req.response->modules[0]->size);
+    hosttime_init();
 
     {
         char init_path[64];
