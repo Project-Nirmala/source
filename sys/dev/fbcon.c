@@ -1,5 +1,6 @@
 #include <fbcon.h>
 #include <limine.h>
+#include <sys/errno.h>
 #include <mm.h>
 #include <kern.h>
 
@@ -687,6 +688,69 @@ void fbcon_gfx(bool on)
     memset(fb, 0, fb_len);
     invalidate();
     fbcon_sync();
+}
+
+/* Switch to another size of an already mapped 32 bpp framebuffer. */
+int fbcon_set_mode(void *kva, uint64_t pa, uint32_t w, uint32_t h, uint32_t pitch)
+{
+    uint8_t *ncells, *nattrs;
+    uint32_t *nshown;
+    int s, ncols, nrows;
+
+    if (!ready || gfx || alt.on)
+        return -EBUSY;
+#if defined(CONFIG_FBCON_SCALE) && CONFIG_FBCON_SCALE > 0
+    s = CONFIG_FBCON_SCALE;
+#else
+    s = (int)(w / (80 * FONT_WIDTH));
+    if ((int)(h / (25 * FONT_HEIGHT)) < s)
+        s = (int)(h / (25 * FONT_HEIGHT));
+#endif
+    s = clamp_int(s, 1, 8);
+    ncols = (int)(w / (FONT_WIDTH * s));
+    nrows = (int)(h / (FONT_HEIGHT * s));
+    ncells = kzalloc((size_t)ncols * nrows);
+    nattrs = kzalloc((size_t)ncols * nrows);
+    nshown = kzalloc((size_t)ncols * nrows * sizeof(*nshown));
+    if (!ncells || !nattrs || !nshown) {
+        kfree(ncells);
+        kfree(nattrs);
+        kfree(nshown);
+        return -ENOMEM;
+    }
+    ready = false;
+    kfree(cells);
+    kfree(attrs);
+    kfree(shown);
+    kfree(alt.cells);
+    kfree(alt.attrs);
+    alt.cells = alt.attrs = NULL;
+    cells = ncells;
+    attrs = nattrs;
+    shown = nshown;
+    fb = kva;
+    fb_pa = pa;
+    fb_len = (uint64_t)pitch * h;
+    stride = pitch / 4;
+    width = w;
+    height = h;
+    scale = s;
+    cw = FONT_WIDTH * s;
+    ch = FONT_HEIGHT * s;
+    cols = ncols;
+    rows = nrows;
+    cx = cy = saved_cx = saved_cy = cur_row_shown = 0;
+    smtop = 0;
+    smbot = -1;
+    ptr_ov.visible = sel_ov.active = false;
+    dirty_top = 0;
+    dirty_bot = -1;
+    memset(fb, 0, fb_len);
+    fill_cells(0, 0, cols, rows);
+    invalidate();
+    ready = true;
+    fbcon_sync();
+    return 0;
 }
 
 bool fbcon_gfx_active(void)

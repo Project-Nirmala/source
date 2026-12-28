@@ -36,6 +36,7 @@ struct fbcon_fbinfo {
 bool fbcon_fbinfo(struct fbcon_fbinfo *o);
 void fbcon_gfx(bool on);
 bool fbcon_gfx_active(void);
+int  fbcon_set_mode(void *kva, uint64_t pa, uint32_t w, uint32_t h, uint32_t pitch);
 
 extern struct vnode fbtext_vnode;
 extern struct vnode fbdev_vnode;

@@ -52,6 +52,12 @@
 #define HDA_MAX_CONN    32
 #define HDA_SD_SIZE     0x20
 #define HDA_PCI_TCSEL   0x44
+#define INTEL_DEVC      0x78
+#define INTEL_NOSNOOP   0x0800u
+#define PINCAP_TRIGGER  0x0002u
+#define PINCAP_PRESENCE 0x0004u
+#define DEV_SPEAKER     1
+#define DEV_HEADPHONE   2
 
 #define SD_CTL          0x00
 #define SD_CTL2         0x02
@@ -98,9 +104,12 @@ struct hda_softc {
     paddr_t corb_pa, rirb_pa;
     unsigned corb_wp, rirb_rp;
     uint8_t codec, afg;
+    uint16_t present;
     uint32_t rates;
     struct hda_path out[HDA_MAX_DACS], in;
     unsigned nout;
+    uint8_t out_dev[HDA_MAX_DACS], out_ctl[HDA_MAX_DACS];
+    uint32_t out_cap[HDA_MAX_DACS];
     bool has_in;
     unsigned vol[AUDIO_NPORTS][2];
     struct hda_stream st[AUDIO_NDIRS];
@@ -278,6 +287,26 @@ static void hda_enable_path(struct hda_softc *sc, const struct hda_path *p)
     }
 }
 
+/* Mute the internal speakers while a headphone is plugged in. */
+static void hda_jack_sense(struct hda_softc *sc)
+{
+    bool plugged = false;
+    unsigned i, pin;
+
+    for (i = 0; i < sc->nout; i++) {
+        if (sc->out_dev[i] != DEV_HEADPHONE || !(sc->out_cap[i] & PINCAP_PRESENCE))
+            continue;
+        pin = sc->out[i].nid[0];
+        if (sc->out_cap[i] & PINCAP_TRIGGER)
+            hda_command(sc, pin, CORB_EXECUTE_PIN_SENSE, 0);
+        plugged |= hda_command(sc, pin, CORB_GET_PIN_SENSE, 0) >> 31;
+    }
+    for (i = 0; i < sc->nout; i++)
+        if (sc->out_dev[i] == DEV_SPEAKER)
+            hda_command(sc, sc->out[i].nid[0], CORB_SET_PIN_WIDGET_CONTROL,
+                        plugged ? 0 : sc->out_ctl[i]);
+}
+
 static void hda_apply_volume(struct hda_softc *sc)
 {
     unsigned i, l, r, nid;
@@ -373,10 +402,11 @@ static void hda_trigger(void *v, int dir)
     wr2(sc, reg + SD_FMT, (uint16_t)(hda_formats[s->rate_bit] | 0x11));
     wr1(sc, reg + SD_CTL2, (uint8_t)(s->tag << 4));
 
-    if (dir == AUDIO_PLAY)
+    if (dir == AUDIO_PLAY) {
+        hda_jack_sense(sc);
         for (i = 0; i < sc->nout; i++)
             hda_converter(sc, sc->out[i].nid[sc->out[i].n - 1], s);
-    else if (sc->has_in)
+    } else if (sc->has_in)
         hda_converter(sc, sc->in.nid[0], s);
 
     wr4(sc, HDA_INTCTL, rd4(sc, HDA_INTCTL) | HDA_INTCTL_GIE | 1u << s->index);
@@ -446,8 +476,7 @@ static int hda_controller_init(struct hda_softc *sc)
     present = rd2(sc, HDA_STATESTS) & HDA_STATESTS_SDIWAKE;
     if (!present)
         return -1;
-    for (sc->codec = 0; !(present & (1u << sc->codec)); sc->codec++)
-        ;
+    sc->present = present;
 
     wr1(sc, HDA_CORBCTL, 0);
     wr1(sc, HDA_RIRBCTL, 0);
@@ -455,8 +484,11 @@ static int hda_controller_init(struct hda_softc *sc)
     wr4(sc, HDA_CORBUBASE, 0);
     wr1(sc, HDA_CORBSIZE, HDA_CORBSIZE_CORBSIZE_256);
     wr2(sc, HDA_CORBRP, HDA_CORBRP_CORBRPRST);
-    hda_delay(100);
+    for (i = 0; i < 1000 && !(rd2(sc, HDA_CORBRP) & HDA_CORBRP_CORBRPRST); i++)
+        io_wait();
     wr2(sc, HDA_CORBRP, 0);
+    for (i = 0; i < 1000 && (rd2(sc, HDA_CORBRP) & HDA_CORBRP_CORBRPRST); i++)
+        io_wait();
     wr2(sc, HDA_CORBWP, 0);
     wr4(sc, HDA_RIRBLBASE, (uint32_t)sc->rirb_pa);
     wr4(sc, HDA_RIRBUBASE, 0);
@@ -505,10 +537,12 @@ static int hda_codec_init(struct hda_softc *sc)
         p->n = 0;
         if (!hda_find(sc, p, nid, COP_AWTYPE_AUDIO_OUTPUT, 0))
             continue;
-        sc->nout++;
+        sc->out_dev[sc->nout] = (uint8_t)dev;
+        sc->out_cap[sc->nout] = pincap;
+        sc->out_ctl[sc->nout] = PIN_OUT | ((pincap & 0x8) && dev == DEV_HEADPHONE ? PIN_HP_AMP : 0);
         hda_enable_path(sc, p);
-        hda_command(sc, nid, CORB_SET_PIN_WIDGET_CONTROL,
-                    PIN_OUT | ((pincap & 0x8) && dev == 2 ? PIN_HP_AMP : 0));
+        hda_command(sc, nid, CORB_SET_PIN_WIDGET_CONTROL, sc->out_ctl[sc->nout]);
+        sc->nout++;
         if (pincap & 0x10000)
             hda_command(sc, nid, CORB_SET_EAPD_BTL_ENABLE, 0x02);
     }
@@ -547,6 +581,20 @@ static int hda_codec_init(struct hda_softc *sc)
     return sc->nout ? 0 : -1;
 }
 
+/* Codec 0 may be HDMI only, so take the first one with an analog output. */
+static int hda_find_codec(struct hda_softc *sc)
+{
+    for (sc->codec = 0; sc->codec < 15; sc->codec++) {
+        if (!(sc->present & (1u << sc->codec)))
+            continue;
+        sc->nout = 0;
+        sc->has_in = false;
+        if (!hda_codec_init(sc))
+            return 0;
+    }
+    return -1;
+}
+
 void hda_init(void)
 {
     struct hda_softc *sc = &hda_sc;
@@ -566,6 +614,9 @@ void hda_init(void)
     pci_enable_mem_master(&d);
     pci_write32(d.bus, d.dev, d.fn, HDA_PCI_TCSEL,
                 pci_read32(d.bus, d.dev, d.fn, HDA_PCI_TCSEL) & ~0x7u);
+    if (d.vendor == 0x8086)
+        pci_write32(d.bus, d.dev, d.fn, INTEL_DEVC,
+                    pci_read32(d.bus, d.dev, d.fn, INTEL_DEVC) & ~INTEL_NOSNOOP);
     sc->regs = vmm_map_mmio(bar, HDA_MMIO_SIZE);
     sc->corb_pa = hda_dma(1);
     sc->rirb_pa = hda_dma(1);
@@ -573,7 +624,7 @@ void hda_init(void)
         return;
     sc->corb = P2V(sc->corb_pa);
     sc->rirb = P2V(sc->rirb_pa);
-    if (hda_controller_init(sc) < 0 || hda_codec_init(sc) < 0) {
+    if (hda_controller_init(sc) < 0 || hda_find_codec(sc) < 0) {
         kprintf("hda: no usable codec\n");
         return;
     }

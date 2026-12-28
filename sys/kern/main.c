@@ -11,6 +11,7 @@
 #include <mouse.h>
 #include <vmmdev.h>
 #include <fbcon.h>
+#include <svga.h>
 #include <sys/version.h>
 #include <fpu.h>
 #include <wallclock.h>
@@ -103,6 +104,7 @@ void kmain(void)
     kbd_init();
     mouse_init();
     vmmdev_init();
+    svga_init();
     proc_init();
     pit_init(HZ);
     wallclock_init();

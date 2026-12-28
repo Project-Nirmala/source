@@ -1,33 +1,25 @@
-/*
- * Copyright (c) 1997, 1998, 1999
- *	Bill Paul <wpaul@ee.columbia.edu>.  All rights reserved.
+/*-
+ * Copyright (c) 1994-1997 Matt Thomas (matt@3am-software.com)
+ * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
  * are met:
  * 1. Redistributions of source code must retain the above copyright
  *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- * 3. All advertising materials mentioning features or use of this software
- *    must display the following acknowledgement:
- *	This product includes software developed by Bill Paul.
- * 4. Neither the name of the author nor the names of any co-contributors
- *    may be used to endorse or promote products derived from this software
- *    without specific prior written permission.
+ * 2. The name of the author may not be used to endorse or promote products
+ *    derived from this software without specific prior written permission
  *
- * THIS SOFTWARE IS PROVIDED BY Bill Paul AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED.  IN NO EVENT SHALL Bill Paul OR THE VOICES IN HIS HEAD
- * BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
- * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
- * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
- * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
- * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
- * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF
- * THE POSSIBILITY OF SUCH DAMAGE.
+ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY EXPRESS OR
+ * IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
+ * OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
+ * IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY DIRECT, INDIRECT,
+ * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
+ * NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+ * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+ * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+ * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 #include <net.h>
 #include <pci.h>
@@ -49,7 +41,15 @@
 #define CSR_IMR     0x38
 #define CSR_SIO     0x48
 
-#define BUSCTL_RESET 0x00000001u
+/* Register bits and reset/SROM sequences follow OpenBSD de(4). */
+#define BUSCTL_RESET        0x00000001u
+#define BUSCTL_BURST32      0x00002000u
+#define BUSCTL_CACHE_ALIGN8 0x00004000u
+#define BUSCTL_READMULTIPLE 0x00200000u
+
+#define PCI_CFDA       0x40
+#define CFDA_SLEEP     0x80000000u
+#define CFDA_SNOOZE    0x40000000u
 
 #define NETCFG_RX_ON      0x00000002u
 #define NETCFG_FULLDUPLEX 0x00000200u
@@ -57,6 +57,9 @@
 #define NETCFG_PORTSEL    0x00040000u
 #define NETCFG_HEARTBEAT  0x00080000u
 #define NETCFG_STORENFWD  0x00200000u
+#define NETCFG_PCS        0x00800000u
+#define NETCFG_SCRAMBLER  0x01000000u
+#define NETCFG_MUSTBEONE  0x02000000u
 
 #define SIO_EE_CS        0x0001u
 #define SIO_EE_CLK       0x0002u
@@ -66,7 +69,7 @@
 #define SIO_ROMCTL_READ  0x4000u
 
 #define EE_ADDR_BITS 6
-#define EE_NODEADDR  10
+#define EE_WORDS     (1u << EE_ADDR_BITS)
 
 #define STAT_OWN      0x80000000u
 #define RXSTAT_ERR    0x00008000u
@@ -184,34 +187,59 @@ static int set_filter(const uint8_t mac[6])
     return transmit(TXCTL_SETUP, SETUP_LEN);
 }
 
+/* ISV format SROMs keep the address at byte 20, older ones at byte 0. */
+static void read_mac(uint8_t mac[6])
+{
+    uint8_t rom[EE_WORDS * 2];
+    unsigned i, off = 20;
+
+    for (i = 0; i < EE_WORDS; i++) {
+        uint16_t w = ee_read(i);
+
+        rom[2 * i] = (uint8_t)w;
+        rom[2 * i + 1] = (uint8_t)(w >> 8);
+    }
+    for (i = 8; i < 32 && rom[i] == 0xFF; i++)
+        ;
+    if (i == 32 || !memcmp(rom, rom + 16, 8))
+        off = 0;
+    memcpy(mac, rom + off, 6);
+}
+
 bool tulip_probe(uint8_t mac[6])
 {
     struct pci_dev d;
     paddr_t page, pa;
-    uint32_t mode;
+    uint32_t mode, cfda;
+    bool is21140;
     unsigned i;
 
-    if (!pci_find(TULIP_VENDOR, TULIP_21140, &d) &&
-        !pci_find(TULIP_VENDOR, TULIP_21143, &d))
+    is21140 = pci_find(TULIP_VENDOR, TULIP_21140, &d);
+    if (!is21140 && !pci_find(TULIP_VENDOR, TULIP_21143, &d))
         return false;
     if (!(d.bar[0] & 1))
         return false;
     pci_enable_io_master(&d);
     io = (uint16_t)(d.bar[0] & ~3u);
 
+    if (!is21140) {
+        cfda = pci_read32(d.bus, d.dev, d.fn, PCI_CFDA);
+        pci_write32(d.bus, d.dev, d.fn, PCI_CFDA, cfda & ~(CFDA_SLEEP | CFDA_SNOOZE));
+        delay(11000);
+    }
+
+    /* de(4): the port mode must be set in CSR6 before the software reset. */
+    mode = NETCFG_MUSTBEONE | NETCFG_STORENFWD | NETCFG_HEARTBEAT;
+    if (is21140)
+        mode |= NETCFG_PORTSEL | NETCFG_PCS | NETCFG_SCRAMBLER;
+    wr(CSR_NETCFG, mode);
     wr(CSR_BUSCTL, BUSCTL_RESET);
     delay(1000);
-    wr(CSR_BUSCTL, 0);
+    wr(CSR_BUSCTL, BUSCTL_BURST32 | BUSCTL_CACHE_ALIGN8 | BUSCTL_READMULTIPLE);
     delay(1000);
     wr(CSR_IMR, 0);
-    wr(CSR_NETCFG, 0);
 
-    for (i = 0; i < 3; i++) {
-        uint16_t w = ee_read(EE_NODEADDR + i);
-
-        mac[2 * i] = (uint8_t)w;
-        mac[2 * i + 1] = (uint8_t)(w >> 8);
-    }
+    read_mac(mac);
     if ((mac[0] & 1) || !(mac[0] | mac[1] | mac[2] | mac[3] | mac[4] | mac[5]))
         return false;
 
@@ -241,8 +269,7 @@ bool tulip_probe(uint8_t mac[6])
     wr(CSR_TXADDR, (uint32_t)(page + RXN * sizeof(struct desc)));
     wr(CSR_ISR, 0xFFFFFFFFu);
 
-    mode = NETCFG_STORENFWD | NETCFG_HEARTBEAT | NETCFG_PORTSEL |
-           NETCFG_FULLDUPLEX | NETCFG_TX_ON;
+    mode |= NETCFG_FULLDUPLEX | NETCFG_TX_ON;
     wr(CSR_NETCFG, mode);
     if (set_filter(mac) < 0)
         return false;

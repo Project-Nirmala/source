@@ -350,7 +350,8 @@ static int dhcp_run(void)
     memset(&dh, 0, sizeof(dh));
     dh.active = 1;
     dh.xid = 0x4E495230u ^ (uint32_t)pit_ticks();
-    for (t = 0; t < 5; t++) {
+    /* Some links, Hyper-V's among them, take seconds to pass traffic. */
+    for (t = 0; t < 12; t++) {
         dhcp_send(1);
         WAIT(dh.got_offer, 100, r);
         if (r == 0)
@@ -564,8 +565,11 @@ static void arp_input(const uint8_t *p, size_t len)
         arp_send(2, a->sha, htonl(ld32(a->spa)));
 }
 
+static unsigned rx_count;
+
 static void rx_frame(const uint8_t *f, size_t len)
 {
+    rx_count++;
     const struct eth *e = (const struct eth *)f;
 
     if (len < sizeof(*e))
@@ -645,10 +649,16 @@ int net_up(void)
     if (configured)
         return 0;
     if (dhcp_run() < 0) {
+        kprintf("[!!] net: no DHCP lease (%u frames received), using 10.0.2.15\n", rx_count);
         my_ip = 0x0A00020Fu;
         my_mask = 0xFFFFFF00u;
         my_gw = 0x0A000202u;
         my_dns = 0x0A000203u;
+    } else {
+        kprintf("[ok] net: dhcp %u.%u.%u.%u gw %u.%u.%u.%u dns %u.%u.%u.%u\n",
+                my_ip >> 24, (my_ip >> 16) & 255, (my_ip >> 8) & 255, my_ip & 255,
+                my_gw >> 24, (my_gw >> 16) & 255, (my_gw >> 8) & 255, my_gw & 255,
+                my_dns >> 24, (my_dns >> 16) & 255, (my_dns >> 8) & 255, my_dns & 255);
     }
     configured = 1;
     return 0;

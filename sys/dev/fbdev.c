@@ -1,4 +1,5 @@
 #include <fbcon.h>
+#include <svga.h>
 #include <proc.h>
 #include <mm.h>
 #include <kern.h>
@@ -129,7 +130,18 @@ static long fb_ioctl(struct vnode *vn, uint64_t req, uint64_t arg)
         fix.line_length = i.pitch;
         return copy_to_user(arg, &fix, sizeof(fix)) < 0 ? -EFAULT : 0;
     }
-    case FBIOPUT_VSCREENINFO:
+    case FBIOPUT_VSCREENINFO: {
+        struct fb_var_screeninfo var;
+
+        if (copy_from_user(&var, arg, sizeof(var)) < 0)
+            return -EFAULT;
+        if (var.xres == i.width && var.yres == i.height)
+            return 0;
+        if (curproc->euid)
+            return -EPERM;
+        v = svga_set_mode(var.xres, var.yres);
+        return v == -ENODEV ? 0 : v;
+    }
     case FBIOPAN_DISPLAY:
     case FBIOBLANK:
         return 0;
