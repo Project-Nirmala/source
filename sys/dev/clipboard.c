@@ -76,11 +76,13 @@ _Static_assert(__builtin_offsetof(struct call_req, p) == 44, "HGCM call layout")
 extern void devfs_add_chr(struct vnode *vn);
 
 static char text[CLIP_MAX];
+static char incoming[CLIP_MAX];
 static uint16_t wide[WIDE_MAX];
 static size_t text_len;
+static uint32_t seq = 1;
 static paddr_t call_page, wait_page;
 static uint32_t client;
-static bool waiting, guest_owns;
+static bool waiting, host_pending;
 
 static void *prepare(paddr_t page, uint32_t size, uint32_t type)
 {
@@ -206,12 +208,22 @@ static uint32_t to_wide(void)
     return (uint32_t)(o * 2);
 }
 
+static void commit(size_t len)
+{
+    if (len == text_len && !memcmp(text, incoming, len))
+        return;
+    memcpy(text, incoming, len);
+    text_len = len;
+    seq = (seq + 1) & 0x7FFFFFFF;
+    if (!seq)
+        seq = 1;
+}
+
 static void from_wide(size_t units)
 {
-    size_t i = 0;
+    size_t i = 0, len = 0;
 
-    text_len = 0;
-    while (i < units && wide[i] && text_len + 4 <= CLIP_MAX) {
+    while (i < units && wide[i] && len + 4 <= CLIP_MAX) {
         uint32_t c = wide[i++];
 
         if (c == '\r')
@@ -219,21 +231,22 @@ static void from_wide(size_t units)
         if (c >= 0xD800 && c < 0xDC00 && i < units)
             c = 0x10000 + ((c - 0xD800) << 10) + (wide[i++] - 0xDC00);
         if (c < 0x80) {
-            text[text_len++] = (char)c;
+            incoming[len++] = (char)c;
         } else if (c < 0x800) {
-            text[text_len++] = (char)(0xC0 | c >> 6);
-            text[text_len++] = (char)(0x80 | (c & 0x3F));
+            incoming[len++] = (char)(0xC0 | c >> 6);
+            incoming[len++] = (char)(0x80 | (c & 0x3F));
         } else if (c < 0x10000) {
-            text[text_len++] = (char)(0xE0 | c >> 12);
-            text[text_len++] = (char)(0x80 | (c >> 6 & 0x3F));
-            text[text_len++] = (char)(0x80 | (c & 0x3F));
+            incoming[len++] = (char)(0xE0 | c >> 12);
+            incoming[len++] = (char)(0x80 | (c >> 6 & 0x3F));
+            incoming[len++] = (char)(0x80 | (c & 0x3F));
         } else {
-            text[text_len++] = (char)(0xF0 | c >> 18);
-            text[text_len++] = (char)(0x80 | (c >> 12 & 0x3F));
-            text[text_len++] = (char)(0x80 | (c >> 6 & 0x3F));
-            text[text_len++] = (char)(0x80 | (c & 0x3F));
+            incoming[len++] = (char)(0xF0 | c >> 18);
+            incoming[len++] = (char)(0x80 | (c >> 12 & 0x3F));
+            incoming[len++] = (char)(0x80 | (c >> 6 & 0x3F));
+            incoming[len++] = (char)(0x80 | (c & 0x3F));
         }
     }
+    commit(len);
 }
 
 static void vbox_send(void)
@@ -245,6 +258,19 @@ static void vbox_send(void)
     parm_buffer(&r->p[1], PARM_IN, wide, bytes);
     if (submit(call_page))
         finish(call_page);
+}
+
+static void vbox_fetch(void)
+{
+    struct call_req *r = call_prepare(call_page, SHCL_DATA_READ, 3);
+
+    parm_value(&r->p[0], SHCL_FMT_UNICODE);
+    parm_buffer(&r->p[1], PARM_OUT, wide, sizeof(wide));
+    parm_value(&r->p[2], 0);
+    if (!submit(call_page) || !finish(call_page))
+        return;
+    if (r->p[2].u.value && r->p[2].u.value <= sizeof(wide))
+        from_wide(r->p[2].u.value / 2);
 }
 
 static void vbox_poll(void)
@@ -269,28 +295,15 @@ static void vbox_poll(void)
             return;
         }
         if (message == SHCL_MSG_FORMATS)
-            guest_owns = false;
+            host_pending = (formats & SHCL_FMT_UNICODE) != 0;
         if (message == SHCL_MSG_READ_DATA && (formats & SHCL_FMT_UNICODE))
             vbox_send();
         arm_wait();
     }
-}
-
-static void vbox_fetch(void)
-{
-    struct call_req *r;
-
-    vbox_poll();
-    if (!client || guest_owns)
-        return;
-    r = call_prepare(call_page, SHCL_DATA_READ, 3);
-    parm_value(&r->p[0], SHCL_FMT_UNICODE);
-    parm_buffer(&r->p[1], PARM_OUT, wide, sizeof(wide));
-    parm_value(&r->p[2], 0);
-    if (!submit(call_page) || !finish(call_page))
-        return;
-    if (r->p[2].u.value && r->p[2].u.value <= sizeof(wide))
-        from_wide(r->p[2].u.value / 2);
+    if (host_pending) {
+        host_pending = false;
+        vbox_fetch();
+    }
 }
 
 static void vbox_publish(void)
@@ -299,7 +312,7 @@ static void vbox_publish(void)
 
     if (!vbox_connect())
         return;
-    guest_owns = true;
+    host_pending = false;
     r = call_prepare(call_page, SHCL_REPORT_FORMATS, 1);
     parm_value(&r->p[0], SHCL_FMT_UNICODE);
     if (submit(call_page))
@@ -308,7 +321,7 @@ static void vbox_publish(void)
 
 static void vmw_fetch(void)
 {
-    uint32_t len, piece, b = 0;
+    uint32_t len, piece = 0, b = 0;
     size_t i, n = 0;
 
     len = vmware_call(VMW_GETSELLENGTH, &b);
@@ -320,9 +333,9 @@ static void vmw_fetch(void)
             piece = vmware_call(VMW_GETNEXTPIECE, &b);
         }
         if ((char)(piece >> (i % 4 * 8)) != '\r')
-            text[n++] = (char)(piece >> (i % 4 * 8));
+            incoming[n++] = (char)(piece >> (i % 4 * 8));
     }
-    text_len = n;
+    commit(n);
 }
 
 static void vmw_publish(void)
@@ -344,15 +357,22 @@ static bool is_vbox(void)
     return vmmdev_present();
 }
 
+static bool clip_update(void)
+{
+    if (is_vbox())
+        vbox_poll();
+    else if (vmware_present())
+        vmw_fetch();
+    else
+        return false;
+    return true;
+}
+
 static long clip_read(struct vnode *vn, uint64_t off, void *buf, size_t n)
 {
     (void)vn;
-    if (!off) {
-        if (is_vbox())
-            vbox_fetch();
-        else if (vmware_present())
-            vmw_fetch();
-    }
+    if (!off)
+        clip_update();
     if (off >= text_len)
         return 0;
     if (n > text_len - off)
@@ -385,11 +405,7 @@ static long clip_ioctl(struct vnode *vn, uint64_t req, uint64_t arg)
     (void)arg;
     if (req != CLIPIOC_POLL)
         return -ENOTTY;
-    if (is_vbox())
-        vbox_poll();
-    else if (!vmware_present())
-        return -ENODEV;
-    return 0;
+    return clip_update() ? (long)seq : -ENODEV;
 }
 
 static const struct vnops clip_ops = { .read = clip_read, .write = clip_write, .ioctl = clip_ioctl };

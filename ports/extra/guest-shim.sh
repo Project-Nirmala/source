@@ -1,5 +1,5 @@
 pkgname=guest-shim
-pkgver=0.2
+pkgver=0.3
 pkgrel=1
 pkgdesc="Time sync and clipboard for VirtualBox and VMware guests"
 depends="devel"
@@ -15,7 +15,7 @@ build() {
 #include <time.h>
 #include <unistd.h>
 
-#define INTERVAL 30
+#define INTERVAL 150
 #define MAX_DRIFT 2
 #define CLIPIOC_POLL 0x4301
 
@@ -61,7 +61,7 @@ int main(void)
             ioctl(clip, CLIPIOC_POLL, 0);
         if (ticks++ % INTERVAL == 0)
             sync_clock();
-        sleep(1);
+        usleep(200000);
     }
 }
 EOT

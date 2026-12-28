@@ -1,6 +1,6 @@
 pkgname=xinit
 pkgver=1.4.2
-pkgrel=2
+pkgrel=3
 pkgdesc="X session starter (xinit and startx) for Xnirmala"
 depends="devel xorgproto libx11 libxcb libxau libxdmcp xorg-server st xauth"
 source="http://archive.ubuntu.com/ubuntu/pool/main/x/xinit/xinit_1.4.2.orig.tar.gz dist/xinit-gen-nirmala-1.4.2.tar.gz"
@@ -28,6 +28,9 @@ exec /usr/bin/Xnirmala "$@" -nolisten tcp -fp built-ins -noreset > "${HOME:-/tmp
 EOT
     cat > "$pkgdir/etc/X11/xinit/xinitrc" <<'EOT'
 #!/bin/sh
+if command -v guest-clip > /dev/null 2>&1; then
+    guest-clip &
+fi
 if command -v dwm > /dev/null 2>&1; then
     exec dwm
 fi
