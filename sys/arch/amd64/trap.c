@@ -94,7 +94,7 @@ void trap_dispatch(struct trapframe *tf)
             proc_kill_self(exception_signal(v));
         }
         if (v == 3) {
-            kprintf("[trap] breakpoint at %016lx\n", tf->rip);
+            ktrace("[trap] breakpoint at %016lx\n", tf->rip);
             return;
         }
         kprintf("\n*** CPU EXCEPTION %lu: %s\n", v, exc_name[v]);

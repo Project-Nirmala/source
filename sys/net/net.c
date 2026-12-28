@@ -565,11 +565,8 @@ static void arp_input(const uint8_t *p, size_t len)
         arp_send(2, a->sha, htonl(ld32(a->spa)));
 }
 
-static unsigned rx_count;
-
 static void rx_frame(const uint8_t *f, size_t len)
 {
-    rx_count++;
     const struct eth *e = (const struct eth *)f;
 
     if (len < sizeof(*e))
@@ -649,7 +646,7 @@ int net_up(void)
     if (configured)
         return 0;
     if (dhcp_run() < 0) {
-        kprintf("[!!] net: no DHCP lease (%u frames received), using 10.0.2.15\n", rx_count);
+        kprintf("[!!] net: no DHCP lease, using 10.0.2.15\n");
         my_ip = 0x0A00020Fu;
         my_mask = 0xFFFFFF00u;
         my_gw = 0x0A000202u;
