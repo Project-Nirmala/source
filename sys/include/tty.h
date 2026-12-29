@@ -4,9 +4,12 @@
 #include <types.h>
 #include <sys/termios.h>
 
+struct vnode;
+
 #define TTY_LINE_MAX 255
 #define TTY_QSIZE    1024
 #define TTY_OSIZE    4096
+#define NVT          6
 
 struct tty {
     struct termios t;
@@ -21,13 +24,15 @@ struct tty {
     unsigned short rows;
     unsigned short cols;
     bool           is_pty;
+    int            vt;
     bool           hungup;
     uint8_t        out[TTY_OSIZE];
     size_t         out_head;
     size_t         out_count;
 };
 
-extern struct tty console_tty;
+extern struct tty vt_ttys[NVT];
+#define console_tty (vt_ttys[0])
 
 void tty_reset(struct tty *t, bool is_pty);
 void tty_receive(struct tty *t, uint8_t c);
@@ -37,10 +42,14 @@ bool tty_out_put(struct tty *t, uint8_t c);
 
 void tty_init(void);
 void tty_input(uint8_t c);
-long tty_read(void *buf, size_t n);
-long tty_write(const void *buf, size_t n);
-long tty_ioctl(uint64_t req, uint64_t arg);
-int  tty_readable(void);
+long tty_write_on(struct tty *t, const void *buf, size_t n);
+
+void vt_input(uint8_t c);
+void vt_switch(int n);
+int  vt_active(void);
+int  vt_current(void);
+struct vnode *vt_vnode(int n);
+void vt_register(void);
 
 void kbd_init(void);
 void serial_enable_rx(void);

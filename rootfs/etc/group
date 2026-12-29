@@ -1,3 +1,4 @@
 root:x:0:
 audio:x:63:
+video:x:44:
 sshd:x:74:

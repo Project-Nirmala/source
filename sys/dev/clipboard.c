@@ -409,7 +409,7 @@ static long clip_ioctl(struct vnode *vn, uint64_t req, uint64_t arg)
 }
 
 static const struct vnops clip_ops = { .read = clip_read, .write = clip_write, .ioctl = clip_ioctl };
-static struct vnode clip_vnode = { .type = VCHR, .ops = &clip_ops, .name = "clipboard", .mode = 020666 };
+static struct vnode clip_vnode = { .type = VCHR, .ops = &clip_ops, .name = "clipboard", .mode = 020660, .gid = 44 };
 
 void clipboard_init(void)
 {

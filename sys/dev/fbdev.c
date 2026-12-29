@@ -1,4 +1,5 @@
 #include <fbcon.h>
+#include <tty.h>
 #include <svga.h>
 #include <proc.h>
 #include <mm.h>
@@ -40,7 +41,7 @@ struct fb_fix_screeninfo {
     uint16_t      capabilities, reserved[2];
 };
 
-static int owner_pid;
+static int owner_pid[NVT];
 
 static long fb_read(struct vnode *vn, uint64_t off, void *buf, size_t n)
 {
@@ -82,8 +83,8 @@ static long fb_mmap(struct vnode *vn, uint64_t off, uint64_t len)
         return -ENODEV;
     if (off + len > PAGE_ALIGN_UP(i.len) || off + len < off)
         return -EINVAL;
-    fbcon_gfx(true);
-    owner_pid = curproc->pid;
+    fbcon_vt_gfx(vt_current(), true);
+    owner_pid[vt_current()] = curproc->pid;
     return (long)(i.pa + off);
 }
 
@@ -146,12 +147,12 @@ static long fb_ioctl(struct vnode *vn, uint64_t req, uint64_t arg)
     case FBIOBLANK:
         return 0;
     case KDSETMODE:
-        fbcon_gfx(arg == 1);
+        fbcon_vt_gfx(vt_current(), arg == 1);
         if (arg == 1)
-            owner_pid = curproc->pid;
+            owner_pid[vt_current()] = curproc->pid;
         return 0;
     case KDGETMODE:
-        v = fbcon_gfx_active() ? 1 : 0;
+        v = fbcon_vt_gfx_active(vt_current()) ? 1 : 0;
         return copy_to_user(arg, &v, sizeof(v)) < 0 ? -EFAULT : 0;
     default:
         return -ENOTTY;
@@ -160,10 +161,16 @@ static long fb_ioctl(struct vnode *vn, uint64_t req, uint64_t arg)
 
 static void fb_release(struct vnode *vn)
 {
+    int i;
+
     (void)vn;
-    if (fbcon_gfx_active() && owner_pid == curproc->pid) {
-        fbcon_gfx(false);
-        owner_pid = 0;
+    i = 0;
+    while (i < NVT) {
+        if (owner_pid[i] == curproc->pid) {
+            fbcon_vt_gfx(i, false);
+            owner_pid[i] = 0;
+        }
+        i++;
     }
 }
 
@@ -178,6 +185,7 @@ static const struct vnops fbdev_ops = {
 struct vnode fbdev_vnode = {
     .type = VCHR,
     .ops = &fbdev_ops,
-    .mode = 020666,
+    .mode = 020660,
+    .gid = 44,
     .name = "fb0",
 };

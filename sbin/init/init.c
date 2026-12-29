@@ -8,6 +8,9 @@
 #include <sys/swap.h>
 #include <sys/reboot.h>
 #include <signal.h>
+#include <sys/ioctl.h>
+
+#define NTTYS 6
 
 static pid_t spawn(const char *path, char *const argv[], char *const envp[])
 {
@@ -79,11 +82,40 @@ static void on_power_button(int sig)
     reboot(RB_POWER_OFF);
 }
 
-int main(int argc, char **argv, char **envp)
+static pid_t spawn_login(int n, char **envp)
 {
     static char *const login_argv[] = { "login", 0 };
-    pid_t pid, login;
-    int st;
+    char path[] = "/dev/tty1";
+    pid_t pid = fork();
+    int fd;
+
+    if (pid != 0) {
+        return pid;
+    }
+
+    path[8] = '1';
+    path[8] += n;
+
+    setsid();
+    fd = open(path, O_RDWR);
+    if (fd < 0) {
+        _exit(127);
+    }
+    ioctl(fd, TIOCSCTTY, 0);
+    dup2(fd, 0);
+    dup2(fd, 1);
+    dup2(fd, 2);
+    if (fd > 2) {
+        close(fd);
+    }
+    execve("/bin/login", login_argv, envp);
+    _exit(127);
+}
+
+int main(int argc, char **argv, char **envp)
+{
+    pid_t pid, login[NTTYS];
+    int i, st;
 
     (void)argc;
     (void)argv;
@@ -110,16 +142,18 @@ int main(int argc, char **argv, char **envp)
         spawn("/bin/guest-shim", shim_argv, envp);
     }
 
-    login = spawn("/bin/login", login_argv, envp);
+    for (i = 0; i < NTTYS; i++)
+        login[i] = spawn_login(i, envp);
     for (;;) {
         pid = wait(&st);
         if (pid < 0) {
             usleep(1000000);
             continue;
         }
-        if (pid == login) {
-            usleep(100000);
-            login = spawn("/bin/login", login_argv, envp);
-        }
+        for (i = 0; i < NTTYS; i++)
+            if (pid == login[i]) {
+                usleep(100000);
+                login[i] = spawn_login(i, envp);
+            }
     }
 }

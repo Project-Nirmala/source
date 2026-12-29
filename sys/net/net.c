@@ -646,13 +646,13 @@ int net_up(void)
     if (configured)
         return 0;
     if (dhcp_run() < 0) {
-        kprintf("[!!] net: no DHCP lease, using 10.0.2.15\n");
+        ktrace("[!!] net: no DHCP lease, using 10.0.2.15\n");
         my_ip = 0x0A00020Fu;
         my_mask = 0xFFFFFF00u;
         my_gw = 0x0A000202u;
         my_dns = 0x0A000203u;
     } else {
-        kprintf("[ok] net: dhcp %u.%u.%u.%u gw %u.%u.%u.%u dns %u.%u.%u.%u\n",
+        ktrace("[ok] net: dhcp %u.%u.%u.%u gw %u.%u.%u.%u dns %u.%u.%u.%u\n",
                 my_ip >> 24, (my_ip >> 16) & 255, (my_ip >> 8) & 255, my_ip & 255,
                 my_gw >> 24, (my_gw >> 16) & 255, (my_gw >> 8) & 255, my_gw & 255,
                 my_dns >> 24, (my_dns >> 16) & 255, (my_dns >> 8) & 255, my_dns & 255);

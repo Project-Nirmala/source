@@ -15,6 +15,7 @@
 #define _IONBF   2
 
 #define FOPEN_MAX 16
+#define P_tmpdir  "/tmp"
 typedef struct _FILE FILE;
 
 extern FILE *stdin;
@@ -89,6 +90,7 @@ int vsscanf(const char *s, const char *fmt, va_list ap);
 int     fseeko(FILE *f, off_t off, int whence);
 off_t   ftello(FILE *f);
 FILE   *tmpfile(void);
+char   *tempnam(const char *dir, const char *pfx);
 int     asprintf(char **out, const char *fmt, ...);
 int     vasprintf(char **out, const char *fmt, va_list ap);
 ssize_t getdelim(char **line, size_t *n, int delim, FILE *f);

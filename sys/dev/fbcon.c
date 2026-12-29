@@ -3,6 +3,7 @@
 #include <sys/errno.h>
 #include <mm.h>
 #include <kern.h>
+#include <tty.h>
 
 #define EARLY_SIZE 4096
 #define FLUSH_TICKS 2
@@ -14,19 +15,12 @@
 
 static uint32_t *fb;
 static uint64_t fb_pa, fb_len;
-static bool gfx;
 static uint32_t  stride;
 static uint32_t  width, height;
 static int       cw = FONT_WIDTH, ch = FONT_HEIGHT, scale = 1;
-static int       cols, rows, cx, cy, saved_cx, saved_cy;
+static int       cols, rows;
 static uint8_t   rshift, gshift, bshift, rsize, gsize, bsize;
-static bool      ready, cursor_on = true, reverse, bold;
-static uint32_t  fg_idx = 7, bg_idx = 0;
-static int       smtop, smbot = -1;
-
-static int      esc_state;
-static int      params[4], nparams;
-static bool     private_csi;
+static bool      ready;
 
 static char     early[EARLY_SIZE];
 static size_t   early_len;
@@ -34,21 +28,12 @@ static size_t   early_len;
 #define SEL_COLOR 15
 #define PTR_COLOR 14
 
-static uint8_t  *cells;
-static uint8_t  *attrs;
 static uint32_t *shown;
 
 static int      dirty_top, dirty_bot = -1;
 static int      cur_row_shown;
 static bool     timer_live;
 static unsigned ticks_since_paint;
-
-static struct {
-    uint8_t  *cells, *attrs;
-    int      cx, cy, top, bot;
-    uint32_t fg, bg;
-    bool     bold, reverse, on;
-} alt;
 
 static struct {
     int  col, row;
@@ -67,6 +52,25 @@ static const uint8_t palette[16][3] = {
     { 85, 85, 255 }, { 255, 85, 255 }, { 85, 255, 255 }, { 255, 255, 255 },
 };
 
+struct vc {
+    uint8_t  *cells, *attrs;
+    int      cx, cy, saved_cx, saved_cy, smtop, smbot;
+    bool     cursor_on, reverse, bold, private_csi, gfx;
+    uint32_t fg_idx, bg_idx;
+    int      esc_state, params[4], nparams;
+    struct {
+        uint8_t *cells, *attrs;
+        int      cx, cy, top, bot;
+        uint32_t fg, bg;
+        bool     bold, reverse, on;
+    } alt;
+};
+
+#define VC_INIT { .smbot = -1, .cursor_on = true, .fg_idx = 7 }
+
+static struct vc vcs[NVT] = { VC_INIT, VC_INIT, VC_INIT, VC_INIT, VC_INIT, VC_INIT };
+static struct vc *vc = &vcs[0], *vis = &vcs[0];
+
 static uint32_t pack(uint32_t idx)
 {
     const uint8_t *c = palette[idx & 15];
@@ -78,15 +82,17 @@ static uint32_t pack(uint32_t idx)
 
 static uint8_t cur_attr(void)
 {
-    uint32_t fg = fg_idx, bg = bg_idx;
+    uint32_t fg = vc->fg_idx, bg = vc->bg_idx;
 
-    if (bold && fg < 8)
+    if (vc->bold && fg < 8)
         fg += 8;
-    return (uint8_t)(reverse ? bg | fg << 4 : fg | bg << 4);
+    return (uint8_t)(vc->reverse ? bg | fg << 4 : fg | bg << 4);
 }
 
 static void damage(int top, int bot)
 {
+    if (vc != vis)
+        return;
     if (dirty_bot < dirty_top) {
         dirty_top = top;
         dirty_bot = bot;
@@ -100,14 +106,16 @@ static void damage(int top, int bot)
 
 static void invalidate(void)
 {
+    if (vc != vis)
+        return;
     memset(shown, 0xFF, (size_t)cols * rows * sizeof(*shown));
     damage(0, rows - 1);
 }
 
 static void set_cells(size_t at, size_t n, uint8_t c)
 {
-    memset(cells + at, c, n);
-    memset(attrs + at, cur_attr(), n);
+    memset(vc->cells + at, c, n);
+    memset(vc->attrs + at, cur_attr(), n);
 }
 
 static void fill_cells(int x0, int y0, int x1, int y1)
@@ -167,21 +175,21 @@ void fbcon_sync(void)
 {
     int col, row, curcol;
 
-    if (!ready || gfx)
+    if (!ready || vis->gfx)
         return;
-    curcol = cx < cols ? cx : cols - 1;
+    curcol = vc->cx < cols ? vc->cx : cols - 1;
     damage(cur_row_shown, cur_row_shown);
-    damage(cy, cy);
+    damage(vc->cy, vc->cy);
     for (row = dirty_top; row <= dirty_bot; row++) {
         for (col = 0; col < cols; col++) {
             size_t i = (size_t)row * cols + col;
-            uint32_t key = cells[i] | (uint32_t)attrs[i] << 8;
+            uint32_t key = vc->cells[i] | (uint32_t)vc->attrs[i] << 8;
 
             if (sel_ov.active && (int)i >= sel_ov.start && (int)i <= sel_ov.end)
                 key |= K_SEL;
             if (ptr_ov.visible && col == ptr_ov.col && row == ptr_ov.row)
                 key |= K_PTR;
-            if (cursor_on && col == curcol && row == cy)
+            if (vc->cursor_on && col == curcol && row == vc->cy)
                 key |= K_CUR;
             if (shown[i] != key) {
                 paint_cell(col, row, key);
@@ -189,7 +197,7 @@ void fbcon_sync(void)
             }
         }
     }
-    cur_row_shown = cy;
+    cur_row_shown = vc->cy;
     dirty_top = 0;
     dirty_bot = -1;
     ticks_since_paint = 0;
@@ -223,7 +231,7 @@ static int clamp_int(int v, int lo, int hi)
 
 static int reg_bot(void)
 {
-    return smbot < 0 || smbot >= rows ? rows - 1 : smbot;
+    return vc->smbot < 0 || vc->smbot >= rows ? rows - 1 : vc->smbot;
 }
 
 static void scroll_region(int top, int bot)
@@ -231,45 +239,45 @@ static void scroll_region(int top, int bot)
     size_t from = (size_t)(top + 1) * cols, to = (size_t)top * cols;
     size_t n = (size_t)(bot - top) * cols;
 
-    memmove(cells + to, cells + from, n);
-    memmove(attrs + to, attrs + from, n);
+    memmove(vc->cells + to, vc->cells + from, n);
+    memmove(vc->attrs + to, vc->attrs + from, n);
     set_cells((size_t)bot * cols, (size_t)cols, ' ');
     damage(top, bot);
 }
 
 static void newline(void)
 {
-    if (cy == reg_bot())
-        scroll_region(smtop, cy);
-    else if (cy < rows - 1)
-        cy++;
+    if (vc->cy == reg_bot())
+        scroll_region(vc->smtop, vc->cy);
+    else if (vc->cy < rows - 1)
+        vc->cy++;
 }
 
 static void clamp(void)
 {
-    if (cx < 0)
-        cx = 0;
-    if (cx > cols)
-        cx = cols;
-    if (cy < 0)
-        cy = 0;
-    if (cy >= rows)
-        cy = rows - 1;
+    if (vc->cx < 0)
+        vc->cx = 0;
+    if (vc->cx > cols)
+        vc->cx = cols;
+    if (vc->cy < 0)
+        vc->cy = 0;
+    if (vc->cy >= rows)
+        vc->cy = rows - 1;
 }
 
 static int param(int i, int def)
 {
-    return i < nparams && params[i] > 0 ? params[i] : def;
+    return i < vc->nparams && vc->params[i] > 0 ? vc->params[i] : def;
 }
 
 static void erase_display(int mode)
 {
     if (mode == 0) {
-        fill_cells(cx < cols ? cx : cols, cy, cols, cy + 1);
-        fill_cells(0, cy + 1, cols, rows);
+        fill_cells(vc->cx < cols ? vc->cx : cols, vc->cy, cols, vc->cy + 1);
+        fill_cells(0, vc->cy + 1, cols, rows);
     } else if (mode == 1) {
-        fill_cells(0, 0, cols, cy);
-        fill_cells(0, cy, (cx < cols ? cx : cols - 1) + 1, cy + 1);
+        fill_cells(0, 0, cols, vc->cy);
+        fill_cells(0, vc->cy, (vc->cx < cols ? vc->cx : cols - 1) + 1, vc->cy + 1);
     } else {
         fill_cells(0, 0, cols, rows);
         invalidate();
@@ -279,116 +287,116 @@ static void erase_display(int mode)
 static void erase_line(int mode)
 {
     if (mode == 0)
-        fill_cells(cx < cols ? cx : cols, cy, cols, cy + 1);
+        fill_cells(vc->cx < cols ? vc->cx : cols, vc->cy, cols, vc->cy + 1);
     else if (mode == 1)
-        fill_cells(0, cy, (cx < cols ? cx : cols - 1) + 1, cy + 1);
+        fill_cells(0, vc->cy, (vc->cx < cols ? vc->cx : cols - 1) + 1, vc->cy + 1);
     else
-        fill_cells(0, cy, cols, cy + 1);
+        fill_cells(0, vc->cy, cols, vc->cy + 1);
 }
 
 static void sgr(void)
 {
     int i;
 
-    if (nparams == 0) {
-        reverse = bold = false;
-        fg_idx = 7;
-        bg_idx = 0;
+    if (vc->nparams == 0) {
+        vc->reverse = vc->bold = false;
+        vc->fg_idx = 7;
+        vc->bg_idx = 0;
         return;
     }
-    for (i = 0; i < nparams; i++) {
-        int p = params[i];
+    for (i = 0; i < vc->nparams; i++) {
+        int p = vc->params[i];
 
         if (p == 0) {
-            reverse = bold = false;
-            fg_idx = 7;
-            bg_idx = 0;
+            vc->reverse = vc->bold = false;
+            vc->fg_idx = 7;
+            vc->bg_idx = 0;
         } else if (p == 1) {
-            bold = true;
+            vc->bold = true;
         } else if (p == 22) {
-            bold = false;
+            vc->bold = false;
         } else if (p == 7) {
-            reverse = true;
+            vc->reverse = true;
         } else if (p == 27) {
-            reverse = false;
+            vc->reverse = false;
         } else if (p >= 30 && p <= 37) {
-            fg_idx = (uint32_t)(p - 30);
+            vc->fg_idx = (uint32_t)(p - 30);
         } else if (p == 39) {
-            fg_idx = 7;
+            vc->fg_idx = 7;
         } else if (p >= 40 && p <= 47) {
-            bg_idx = (uint32_t)(p - 40);
+            vc->bg_idx = (uint32_t)(p - 40);
         } else if (p == 49) {
-            bg_idx = 0;
+            vc->bg_idx = 0;
         } else if (p >= 90 && p <= 97) {
-            fg_idx = (uint32_t)(p - 90 + 8);
+            vc->fg_idx = (uint32_t)(p - 90 + 8);
         }
     }
 }
 
 static void alt_enter(void)
 {
-    if (alt.on) {
+    if (vc->alt.on) {
         erase_display(2);
-        cx = cy = 0;
+        vc->cx = vc->cy = 0;
         return;
     }
-    if (!alt.attrs)
-        alt.attrs = kzalloc((size_t)cols * rows);
-    if (!alt.cells)
-        alt.cells = kzalloc((size_t)cols * rows);
-    if (!alt.attrs || !alt.cells) {
+    if (!vc->alt.attrs)
+        vc->alt.attrs = kzalloc((size_t)cols * rows);
+    if (!vc->alt.cells)
+        vc->alt.cells = kzalloc((size_t)cols * rows);
+    if (!vc->alt.attrs || !vc->alt.cells) {
         erase_display(2);
-        cx = cy = 0;
+        vc->cx = vc->cy = 0;
         return;
     }
-    memcpy(alt.attrs, attrs, (size_t)cols * rows);
-    memcpy(alt.cells, cells, (size_t)cols * rows);
-    alt.cx = cx;
-    alt.cy = cy;
-    alt.top = smtop;
-    alt.bot = smbot;
-    alt.fg = fg_idx;
-    alt.bg = bg_idx;
-    alt.bold = bold;
-    alt.reverse = reverse;
-    alt.on = true;
-    reverse = bold = false;
-    fg_idx = 7;
-    bg_idx = 0;
+    memcpy(vc->alt.attrs, vc->attrs, (size_t)cols * rows);
+    memcpy(vc->alt.cells, vc->cells, (size_t)cols * rows);
+    vc->alt.cx = vc->cx;
+    vc->alt.cy = vc->cy;
+    vc->alt.top = vc->smtop;
+    vc->alt.bot = vc->smbot;
+    vc->alt.fg = vc->fg_idx;
+    vc->alt.bg = vc->bg_idx;
+    vc->alt.bold = vc->bold;
+    vc->alt.reverse = vc->reverse;
+    vc->alt.on = true;
+    vc->reverse = vc->bold = false;
+    vc->fg_idx = 7;
+    vc->bg_idx = 0;
     erase_display(2);
-    cx = cy = 0;
-    smtop = 0;
-    smbot = -1;
+    vc->cx = vc->cy = 0;
+    vc->smtop = 0;
+    vc->smbot = -1;
 }
 
 static void alt_leave(void)
 {
-    if (!alt.on)
+    if (!vc->alt.on)
         return;
-    memcpy(attrs, alt.attrs, (size_t)cols * rows);
-    memcpy(cells, alt.cells, (size_t)cols * rows);
+    memcpy(vc->attrs, vc->alt.attrs, (size_t)cols * rows);
+    memcpy(vc->cells, vc->alt.cells, (size_t)cols * rows);
     invalidate();
-    cx = alt.cx;
-    cy = alt.cy;
-    smtop = alt.top;
-    smbot = alt.bot;
-    fg_idx = alt.fg;
-    bg_idx = alt.bg;
-    bold = alt.bold;
-    reverse = alt.reverse;
-    alt.on = false;
+    vc->cx = vc->alt.cx;
+    vc->cy = vc->alt.cy;
+    vc->smtop = vc->alt.top;
+    vc->smbot = vc->alt.bot;
+    vc->fg_idx = vc->alt.fg;
+    vc->bg_idx = vc->alt.bg;
+    vc->bold = vc->alt.bold;
+    vc->reverse = vc->alt.reverse;
+    vc->alt.on = false;
 }
 
 static void csi(char final)
 {
     int n = param(0, 1);
 
-    if (private_csi) {
-        int mode = nparams ? params[0] : 0;
+    if (vc->private_csi) {
+        int mode = vc->nparams ? vc->params[0] : 0;
 
         if (final == 'h' || final == 'l') {
             if (mode == 25) {
-                cursor_on = final == 'h';
+                vc->cursor_on = final == 'h';
             } else if (mode == 1049 || mode == 1047 || mode == 47) {
                 if (final == 'h')
                     alt_enter();
@@ -401,17 +409,17 @@ static void csi(char final)
     switch (final) {
     case 'H':
     case 'f':
-        cy = param(0, 1) - 1;
-        cx = param(1, 1) - 1;
+        vc->cy = param(0, 1) - 1;
+        vc->cx = param(1, 1) - 1;
         break;
-    case 'A': cy -= n; break;
-    case 'B': cy += n; break;
-    case 'C': cx += n; break;
-    case 'D': cx -= n; break;
-    case 'G': cx = n - 1; break;
-    case 'd': cy = n - 1; break;
-    case 'J': erase_display(nparams ? params[0] : 0); break;
-    case 'K': erase_line(nparams ? params[0] : 0); break;
+    case 'A': vc->cy -= n; break;
+    case 'B': vc->cy += n; break;
+    case 'C': vc->cx += n; break;
+    case 'D': vc->cx -= n; break;
+    case 'G': vc->cx = n - 1; break;
+    case 'd': vc->cy = n - 1; break;
+    case 'J': erase_display(vc->nparams ? vc->params[0] : 0); break;
+    case 'K': erase_line(vc->nparams ? vc->params[0] : 0); break;
     case 'm': sgr(); break;
     case 'r': {
         int t = param(0, 1) - 1, b = param(1, rows) - 1;
@@ -420,14 +428,14 @@ static void csi(char final)
             t = 0;
             b = rows - 1;
         }
-        smtop = t;
-        smbot = b;
-        cx = 0;
-        cy = 0;
+        vc->smtop = t;
+        vc->smbot = b;
+        vc->cx = 0;
+        vc->cy = 0;
         break;
     }
-    case 's': saved_cx = cx; saved_cy = cy; break;
-    case 'u': cx = saved_cx; cy = saved_cy; break;
+    case 's': vc->saved_cx = vc->cx; vc->saved_cy = vc->cy; break;
+    case 'u': vc->cx = vc->saved_cx; vc->cy = vc->saved_cy; break;
     default: break;
     }
     clamp();
@@ -435,91 +443,154 @@ static void csi(char final)
 
 static void feed(char c)
 {
-    if (esc_state == 1) {
+    if (vc->esc_state == 1) {
         if (c == '[') {
-            esc_state = 2;
-            nparams = 0;
-            params[0] = params[1] = params[2] = params[3] = 0;
-            private_csi = false;
+            vc->esc_state = 2;
+            vc->nparams = 0;
+            vc->params[0] = vc->params[1] = vc->params[2] = vc->params[3] = 0;
+            vc->private_csi = false;
             return;
         }
-        esc_state = 0;
+        vc->esc_state = 0;
         if (c == '7') {
-            saved_cx = cx;
-            saved_cy = cy;
+            vc->saved_cx = vc->cx;
+            vc->saved_cy = vc->cy;
         } else if (c == '8') {
-            cx = saved_cx;
-            cy = saved_cy;
+            vc->cx = vc->saved_cx;
+            vc->cy = vc->saved_cy;
         }
         return;
     }
-    if (esc_state == 2) {
+    if (vc->esc_state == 2) {
         if (c == '?') {
-            private_csi = true;
+            vc->private_csi = true;
         } else if (c >= '0' && c <= '9') {
-            if (nparams == 0)
-                nparams = 1;
-            if (nparams <= 4)
-                params[nparams - 1] = params[nparams - 1] * 10 + (c - '0');
+            if (vc->nparams == 0)
+                vc->nparams = 1;
+            if (vc->nparams <= 4)
+                vc->params[vc->nparams - 1] = vc->params[vc->nparams - 1] * 10 + (c - '0');
         } else if (c == ';') {
-            if (nparams == 0)
-                nparams = 1;
-            if (nparams < 4)
-                nparams++;
+            if (vc->nparams == 0)
+                vc->nparams = 1;
+            if (vc->nparams < 4)
+                vc->nparams++;
         } else if (c >= 0x40 && c <= 0x7E) {
-            esc_state = 0;
+            vc->esc_state = 0;
             csi(c);
         } else if (c < 0x20 || c > 0x7E) {
-            esc_state = 0;
+            vc->esc_state = 0;
         }
         return;
     }
     switch (c) {
     case 0x1B:
-        esc_state = 1;
+        vc->esc_state = 1;
         break;
     case '\n':
         newline();
         break;
     case '\r':
-        cx = 0;
+        vc->cx = 0;
         break;
     case '\b':
-        if (cx > 0)
-            cx--;
+        if (vc->cx > 0)
+            vc->cx--;
         break;
     case '\t':
-        cx = (cx + 8) & ~7;
-        if (cx >= cols)
-            cx = cols - 1;
+        vc->cx = (vc->cx + 8) & ~7;
+        if (vc->cx >= cols)
+            vc->cx = cols - 1;
         break;
     default:
         if ((uint8_t)c < 0x20 || (uint8_t)c == 0x7F)
             break;
-        if (cx >= cols) {
-            cx = 0;
+        if (vc->cx >= cols) {
+            vc->cx = 0;
             newline();
         }
-        put_cell(cx, cy, c);
-        cx++;
+        put_cell(vc->cx, vc->cy, c);
+        vc->cx++;
         break;
     }
 }
 
-void fbcon_putc(char c)
+void fbcon_vt_putc(int n, char c)
 {
-    if (gfx)
-        return;
     if (!ready) {
-        if (early_len < EARLY_SIZE)
+        if (!n && early_len < EARLY_SIZE)
             early[early_len++] = c;
         return;
     }
-    if (sel_ov.active) {
+    vc = &vcs[n];
+    if (vc == vis && sel_ov.active) {
         sel_ov.active = false;
         damage(0, rows - 1);
     }
     feed(c);
+    vc = vis;
+}
+
+void fbcon_putc(char c)
+{
+    fbcon_vt_putc(0, c);
+}
+
+static bool vc_alloc(struct vc *set, int ncols, int nrows)
+{
+    int i;
+
+    for (i = 0; i < NVT; i++) {
+        set[i].cells = kzalloc((size_t)ncols * nrows);
+        set[i].attrs = kzalloc((size_t)ncols * nrows);
+        if (!set[i].cells || !set[i].attrs)
+            break;
+    }
+    if (i != NVT) {
+        while (i >= 0) {
+            kfree(set[i].cells);
+            kfree(set[i].attrs);
+            i--;
+        }
+        return false;
+    }
+    return true;
+}
+
+static void vc_clear_all(void)
+{
+    int i;
+
+    for (i = 0; i < NVT; i++) {
+        vc = &vcs[i];
+        vc->cx = vc->cy = vc->saved_cx = vc->saved_cy = 0;
+        vc->smtop = 0;
+        vc->smbot = -1;
+        fill_cells(0, 0, cols, rows);
+    }
+    vc = vis;
+}
+
+void fbcon_vt_show(int n)
+{
+    struct vc *next;
+
+    if (!ready) {
+        return;
+    }
+    next = &vcs[n];
+    if (next == vis) {
+        return;
+    }
+    vis = next;
+    vc = next;
+    ptr_ov.visible = false;
+    sel_ov.active = false;
+    cur_row_shown = 0;
+    if (vis->gfx)
+        return;
+    memset(fb, 0, fb_len);
+    invalidate();
+    fbcon_sync();
 }
 
 void fbcon_init(struct limine_framebuffer_response *resp)
@@ -563,19 +634,13 @@ void fbcon_init(struct limine_framebuffer_response *resp)
     ch = FONT_HEIGHT * scale;
     cols = (int)(width / cw);
     rows = (int)(height / ch);
-    cx = cy = 0;
-    cells = kzalloc((size_t)cols * rows);
-    attrs = kzalloc((size_t)cols * rows);
     shown = kzalloc((size_t)cols * rows * sizeof(*shown));
-    if (!cells || !attrs || !shown) {
-        kfree(cells);
-        kfree(attrs);
+    if (!shown || !vc_alloc(vcs, cols, rows)) {
         kfree(shown);
-        cells = NULL;
         return;
     }
     memset(fb, 0, bytes);
-    fill_cells(0, 0, cols, rows);
+    vc_clear_all();
     invalidate();
     ready = true;
 
@@ -607,7 +672,7 @@ void fbcon_pixel_info(unsigned *w, unsigned *h, unsigned *cellw, unsigned *cellh
 
 bool fbcon_text_ready(void)
 {
-    return ready && cells;
+    return ready && vis->cells;
 }
 
 bool fbcon_selection_active(void)
@@ -619,17 +684,17 @@ size_t fbcon_text_copy(unsigned start, void *dst, size_t len)
 {
     size_t total = (size_t)cols * rows;
 
-    if (!cells || start >= total)
+    if (!vc->cells || start >= total)
         return 0;
     if (len > total - start)
         len = total - start;
-    memcpy(dst, cells + start, len);
+    memcpy(dst, vc->cells + start, len);
     return len;
 }
 
 void fbcon_set_pointer(int col, int row, bool visible)
 {
-    if (gfx || !fbcon_text_ready())
+    if (vis->gfx || !fbcon_text_ready())
         return;
     damage(ptr_ov.row, ptr_ov.row);
     ptr_ov.col = clamp_int(col, 0, cols - 1);
@@ -643,7 +708,7 @@ void fbcon_set_selection(int start, int end)
 {
     int last;
 
-    if (gfx || !fbcon_text_ready())
+    if (vis->gfx || !fbcon_text_ready())
         return;
     last = cols * rows - 1;
     if (start < 0 || end < start || start > last) {
@@ -676,29 +741,44 @@ bool fbcon_fbinfo(struct fbcon_fbinfo *o)
     return true;
 }
 
-void fbcon_gfx(bool on)
+void fbcon_vt_gfx(int n, bool on)
 {
-    if (!ready || on == gfx)
-        return;
-    if (on) {
-        gfx = true;
+    struct vc *target = &vcs[n];
+
+    if (!ready) {
         return;
     }
-    gfx = false;
+    if (target->gfx == on) {
+        return;
+    }
+    target->gfx = on;
+    if (on) {
+        return;
+    }
+    if (target != vis) {
+        return;
+    }
     memset(fb, 0, fb_len);
     invalidate();
     fbcon_sync();
 }
 
-/* Switch to another size of an already mapped 32 bpp framebuffer. */
+bool fbcon_vt_gfx_active(int n)
+{
+    return vcs[n].gfx;
+}
+
 int fbcon_set_mode(void *kva, uint64_t pa, uint32_t w, uint32_t h, uint32_t pitch)
 {
-    uint8_t *ncells, *nattrs;
+    struct vc next[NVT];
     uint32_t *nshown;
-    int s, ncols, nrows;
+    int i, s, ncols, nrows;
 
-    if (!ready || gfx || alt.on)
+    if (!ready || vis->gfx)
         return -EBUSY;
+    for (i = 0; i < NVT; i++)
+        if (vcs[i].alt.on)
+            return -EBUSY;
 #if defined(CONFIG_FBCON_SCALE) && CONFIG_FBCON_SCALE > 0
     s = CONFIG_FBCON_SCALE;
 #else
@@ -709,24 +789,22 @@ int fbcon_set_mode(void *kva, uint64_t pa, uint32_t w, uint32_t h, uint32_t pitc
     s = clamp_int(s, 1, 8);
     ncols = (int)(w / (FONT_WIDTH * s));
     nrows = (int)(h / (FONT_HEIGHT * s));
-    ncells = kzalloc((size_t)ncols * nrows);
-    nattrs = kzalloc((size_t)ncols * nrows);
     nshown = kzalloc((size_t)ncols * nrows * sizeof(*nshown));
-    if (!ncells || !nattrs || !nshown) {
-        kfree(ncells);
-        kfree(nattrs);
+    if (!nshown || !vc_alloc(next, ncols, nrows)) {
         kfree(nshown);
         return -ENOMEM;
     }
     ready = false;
-    kfree(cells);
-    kfree(attrs);
+    for (i = 0; i < NVT; i++) {
+        kfree(vcs[i].cells);
+        kfree(vcs[i].attrs);
+        kfree(vcs[i].alt.cells);
+        kfree(vcs[i].alt.attrs);
+        vcs[i].alt.cells = vcs[i].alt.attrs = NULL;
+        vcs[i].cells = next[i].cells;
+        vcs[i].attrs = next[i].attrs;
+    }
     kfree(shown);
-    kfree(alt.cells);
-    kfree(alt.attrs);
-    alt.cells = alt.attrs = NULL;
-    cells = ncells;
-    attrs = nattrs;
     shown = nshown;
     fb = kva;
     fb_pa = pa;
@@ -739,14 +817,12 @@ int fbcon_set_mode(void *kva, uint64_t pa, uint32_t w, uint32_t h, uint32_t pitc
     ch = FONT_HEIGHT * s;
     cols = ncols;
     rows = nrows;
-    cx = cy = saved_cx = saved_cy = cur_row_shown = 0;
-    smtop = 0;
-    smbot = -1;
+    cur_row_shown = 0;
     ptr_ov.visible = sel_ov.active = false;
     dirty_top = 0;
     dirty_bot = -1;
     memset(fb, 0, fb_len);
-    fill_cells(0, 0, cols, rows);
+    vc_clear_all();
     invalidate();
     ready = true;
     fbcon_sync();
@@ -755,5 +831,5 @@ int fbcon_set_mode(void *kva, uint64_t pa, uint32_t w, uint32_t h, uint32_t pitc
 
 bool fbcon_gfx_active(void)
 {
-    return gfx;
+    return vis->gfx;
 }

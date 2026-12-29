@@ -16,7 +16,7 @@
 #include <err.h>
 #include <sys/ioctl.h>
 
-size_t strlcpy(char *dst, const char *src, size_t size)
+__attribute__((weak)) size_t strlcpy(char *dst, const char *src, size_t size)
 {
     size_t len = strlen(src);
 

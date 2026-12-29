@@ -34,7 +34,10 @@ struct fbcon_fbinfo {
 };
 
 bool fbcon_fbinfo(struct fbcon_fbinfo *o);
-void fbcon_gfx(bool on);
+void fbcon_vt_putc(int n, char c);
+void fbcon_vt_show(int n);
+void fbcon_vt_gfx(int n, bool on);
+bool fbcon_vt_gfx_active(int n);
 bool fbcon_gfx_active(void);
 int  fbcon_set_mode(void *kva, uint64_t pa, uint32_t w, uint32_t h, uint32_t pitch);
 

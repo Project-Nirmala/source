@@ -13,7 +13,7 @@
 #define SIGTTIN  21
 #define SIGWINCH 28
 
-struct tty console_tty;
+struct tty vt_ttys[NVT];
 
 static unsigned short ser_rows, ser_cols;
 
@@ -42,8 +42,18 @@ static void emit(struct tty *t, uint8_t c)
 {
     if (t->is_pty)
         tty_out_put(t, c);
-    else
+    else if (!t->vt)
         serial_putc((char)c);
+    else {
+        if (c == '\n') {
+            if (t->t.c_oflag & OPOST) {
+                if (t->t.c_oflag & ONLCR) {
+                    fbcon_vt_putc(t->vt, '\r');
+                }
+            }
+        }
+        fbcon_vt_putc(t->vt, (char)c);
+    }
 }
 
 static void echo_char(struct tty *t, uint8_t c)
@@ -116,7 +126,12 @@ void tty_reset(struct tty *t, bool is_pty)
 
 void tty_init(void)
 {
-    tty_reset(&console_tty, false);
+    int i;
+
+    for (i = 0; i < NVT; i++) {
+        tty_reset(&vt_ttys[i], false);
+        vt_ttys[i].vt = i;
+    }
 }
 
 static bool esc_filtered(struct tty *t, uint8_t c)
@@ -311,11 +326,15 @@ long tty_ioctl_on(struct tty *t, uint64_t req, uint64_t arg)
         if (t->is_pty) {
             ws.ws_row = t->rows;
             ws.ws_col = t->cols;
-        } else if (ser_rows && ser_cols) {
+        } else if (!t->vt && ser_rows && ser_cols) {
             ws.ws_row = ser_rows;
             ws.ws_col = ser_cols;
         }
-        if (!t->is_pty && fbcon_rows() > 0 && (!ser_rows || (unsigned)fbcon_rows() < ws.ws_row)) {
+        if (t->vt && fbcon_rows() > 0) {
+            ws.ws_row = (unsigned short)fbcon_rows();
+            ws.ws_col = (unsigned short)fbcon_cols();
+        }
+        if (!t->is_pty && !t->vt && fbcon_rows() > 0 && (!ser_rows || (unsigned)fbcon_rows() < ws.ws_row)) {
             ws.ws_row = (unsigned short)fbcon_rows();
             if (!ser_cols || (unsigned)fbcon_cols() < ws.ws_col)
                 ws.ws_col = (unsigned short)fbcon_cols();
@@ -348,28 +367,32 @@ void tty_input(uint8_t c)
     fbcon_flush();
 }
 
-long tty_read(void *buf, size_t n)
-{
-    return tty_read_on(&console_tty, buf, n);
-}
-
-long tty_write(const void *buf, size_t n)
+long tty_write_on(struct tty *t, const void *buf, size_t n)
 {
     const char *p = buf;
     size_t i;
 
-    for (i = 0; i < n; i++)
-        serial_putc(p[i]);
+    int which = t->vt;
+    char ch;
+
+    i = 0;
+    while (i < n) {
+        ch = p[i];
+        i++;
+
+        if (which == 0) {
+            serial_putc(ch);
+        } else {
+            if (ch == '\n') {
+                if (t->t.c_oflag & OPOST) {
+                    if (t->t.c_oflag & ONLCR) {
+                        fbcon_vt_putc(which, '\r');
+                    }
+                }
+            }
+            fbcon_vt_putc(which, ch);
+        }
+    }
     fbcon_flush();
     return (long)n;
-}
-
-long tty_ioctl(uint64_t req, uint64_t arg)
-{
-    return tty_ioctl_on(&console_tty, req, arg);
-}
-
-int tty_readable(void)
-{
-    return console_tty.q_count > 0 || console_tty.eof_pending;
 }

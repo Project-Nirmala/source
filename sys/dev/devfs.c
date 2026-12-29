@@ -8,11 +8,12 @@
 #include <swap.h>
 #include <mouse.h>
 #include <kbd.h>
+#include <tty.h>
 #include <fbcon.h>
 
 #define MAX_NODES 48
 #define MAX_PARTS 16
-#define MAX_CHR   24
+#define MAX_CHR   40
 
 struct devnode {
     struct vnode   vn;
@@ -362,6 +363,8 @@ struct vnode *devfs_by_rdev(uint32_t rdev)
     static const struct { uint32_t rdev; const char *name; } map[] = {
         { 0x103, "null" }, { 0x105, "zero" }, { 0x107, "full" }, { 0x108, "random" },
         { 0x109, "urandom" }, { 0x500, "tty" }, { 0x501, "console" }, { 0x502, "ptmx" },
+        { 0x400, "tty0" }, { 0x401, "tty1" }, { 0x402, "tty2" }, { 0x403, "tty3" },
+        { 0x404, "tty4" }, { 0x405, "tty5" }, { 0x406, "tty6" },
     };
     unsigned i, j;
 
@@ -414,6 +417,7 @@ void devfs_init(void)
         scan_disk(drv);
     }
     devfs_add_chr(&console_vnode);
+    vt_register();
     devfs_add_chr(&kbd_vnode);
     nulldev_init();
     hda_init();

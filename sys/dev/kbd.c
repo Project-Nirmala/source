@@ -19,6 +19,8 @@
 #define SC_RSHIFT 0x36
 #define SC_CTRL   0x1D
 #define SC_CAPS   0x3A
+#define SC_ALT    0x38
+#define SC_F1     0x3B
 #define SC_COUNT  58
 
 struct keymap {
@@ -62,10 +64,12 @@ int kbd_set_map(const char *name)
 }
 
 static bool shift, ctrl, caps, extended;
+static bool hot_ctrl, hot_alt;
 
 #define RAW_SIZE 256u
 static struct {
     bool     on;
+    int      vt;
     unsigned head, count;
     uint8_t  buf[RAW_SIZE];
 } raw;
@@ -122,7 +126,7 @@ static const char *ext_seq(uint8_t code)
 static void emit_seq(const char *seq)
 {
     while (seq && *seq)
-        tty_input((uint8_t)*seq++);
+        vt_input((uint8_t)*seq++);
 }
 
 static void kbd_irq(struct trapframe *tf)
@@ -141,7 +145,32 @@ static void kbd_irq(struct trapframe *tf)
             mouse_byte(sc);
             continue;
         }
-        if (raw.on) {
+        if (code == SC_CTRL) {
+            if (release) {
+                hot_ctrl = false;
+            } else {
+                hot_ctrl = true;
+            }
+        } else if (code == SC_ALT) {
+            if (release) {
+                hot_alt = false;
+            } else {
+                hot_alt = true;
+            }
+        } else if (hot_ctrl && hot_alt) {
+            int target = (int)code - SC_F1;
+
+            if (release == false && target >= 0 && target < NVT) {
+                extended = false;
+                vt_switch(target);
+                continue;
+            }
+        }
+        if (raw.on && raw.vt == vt_active()) {
+            if (code == SC_CTRL)
+                ctrl = !release;
+            if (code == SC_LSHIFT || code == SC_RSHIFT)
+                shift = !release;
             if (sc != 0xFA && sc != 0xFE && sc != 0xFF && sc != 0x00)
                 raw_push(sc);
             continue;
@@ -208,7 +237,7 @@ static void kbd_irq(struct trapframe *tf)
             else if (c == ' ')
                 c = 0;
         }
-        tty_input((uint8_t)c);
+        vt_input((uint8_t)c);
     }
 }
 
@@ -274,6 +303,7 @@ static long kbd_ioctl(struct vnode *vn, uint64_t req, uint64_t arg)
         if (copy_from_user(&v, arg, sizeof(v)) < 0)
             return -EFAULT;
         raw.on = v != 0;
+        raw.vt = vt_current();
         raw.head = raw.count = 0;
         shift = ctrl = extended = false;
         skip_bytes = 0;

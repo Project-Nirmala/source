@@ -1241,3 +1241,23 @@ char *mktemp(char *tmpl)
     unlink(tmpl);
     return tmpl;
 }
+
+__attribute__((weak)) char *tempnam(const char *dir, const char *pfx)
+{
+    const char *d = getenv("TMPDIR");
+    char path[PATH_MAX];
+    int n;
+
+    if (d == NULL || access(d, W_OK) != 0)
+        d = dir;
+    if (d == NULL || access(d, W_OK) != 0)
+        d = P_tmpdir;
+    n = snprintf(path, sizeof(path), "%s/%.5sXXXXXX", d, pfx ? pfx : "tmp");
+    if (n < 0 || (size_t)n >= sizeof(path)) {
+        errno = ENAMETOOLONG;
+        return NULL;
+    }
+    if (mktemp(path) == NULL || path[0] == '\0')
+        return NULL;
+    return strdup(path);
+}

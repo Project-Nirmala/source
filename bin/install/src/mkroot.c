@@ -279,6 +279,14 @@ static int write_extras(struct lemon *l, const struct account *acc, unsigned nac
             first = 0;
         }
     n += (size_t)snprintf(group + n, sizeof(group) - n, "\n");
+    n += (size_t)snprintf(group + n, sizeof(group) - n, "video:x:44:");
+    first = 1;
+    for (i = 1; i < nacc; i++)
+        if (acc[i].audio) {
+            n += (size_t)snprintf(group + n, sizeof(group) - n, "%s%s", first ? "" : ",", acc[i].name);
+            first = 0;
+        }
+    n += (size_t)snprintf(group + n, sizeof(group) - n, "\n");
     for (i = 1; i < nacc; i++)
         n += (size_t)snprintf(group + n, sizeof(group) - n, "%s:x:%u:\n", acc[i].name, (unsigned)acc[i].gid);
     if (write_file(l, "/etc", "group", 0644, group, n) < 0)

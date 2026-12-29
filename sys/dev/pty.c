@@ -269,7 +269,14 @@ static int devtty_open(struct vnode **vn)
             *vn = &ptys[i].slave;
             return slave_open(vn);
         }
+    struct tty *mine = curproc->ctty;
+
     *vn = &console_vnode;
+    if (mine != NULL) {
+        if (mine->is_pty == false) {
+            *vn = vt_vnode(mine->vt);
+        }
+    }
     return 0;
 }
 
