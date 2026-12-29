@@ -1,0 +1,36 @@
+.Dd December 29, 2026
+.Dt NVME 4
+.Os NirmalaSYS
+.Sh NAME
+.Nm nvme
+.Nd NVM Express disk driver
+.Sh DESCRIPTION
+The
+.Nm
+driver attaches an NVMe controller of PCI class 0x010802.
+Only namespace 1 is used, as
+.Pa /dev/nvme0n1 .
+Commands are completed by polling.
+.Sh DIAGNOSTICS
+.Bl -tag -width Ds
+.It Li "nvme: controller needs pages larger than 4K"
+The minimum page size of the controller is unsupported.
+.It Li "nvme: controller did not become ready"
+Controller reset or enable timed out.
+.It Li "nvme: queue setup failed"
+The I/O queues could not be created.
+.It Li "nvme: namespace 1 not available"
+Namespace 1 could not be identified.
+.It Li "nvme: only 512-byte sectors are supported"
+The namespace uses another sector size.
+.El
+.Sh SEE ALSO
+.Xr ahci 4 ,
+.Xr pci 4
+.Sh EXTERNAL DOCUMENTATION
+.Bl -bullet -compact
+.It
+NVM Express, Inc., NVM Express Base Specification.
+.It
+.Lk https://man.openbsd.org/nvme.4 "OpenBSD nvme(4)"
+.El

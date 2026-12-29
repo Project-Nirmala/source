@@ -1,0 +1,41 @@
+.Dd December 29, 2026
+.Dt MOUSE 4
+.Os NirmalaSYS
+.Sh NAME
+.Nm mouse
+.Nd PS/2 mouse driver
+.Sh DESCRIPTION
+The
+.Nm
+driver supports PS/2 mice, with or without a wheel, on IRQ 12.
+Reading returns whole
+.Vt struct mouse_event
+records and blocks while none are queued.
+A buffer smaller than one record fails with
+.Er EINVAL .
+The structures are in
+.In sys/mouse.h .
+.Sh FILES
+.Bl -tag -width /dev/clipboard
+.It Pa /dev/mouse
+Mouse event stream.
+.El
+.Sh IOCTLS
+.Bl -tag -width SNDCTL_DSP_SETFRAGMENT
+.It Dv FIONREAD
+Get the number of bytes queued.
+.It Dv NIR_MOUSEINFO
+Get presence, ID, wheel and overrun count.
+.It Dv NIR_MOUSEABS
+Get the absolute host pointer from
+.Xr vmmdev 4 ,
+with coordinates up to 65536.
+.El
+.Sh SEE ALSO
+.Xr kbd 4 ,
+.Xr vmmdev 4
+.Sh EXTERNAL DOCUMENTATION
+.Bl -bullet -compact
+.It
+.Lk https://man.openbsd.org/pms.4 "OpenBSD pms(4)"
+.El

@@ -1,0 +1,28 @@
+.Dd December 29, 2026
+.Dt E1000 4
+.Os NirmalaSYS
+.Sh NAME
+.Nm e1000
+.Nd Intel PRO/1000 Ethernet driver
+.Sh DESCRIPTION
+The
+.Nm
+driver supports Intel (vendor 0x8086) adapters with device IDs
+0x1004, 0x100C, 0x100E, 0x100F, 0x1015, 0x1019, 0x101E, 0x1026, 0x1027 and 0x1028.
+.Pp
+The network stack uses one interface only.
+Drivers are probed in this order:
+.Xr virtio_net 4 ,
+.Nm ,
+.Xr pcnet 4 ,
+.Xr tulip 4 .
+Received frames are collected by polling.
+.Sh SEE ALSO
+.Xr pci 4
+.Sh EXTERNAL DOCUMENTATION
+.Bl -bullet -compact
+.It
+Intel, PCI/PCI-X Family of Gigabit Ethernet Controllers Software Developer's Manual.
+.It
+.Lk https://man.openbsd.org/em.4 "OpenBSD em(4)"
+.El

@@ -1,0 +1,76 @@
+.Dd December 29, 2026
+.Dt AUDIO 4
+.Os NirmalaSYS
+.Sh NAME
+.Nm audio
+.Nd OSS-compatible audio device
+.Sh DESCRIPTION
+The
+.Nm
+driver provides PCM playback and capture on top of
+.Xr hda 4
+or
+.Xr auich 4 .
+Only one process may have the PCM device open; another open fails with
+.Er EBUSY .
+Sample formats are
+.Dv AFMT_U8
+and
+.Dv AFMT_S16_LE .
+A new open selects stereo
+.Dv AFMT_S16_LE .
+.Sh FILES
+.Bl -tag -width /dev/clipboard
+.It Pa /dev/dsp
+PCM device, mode 0660, group 63.
+.It Pa /dev/audio
+Same as /dev/dsp.
+.It Pa /dev/mixer
+Mixer.
+.El
+.Sh IOCTLS
+.Bl -tag -width SNDCTL_DSP_SETFRAGMENT
+.It Dv SNDCTL_DSP_RESET
+Stop and discard queued data.
+.It Dv SNDCTL_DSP_SYNC
+Wait until playback drains.
+.It Dv SNDCTL_DSP_POST
+Start queued output.
+.It Dv SNDCTL_DSP_NONBLOCK
+Make I/O non-blocking.
+.It Dv SNDCTL_DSP_GETBLKSIZE
+Get the block size.
+.It Dv SNDCTL_DSP_GETFMTS
+Get supported formats.
+.It Dv SNDCTL_DSP_GETCAPS
+Get capabilities.
+.It Dv SNDCTL_DSP_GETODELAY
+Get queued output bytes.
+.It Dv SNDCTL_DSP_GETOSPACE
+Get free output space.
+.It Dv SNDCTL_DSP_GETISPACE
+Get available input.
+.It Dv SNDCTL_DSP_SPEED
+Set the sample rate.
+.It Dv SNDCTL_DSP_STEREO
+Select mono or stereo.
+.It Dv SNDCTL_DSP_CHANNELS
+Set the channel count.
+.It Dv SNDCTL_DSP_SETFMT
+Set or query the format.
+.It Dv SNDCTL_DSP_SETFRAGMENT
+Request a fragment layout.
+.El
+.Pp
+The mixer has the channels volume, pcm and reclev.
+Levels are 0 to 100, left in the low byte and right in the next.
+The only record source is the microphone.
+.Sh SEE ALSO
+.Xr ac97 4 ,
+.Xr auich 4 ,
+.Xr hda 4
+.Sh EXTERNAL DOCUMENTATION
+.Bl -bullet -compact
+.It
+4Front Technologies, Open Sound System programming interface.
+.El

@@ -1,0 +1,27 @@
+.Dd December 29, 2026
+.Dt VIRTIO_NET 4
+.Os NirmalaSYS
+.Sh NAME
+.Nm virtio_net
+.Nd VirtIO network driver
+.Sh DESCRIPTION
+The
+.Nm
+driver supports VirtIO network devices (vendor 0x1AF4, device 0x1000) using the legacy interface.
+.Pp
+The network stack uses one interface only.
+Drivers are probed in this order:
+.Nm ,
+.Xr e1000 4 ,
+.Xr pcnet 4 ,
+.Xr tulip 4 .
+Received frames are collected by polling.
+.Sh SEE ALSO
+.Xr virtio_blk 4
+.Sh EXTERNAL DOCUMENTATION
+.Bl -bullet -compact
+.It
+OASIS, Virtual I/O Device (VIRTIO) Specification.
+.It
+.Lk https://man.openbsd.org/vio.4 "OpenBSD vio(4)"
+.El

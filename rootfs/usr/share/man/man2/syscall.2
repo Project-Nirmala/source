@@ -1,0 +1,289 @@
+.Dd December 29, 2026
+.Dt SYSCALL 2
+.Os NirmalaSYS
+.Sh NAME
+.Nm syscall
+.Nd NirmalaSYS system call interface
+.Sh SYNOPSIS
+.In sys/syscall.h
+.Ft long
+.Fn __syscall6 "long number" "long a1" "long a2" "long a3" "long a4" "long a5" "long a6"
+.Sh DESCRIPTION
+A system call is a request from a user process for a service of the kernel.
+The
+.Fn __syscall6
+function, provided by the C library,
+loads the registers described below and executes the
+.Ic syscall
+instruction.
+Arguments that a system call does not use are ignored.
+.Pp
+No header declares
+.Fn __syscall6 ;
+the caller must declare it.
+Most programs should call the C library wrapper for a service instead.
+.Ss Calling convention
+On amd64, registers are assigned as follows:
+.Bl -column "Argument 1" "Register" -offset indent
+.It Sy Value Ta Sy Register
+.It number Ta Li %rax
+.It argument 1 Ta Li %rdi
+.It argument 2 Ta Li %rsi
+.It argument 3 Ta Li %rdx
+.It argument 4 Ta Li %r10
+.It argument 5 Ta Li %r8
+.It argument 6 Ta Li %r9
+.It result Ta Li %rax
+.El
+.Pp
+The
+.Ic syscall
+instruction overwrites
+.Li %rcx
+and
+.Li %r11 .
+.Ss Numbering
+Numbers are defined as
+.Dv SYS_ Ns Ar name
+constants in
+.In sys/syscall.h .
+They follow the Linux amd64 numbering, except for those listed under
+.Sx NirmalaSYS extensions .
+The tables below give each name without the
+.Dv SYS_
+prefix.
+.Ss Process and scheduling
+.Bl -column "rt_sigprocmask" "Number" "Arguments"
+.It Sy Name Ta Sy Number Ta Sy Arguments
+.It Dv fork Ta 57 Ta none
+.It Dv execve Ta 59 Ta Va "path, argv, envp"
+.It Dv exit Ta 60 Ta Va "status"
+.It Dv wait4 Ta 61 Ta Va "pid, status, options"
+.It Dv getpid Ta 39 Ta none
+.It Dv getppid Ta 110 Ta none
+.It Dv sched_yield Ta 24 Ta none
+.It Dv getpriority Ta 140 Ta Va "which, who"
+.It Dv setpriority Ta 141 Ta Va "which, who, prio"
+.It Dv brk Ta 12 Ta Va "addr"
+.It Dv times Ta 100 Ta Va "buf"
+.El
+.Ss Credentials, sessions and process groups
+.Bl -column "rt_sigprocmask" "Number" "Arguments"
+.It Sy Name Ta Sy Number Ta Sy Arguments
+.It Dv getuid Ta 102 Ta none
+.It Dv geteuid Ta 107 Ta none
+.It Dv getgid Ta 104 Ta none
+.It Dv getegid Ta 108 Ta none
+.It Dv setuid Ta 105 Ta Va "uid"
+.It Dv setgid Ta 106 Ta Va "gid"
+.It Dv setresuid Ta 117 Ta Va "ruid, euid, suid"
+.It Dv setresgid Ta 119 Ta Va "rgid, egid, sgid"
+.It Dv getgroups Ta 115 Ta Va "size, list"
+.It Dv setgroups Ta 116 Ta Va "size, list"
+.It Dv setsid Ta 112 Ta none
+.It Dv getsid Ta 124 Ta Va "pid"
+.It Dv setpgid Ta 109 Ta Va "pid, pgid"
+.It Dv getpgid Ta 121 Ta Va "pid"
+.It Dv getpgrp Ta 111 Ta none
+.El
+.Ss Memory
+.Bl -column "rt_sigprocmask" "Number" "Arguments"
+.It Sy Name Ta Sy Number Ta Sy Arguments
+.It Dv mmap Ta 9 Ta Va "addr, len, prot, flags, fd, off"
+.It Dv mprotect Ta 10 Ta Va "addr, len, prot"
+.It Dv munmap Ta 11 Ta Va "addr, len"
+.El
+.Ss File descriptors and I/O
+.Bl -column "rt_sigprocmask" "Number" "Arguments"
+.It Sy Name Ta Sy Number Ta Sy Arguments
+.It Dv read Ta 0 Ta Va "fd, buf, count"
+.It Dv write Ta 1 Ta Va "fd, buf, count"
+.It Dv pread64 Ta 17 Ta Va "fd, buf, count, off"
+.It Dv pwrite64 Ta 18 Ta Va "fd, buf, count, off"
+.It Dv open Ta 2 Ta Va "path, flags, mode"
+.It Dv creat Ta 85 Ta Va "path, mode"
+.It Dv close Ta 3 Ta Va "fd"
+.It Dv lseek Ta 8 Ta Va "fd, off, whence"
+.It Dv dup Ta 32 Ta Va "fd"
+.It Dv dup2 Ta 33 Ta Va "oldfd, newfd"
+.It Dv pipe Ta 22 Ta Va "fds"
+.It Dv fcntl Ta 72 Ta Va "fd, cmd, arg"
+.It Dv ioctl Ta 16 Ta Va "fd, req, arg"
+.It Dv flock Ta 73 Ta Va "fd, operation"
+.It Dv poll Ta 7 Ta Va "fds, nfds, timeout"
+.It Dv ppoll Ta 271 Ta Va "fds, nfds, timeout, mask"
+.It Dv fsync Ta 74 Ta Va "fd"
+.It Dv sync Ta 162 Ta none
+.El
+.Ss File system
+.Bl -column "rt_sigprocmask" "Number" "Arguments"
+.It Sy Name Ta Sy Number Ta Sy Arguments
+.It Dv stat Ta 4 Ta Va "path, sb"
+.It Dv lstat Ta 6 Ta Va "path, sb"
+.It Dv fstat Ta 5 Ta Va "fd, sb"
+.It Dv access Ta 21 Ta Va "path, mode"
+.It Dv chmod Ta 90 Ta Va "path, mode"
+.It Dv fchmod Ta 91 Ta Va "fd, mode"
+.It Dv chown Ta 92 Ta Va "path, uid, gid"
+.It Dv fchown Ta 93 Ta Va "fd, uid, gid"
+.It Dv lchown Ta 94 Ta Va "path, uid, gid"
+.It Dv umask Ta 95 Ta Va "mask"
+.It Dv utime Ta 132 Ta Va "path, times"
+.It Dv truncate Ta 76 Ta Va "path, len"
+.It Dv ftruncate Ta 77 Ta Va "fd, len"
+.It Dv link Ta 86 Ta Va "from, to"
+.It Dv symlink Ta 88 Ta Va "target, path"
+.It Dv readlink Ta 89 Ta Va "path, buf, size"
+.It Dv unlink Ta 87 Ta Va "path"
+.It Dv rename Ta 82 Ta Va "from, to"
+.It Dv mkdir Ta 83 Ta Va "path, mode"
+.It Dv rmdir Ta 84 Ta Va "path"
+.It Dv mknod Ta 133 Ta Va "path, mode, dev"
+.It Dv getdents64 Ta 217 Ta Va "fd, buf, count"
+.It Dv getcwd Ta 79 Ta Va "buf, size"
+.It Dv chdir Ta 80 Ta Va "path"
+.It Dv fchdir Ta 81 Ta Va "fd"
+.It Dv chroot Ta 161 Ta Va "path"
+.It Dv statfs Ta 137 Ta Va "path, buf"
+.El
+.Ss Signals and timers
+.Bl -column "rt_sigprocmask" "Number" "Arguments"
+.It Sy Name Ta Sy Number Ta Sy Arguments
+.It Dv kill Ta 62 Ta Va "pid, sig"
+.It Dv rt_sigaction Ta 13 Ta Va "sig, act, oact, size"
+.It Dv rt_sigprocmask Ta 14 Ta Va "how, set, oset, size"
+.It Dv rt_sigreturn Ta 15 Ta none
+.It Dv rt_sigpending Ta 127 Ta Va "set, size"
+.It Dv rt_sigsuspend Ta 130 Ta Va "mask, size"
+.It Dv pause Ta 34 Ta none
+.It Dv alarm Ta 37 Ta Va "seconds"
+.It Dv setitimer Ta 38 Ta Va "which, value, ovalue"
+.El
+.Ss Time
+.Bl -column "rt_sigprocmask" "Number" "Arguments"
+.It Sy Name Ta Sy Number Ta Sy Arguments
+.It Dv time Ta 201 Ta Va "t"
+.It Dv gettimeofday Ta 96 Ta Va "tv"
+.It Dv clock_gettime Ta 228 Ta Va "clock, ts"
+.It Dv clock_settime Ta 227 Ta Va "clock, ts"
+.It Dv nanosleep Ta 35 Ta Va "req, rem"
+.El
+.Ss Sockets
+.Bl -column "rt_sigprocmask" "Number" "Arguments"
+.It Sy Name Ta Sy Number Ta Sy Arguments
+.It Dv socket Ta 41 Ta Va "domain, type, protocol"
+.It Dv socketpair Ta 53 Ta Va "domain, type, protocol, sv"
+.It Dv bind Ta 49 Ta Va "fd, addr, len"
+.It Dv listen Ta 50 Ta Va "fd, backlog"
+.It Dv accept Ta 43 Ta Va "fd, addr, len"
+.It Dv accept4 Ta 288 Ta Va "fd, addr, len, flags"
+.It Dv connect Ta 42 Ta Va "fd, addr, len"
+.It Dv sendto Ta 44 Ta Va "fd, buf, len, flags, addr, alen"
+.It Dv recvfrom Ta 45 Ta Va "fd, buf, len, flags, addr, alen"
+.It Dv sendmsg Ta 46 Ta Va "fd, msg"
+.It Dv recvmsg Ta 47 Ta Va "fd, msg"
+.It Dv shutdown Ta 48 Ta Va "fd, how"
+.It Dv getsockname Ta 51 Ta Va "fd, addr, len"
+.It Dv getpeername Ta 52 Ta Va "fd, addr, len"
+.It Dv setsockopt Ta 54 Ta Va "fd, level, name, val, len"
+.It Dv getsockopt Ta 55 Ta Va "fd, level, name, val, len"
+.El
+.Ss System administration
+.Bl -column "rt_sigprocmask" "Number" "Arguments"
+.It Sy Name Ta Sy Number Ta Sy Arguments
+.It Dv uname Ta 63 Ta Va "buf"
+.It Dv sysinfo Ta 99 Ta Va "info"
+.It Dv sethostname Ta 170 Ta Va "name, len"
+.It Dv getrandom Ta 318 Ta Va "buf, len, flags"
+.It Dv swapon Ta 167 Ta Va "path, flags"
+.It Dv swapoff Ta 168 Ta Va "path"
+.It Dv reboot Ta 169 Ta Va "magic, magic2, cmd"
+.El
+.Ss NirmalaSYS extensions
+.Bl -column "rt_sigprocmask" "Number" "Arguments"
+.It Sy Name Ta Sy Number Ta Sy Arguments
+.It Dv netinfo Ta 400 Ta Va "info"
+.It Dv netset Ta 401 Ta Va "info"
+.It Dv setkeymap Ta 402 Ta Va "name"
+.It Dv __sysctl Ta 403 Ta Va "name, namelen, oldp, oldlenp, newp, newlen"
+.El
+.Sh RETURN VALUES
+.Fn __syscall6
+returns the value left in
+.Li %rax
+by the kernel.
+A value from \-4095 to \-1 is a negated error number.
+.Va errno
+is not modified.
+The C library wrappers instead return \-1 and store the error number in
+.Va errno .
+.Pp
+A system call interrupted by a signal whose action was installed with
+.Dv SA_RESTART
+is restarted if it is one of
+.Dv read ,
+.Dv write ,
+.Dv open ,
+.Dv ioctl ,
+.Dv wait4 ,
+.Dv accept ,
+.Dv accept4 ,
+.Dv recvfrom
+or
+.Dv sendto .
+.Sh EXAMPLES
+Write a message to standard output without using a wrapper:
+.Bd -literal -offset indent
+#include <sys/syscall.h>
+
+long __syscall6(long, long, long, long, long, long, long);
+
+int
+main(void)
+{
+	static const char msg[] = "hello\en";
+
+	return __syscall6(SYS_write, 1, (long)msg, sizeof(msg) - 1,
+	    0, 0, 0) < 0;
+}
+.Ed
+.Sh ERRORS
+The following errors are common to many system calls:
+.Bl -tag -width Er
+.It Bq Er ENOSYS
+The system call number is not implemented.
+.It Bq Er EFAULT
+An argument points outside the process address space.
+.It Bq Er EBADF
+A file descriptor argument is not valid.
+.It Bq Er EINVAL
+An argument has an invalid value.
+.It Bq Er EPERM
+The caller lacks the required privilege.
+.It Bq Er EINTR
+The call was interrupted by a signal.
+.El
+.Sh CAVEATS
+Linux numbering does not imply Linux behaviour.
+In particular:
+.Bl -bullet
+.It
+.Dv ppoll
+takes its timeout as an integer number of milliseconds,
+not as a pointer to a
+.Vt struct timespec .
+.It
+.Dv fsync
+ignores its argument and synchronizes all block devices.
+.It
+.Dv wait4
+ignores a resource usage argument and rejects a
+.Fa pid
+less than \-1.
+.It
+.Dv clock_settime
+accepts only clock 0 and discards nanoseconds.
+.It
+.Dv getrandom
+returns at most 65536 bytes per call.
+.El

@@ -1,0 +1,26 @@
+.Dd December 29, 2026
+.Dt NULL 4
+.Os NirmalaSYS
+.Sh NAME
+.Nm null
+.Nd null, zero, full and random devices
+.Sh DESCRIPTION
+These pseudo-devices are created at boot with mode 0666.
+.Sh FILES
+.Bl -tag -width /dev/clipboard
+.It Pa /dev/null
+Reads return end of file; writes are discarded.
+.It Pa /dev/zero
+Reads return zero bytes; writes are discarded.
+.It Pa /dev/full
+Reads return zero bytes; writes fail with ENOSPC.
+.It Pa /dev/random
+Reads return output of a ChaCha based generator.
+.It Pa /dev/urandom
+Identical to /dev/random.
+.El
+.Sh SEE ALSO
+.Xr syscall 2
+.Sh CAVEATS
+The generator is stirred from the timestamp counter and, when present, RDRAND.
+Without RDRAND its entropy is limited.

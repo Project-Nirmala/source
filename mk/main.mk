@@ -114,6 +114,12 @@ test: $(KERNEL) $(INITRD)
 	$(LOG) "TEST" "lemon_test"
 	$(Q)$(HOSTCC) $(HOSTFLAGS) -DLEMON_HOST_TEST tests/lemon_test.c sys/fs/lemon_core.c -o $(BUILD)/lemon_test
 	$(Q)$(BUILD)/lemon_test
+	$(LOG) "TEST" "papaya_test"
+	$(Q)$(HOSTCC) -O1 -g -fsanitize=address,undefined -Wall -Wextra -Ilib/libpapaya/include \
+		tests/papaya_test.c lib/libpapaya/src/context.c lib/libpapaya/src/window.c \
+		lib/libpapaya/src/buffer.c lib/libpapaya/src/compose.c lib/libpapaya/src/input.c \
+		lib/libpapaya/src/event.c -o $(BUILD)/papaya_test
+	$(Q)$(BUILD)/papaya_test
 
 .PHONY: all iso run run-gui debug limine test disk-reset test-toolchain repo
 

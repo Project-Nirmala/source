@@ -168,6 +168,24 @@ for f in lib/ld-nirmala.so.1 lib/libc.so lib/libdyn.so bin/dyntest; do
 	take "$f" build/dyn/.built "build/dyn/${f##*/}"
 done
 
+PAPAYA_INC=lib/libpapaya/include
+PAPAYA_HDR=$PAPAYA_INC/papaya/papaya.h
+PAPAYA_A=build/lib/libpapaya/libpapaya.a
+PAPAYA_OBJ=
+for f in lib/libpapaya/src/*.c; do
+	uobj "$f" " -I$PAPAYA_INC"
+	PAPAYA_OBJ="$PAPAYA_OBJ $UOBJ"
+done
+add '%s: %s\n\n' "$PAPAYA_OBJ" "$PAPAYA_HDR"
+add '%s:%s\n\t$(LOG) "AR" "$@"\n\t@mkdir -p %s/\n\t$(Q)rm -f $@\n\t$(Q)$(AR) rcs $@%s\n\n' "$PAPAYA_A" "$PAPAYA_OBJ" "${PAPAYA_A%/*}" "$PAPAYA_OBJ"
+take usr/lib/libpapaya.a "$PAPAYA_A"
+take usr/include/papaya/papaya.h "$PAPAYA_HDR"
+uobj bin/papayademo/papayademo.c " -I$PAPAYA_INC"
+add '%s: %s\n\n' "$UOBJ" "$PAPAYA_HDR"
+t=build/rootfs/bin/papayademo
+ROOTBINS="$ROOTBINS $t"
+add '%s: %s %s $(CRT0) $(LIBC_A) lib/libc/user.ld\n\t$(LOG) "LD" "$@"\n\t@mkdir -p %s/\n\t$(Q)$(LD) $(ULDFLAGS) -o $@ $(CRT0) %s %s $(LIBC_A)\n\n' "$t" "$UOBJ" "$PAPAYA_A" "${t%/*}" "$UOBJ" "$PAPAYA_A"
+
 RFILES=$(find rootfs -type f | sort)
 ROOTCOPY=
 for f in $RFILES; do

@@ -1,0 +1,25 @@
+.Dd December 29, 2026
+.Dt VMMDEV 4
+.Os NirmalaSYS
+.Sh NAME
+.Nm vmmdev
+.Nd VirtualBox guest device driver
+.Sh DESCRIPTION
+The
+.Nm
+driver supports the VirtualBox VMM device (80ee:cafe).
+It provides the absolute pointer position to
+.Xr mouse 4 ,
+host time to
+.Xr hosttime 4
+and the transport for
+.Xr clipboard 4 .
+.Sh SEE ALSO
+.Xr clipboard 4 ,
+.Xr hosttime 4 ,
+.Xr mouse 4
+.Sh EXTERNAL DOCUMENTATION
+.Bl -bullet -compact
+.It
+Oracle, VirtualBox Guest Additions source, VMMDev interface.
+.El

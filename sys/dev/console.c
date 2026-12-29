@@ -2,6 +2,7 @@
 #include <tty.h>
 #include <proc.h>
 #include <fbcon.h>
+#include <kern.h>
 #include <uaccess.h>
 #include <sys/errno.h>
 #include <sys/vt.h>

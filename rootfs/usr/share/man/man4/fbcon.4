@@ -1,0 +1,32 @@
+.Dd December 29, 2026
+.Dt FBCON 4
+.Os NirmalaSYS
+.Sh NAME
+.Nm fbcon
+.Nd framebuffer text console
+.Sh DESCRIPTION
+The
+.Nm
+driver draws the system console on the boot framebuffer.
+Its device lets programs inspect the text and drive a text selection.
+Structures are in
+.In sys/fbtext.h .
+.Sh FILES
+.Bl -tag -width /dev/clipboard
+.It Pa /dev/fbcon
+Console control device.
+.El
+.Sh IOCTLS
+.Bl -tag -width SNDCTL_DSP_SETFRAGMENT
+.It Dv NIR_FBINFO
+Get columns, rows, screen size and cell size.
+.It Dv NIR_FBPOINTER
+Set the pointer cell and visibility.
+.It Dv NIR_FBSELECT
+Set the selected range.
+.It Dv NIR_FBREAD
+Read text from the screen.
+.El
+.Sh SEE ALSO
+.Xr fbdev 4 ,
+.Xr tty 4

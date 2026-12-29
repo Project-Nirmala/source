@@ -1,0 +1,29 @@
+.Dd December 29, 2026
+.Dt AC97 4
+.Os NirmalaSYS
+.Sh NAME
+.Nm ac97
+.Nd AC'97 codec support
+.Sh DESCRIPTION
+The
+.Nm
+code operates AC'97 codecs on behalf of a host controller driver such as
+.Xr auich 4 .
+It handles reset, mixer volume, record source and, where the codec supports variable rate audio, the sample rate.
+It has no device node of its own.
+.Sh SEE ALSO
+.Xr audio 4 ,
+.Xr auich 4
+.Sh EXTERNAL DOCUMENTATION
+.Bl -bullet -compact
+.It
+Intel, Audio Codec '97, revision 2.3.
+.It
+.Lk https://man.openbsd.org/ac97.4 "OpenBSD ac97(4)"
+.El
+.Sh HISTORY
+Derived from BSD code by Constantine Sapuntzakis.
+The copyright notice is in
+.Pa sys/dev/ac97.c .
+.Sh CAVEATS
+Codecs without variable rate audio run at 48000 Hz only.

@@ -1,0 +1,52 @@
+.Dd December 29, 2026
+.Dt TTY 4
+.Os NirmalaSYS
+.Sh NAME
+.Nm tty
+.Nd terminal and console devices
+.Sh DESCRIPTION
+The
+.Nm
+driver implements the line discipline for the console.
+.Sh FILES
+.Bl -tag -width /dev/clipboard
+.It Pa /dev/console
+System console.
+.It Pa /dev/tty
+Controlling terminal of the process.
+.El
+.Sh IOCTLS
+.Bl -tag -width SNDCTL_DSP_SETFRAGMENT
+.It Dv TCGETS
+Get terminal attributes.
+.It Dv TCSETS
+Set attributes.
+.It Dv TCSETSW
+Set attributes, drain variant.
+.It Dv TCSETSF
+Set attributes, flush variant.
+.It Dv TIOCGPGRP
+Get the foreground process group.
+.It Dv TIOCSPGRP
+Set the foreground process group.
+.It Dv TIOCSCTTY
+Acquire a controlling terminal.
+.It Dv TIOCGWINSZ
+Get the window size.
+.It Dv TIOCSWINSZ
+Set the window size.
+.It Dv TIOCSTI
+Simulate terminal input.
+.It Dv FIONREAD
+Get the bytes available.
+.El
+.Sh SEE ALSO
+.Xr pty 4 ,
+.Xr serial 4
+.Sh EXTERNAL DOCUMENTATION
+.Bl -bullet -compact
+.It
+IEEE Std 1003.1, General Terminal Interface.
+.It
+.Lk https://man.openbsd.org/tty.4 "OpenBSD tty(4)"
+.El

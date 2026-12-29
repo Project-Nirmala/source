@@ -1,0 +1,41 @@
+.Dd December 29, 2026
+.Dt KBD 4
+.Os NirmalaSYS
+.Sh NAME
+.Nm kbd
+.Nd PS/2 keyboard driver
+.Sh DESCRIPTION
+The
+.Nm
+driver feeds keystrokes to the console
+.Xr tty 4 .
+The layouts are
+.Cm us
+(default),
+.Cm dvorak
+and
+.Cm colemak ,
+selected with the
+.Dv setkeymap
+system call.
+.Sh FILES
+.Bl -tag -width /dev/clipboard
+.It Pa /dev/kbd
+Raw PS/2 set 1 scancodes, including prefixes and release bits.
+.El
+.Sh IOCTLS
+.Bl -tag -width SNDCTL_DSP_SETFRAGMENT
+.It Dv NIR_KBDRAW
+Takes an int pointer: 1 turns raw mode on, 0 off.
+In raw mode the console receives no input.
+Raw mode ends when the last descriptor is closed.
+.It Dv FIONREAD
+Get the number of bytes available.
+.El
+.Sh SEE ALSO
+.Xr mouse 4
+.Sh EXTERNAL DOCUMENTATION
+.Bl -bullet -compact
+.It
+.Lk https://man.openbsd.org/pckbd.4 "OpenBSD pckbd(4)"
+.El

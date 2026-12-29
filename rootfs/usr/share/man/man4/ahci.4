@@ -1,0 +1,40 @@
+.Dd December 29, 2026
+.Dt AHCI 4
+.Os NirmalaSYS
+.Sh NAME
+.Nm ahci
+.Nd AHCI SATA disk driver
+.Sh DESCRIPTION
+The
+.Nm
+driver attaches disks on PCI controllers of class 0x010601.
+Disks appear as
+.Pa /dev/sda
+onwards, up to 8 disks.
+Transfers use 48-bit LBA commands and are completed by polling.
+.Sh DIAGNOSTICS
+.Dl "sda: command ... failed at sector ..."
+The disk reported an error.
+.Pp
+.Dl "sda: request timed out, disk disabled"
+The disk is not used again until reboot.
+.Sh SEE ALSO
+.Xr ide 4 ,
+.Xr nvme 4 ,
+.Xr pci 4
+.Sh EXTERNAL DOCUMENTATION
+.Bl -bullet -compact
+.It
+Intel, Serial ATA Advanced Host Controller Interface (AHCI) Specification.
+.It
+.Lk https://man.openbsd.org/ahci.4 "OpenBSD ahci(4)"
+.El
+.Sh CAVEATS
+.Bl -bullet -compact
+.It
+Disks without 48-bit LBA are rejected.
+.It
+Logical sectors larger than 512 bytes are not supported.
+.It
+The controller must reach all memory used for transfers; 32-bit controllers cannot use memory above 4 GiB.
+.El

@@ -1,0 +1,44 @@
+.Dd December 29, 2026
+.Dt FBDEV 4
+.Os NirmalaSYS
+.Sh NAME
+.Nm fbdev
+.Nd framebuffer device
+.Sh DESCRIPTION
+The
+.Nm
+driver exports a 32 bits per pixel linear framebuffer that can be read, written and mapped.
+Mapping it switches the console to graphics mode.
+.Sh FILES
+.Bl -tag -width /dev/clipboard
+.It Pa /dev/fb0
+Framebuffer.
+.El
+.Sh IOCTLS
+.Bl -tag -width SNDCTL_DSP_SETFRAGMENT
+.It Dv FBIOGET_VSCREENINFO
+Get resolution and pixel layout.
+.It Dv FBIOGET_FSCREENINFO
+Get address, length and line length.
+.It Dv FBIOPUT_VSCREENINFO
+Change resolution.
+Requires root and
+.Xr svga 4 ;
+without it the request succeeds and changes nothing.
+.It Dv FBIOPAN_DISPLAY
+Accepted, no effect.
+.It Dv FBIOBLANK
+Accepted, no effect.
+.It Dv KDSETMODE
+1 selects graphics mode, other values text mode.
+.It Dv KDGETMODE
+Get the current mode.
+.El
+.Sh SEE ALSO
+.Xr fbcon 4 ,
+.Xr svga 4
+.Sh EXTERNAL DOCUMENTATION
+.Bl -bullet -compact
+.It
+Linux kernel documentation, The Frame Buffer Device.
+.El

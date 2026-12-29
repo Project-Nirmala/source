@@ -1,0 +1,22 @@
+.Dd December 29, 2026
+.Dt PCI 4
+.Os NirmalaSYS
+.Sh NAME
+.Nm pci
+.Nd PCI bus support
+.Sh DESCRIPTION
+The
+.Nm
+code accesses configuration space through ports 0xCF8 and 0xCFC.
+Drivers locate devices by vendor and device ID or by class code, and enable bus mastering and interrupts.
+It is internal to the kernel and has no device node.
+.Sh SEE ALSO
+.Xr ahci 4 ,
+.Xr nvme 4
+.Sh EXTERNAL DOCUMENTATION
+.Bl -bullet -compact
+.It
+PCI-SIG, PCI Local Bus Specification.
+.It
+.Lk https://man.openbsd.org/pci.4 "OpenBSD pci(4)"
+.El

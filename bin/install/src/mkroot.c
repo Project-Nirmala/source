@@ -312,7 +312,7 @@ static const char installed_motd[] =
     " o  .-\"\"\"\"-.\n"
     "  o/        \\      NirmalaSYS x86_64\n"
     "o |  @    @  |     December 2026\n"
-    "  /          \\     (c) 2026 Blixsful, CDDL-1.0\n"
+    "  /          \\     (c) 2026 Blixsful, BSD-2-Clause\n"
     " (__/\\____/\\__)\n"
     "\n"
     "License and notices: /usr/share/doc\n"

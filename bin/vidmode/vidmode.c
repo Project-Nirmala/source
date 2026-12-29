@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: CDDL-1.0 */
+/* SPDX-License-Identifier: BSD-2-Clause */
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>

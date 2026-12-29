@@ -1,0 +1,27 @@
+.Dd December 29, 2026
+.Dt PCNET 4
+.Os NirmalaSYS
+.Sh NAME
+.Nm pcnet
+.Nd AMD PCnet Ethernet driver
+.Sh DESCRIPTION
+The
+.Nm
+driver supports AMD PCnet adapters (vendor 0x1022, device 0x2000).
+.Pp
+The network stack uses one interface only.
+Drivers are probed in this order:
+.Xr virtio_net 4 ,
+.Xr e1000 4 ,
+.Nm ,
+.Xr tulip 4 .
+Received frames are collected by polling.
+.Sh SEE ALSO
+.Xr pci 4
+.Sh EXTERNAL DOCUMENTATION
+.Bl -bullet -compact
+.It
+AMD, Am79C973/Am79C975 PCnet-FAST III data sheet.
+.It
+.Lk https://man.openbsd.org/le.4 "OpenBSD le(4)"
+.El

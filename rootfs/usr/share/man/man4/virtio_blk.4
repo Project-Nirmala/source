@@ -1,0 +1,27 @@
+.Dd December 29, 2026
+.Dt VIRTIO_BLK 4
+.Os NirmalaSYS
+.Sh NAME
+.Nm virtio_blk
+.Nd VirtIO block device driver
+.Sh DESCRIPTION
+The
+.Nm
+driver attaches a VirtIO disk (vendor 0x1AF4, device 0x1001) using the legacy I/O port interface.
+The disk appears as
+.Pa /dev/vda .
+.Sh DIAGNOSTICS
+.Dl "virtio-blk: found a modern-only device; start QEMU with disable-modern=on"
+Device 0x1042 without the legacy interface is not supported.
+.Pp
+.Dl "virtio-blk: request timed out, disk disabled"
+The disk is not used again until reboot.
+.Sh SEE ALSO
+.Xr virtio_net 4
+.Sh EXTERNAL DOCUMENTATION
+.Bl -bullet -compact
+.It
+OASIS, Virtual I/O Device (VIRTIO) Specification.
+.It
+.Lk https://man.openbsd.org/vioblk.4 "OpenBSD vioblk(4)"
+.El

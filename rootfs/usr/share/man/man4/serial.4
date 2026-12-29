@@ -1,0 +1,20 @@
+.Dd December 29, 2026
+.Dt SERIAL 4
+.Os NirmalaSYS
+.Sh NAME
+.Nm serial
+.Nd 16550 serial console driver
+.Sh DESCRIPTION
+The
+.Nm
+driver drives COM1 at I/O port 0x3F8 and IRQ 4, set to 115200 baud, 8 data bits, no parity and 1 stop bit.
+It carries console input and output and probes the size of the attached terminal.
+.Sh SEE ALSO
+.Xr tty 4
+.Sh EXTERNAL DOCUMENTATION
+.Bl -bullet -compact
+.It
+.Lk https://man.openbsd.org/com.4 "OpenBSD com(4)"
+.El
+.Sh CAVEATS
+Only COM1 is supported.

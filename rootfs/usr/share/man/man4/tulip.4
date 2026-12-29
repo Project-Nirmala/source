@@ -1,0 +1,33 @@
+.Dd December 29, 2026
+.Dt TULIP 4
+.Os NirmalaSYS
+.Sh NAME
+.Nm tulip
+.Nd DEC 21x4x Ethernet driver
+.Sh DESCRIPTION
+The
+.Nm
+driver supports DEC 21140 (1011:0009) and 21143 (1011:0019) adapters, including the legacy network adapter of Hyper-V.
+.Pp
+The network stack uses one interface only.
+Drivers are probed in this order:
+.Xr virtio_net 4 ,
+.Xr e1000 4 ,
+.Xr pcnet 4 ,
+.Nm .
+Received frames are collected by polling.
+.Sh SEE ALSO
+.Xr pci 4
+.Sh EXTERNAL DOCUMENTATION
+.Bl -bullet -compact
+.It
+Digital Equipment Corporation, 21143 Hardware Reference Manual.
+.It
+.Lk https://man.openbsd.org/dc.4 "OpenBSD dc(4)"
+.El
+.Sh HISTORY
+Parts derive from the BSD
+.Sy de
+driver by Matt Thomas.
+The copyright notice is in
+.Pa sys/dev/tulip.c .

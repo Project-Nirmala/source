@@ -1,0 +1,33 @@
+.Dd December 29, 2026
+.Dt PTY 4
+.Os NirmalaSYS
+.Sh NAME
+.Nm pty
+.Nd pseudo-terminal driver
+.Sh DESCRIPTION
+Opening
+.Pa /dev/ptmx
+allocates a pseudo-terminal pair.
+The slave side appears under
+.Pa /dev/pts .
+.Sh FILES
+.Bl -tag -width /dev/clipboard
+.It Pa /dev/ptmx
+Master multiplexer.
+.It Pa /dev/pts/N
+Slave devices.
+.El
+.Sh IOCTLS
+.Bl -tag -width SNDCTL_DSP_SETFRAGMENT
+.It Dv TIOCGPTN
+Get the slave number.
+.It Dv TIOCSPTLCK
+Lock or unlock the slave.
+.El
+.Sh SEE ALSO
+.Xr tty 4
+.Sh EXTERNAL DOCUMENTATION
+.Bl -bullet -compact
+.It
+.Lk https://man.openbsd.org/pty.4 "OpenBSD pty(4)"
+.El

@@ -1,0 +1,50 @@
+.Dd December 29, 2026
+.Dt AUICH 4
+.Os NirmalaSYS
+.Sh NAME
+.Nm auich
+.Nd Intel ICH AC'97 audio controller driver
+.Sh DESCRIPTION
+The
+.Nm
+driver supports the following controllers:
+.Bl -tag -width 0x0000
+.It Li 0x8086
+ICH, ICH0, ICH2 to ICH7, ESB, ESB2, 440MX
+.It Li 0x10de
+nForce, nForce2, nForce3, nForce4, MCP04, MCP51
+.It Li 0x1022
+AMD768, AMD8111
+.It Li 0x1039
+SiS7012
+.El
+It uses an
+.Xr ac97 4
+codec and provides the hardware for
+.Xr audio 4 .
+.Sh DIAGNOSTICS
+.Bl -tag -width Ds
+.It Li "auich: no I/O BARs"
+The I/O ranges are not assigned.
+.It Li "auich: codec not ready"
+The codec did not finish reset.
+.It Li "auich: no DMA memory below 4 GiB"
+Buffer allocation failed.
+.It Li "auich: no AC'97 codec"
+No codec answered.
+.It Li "auich: no usable IRQ"
+No interrupt line could be set up.
+.El
+.Sh SEE ALSO
+.Xr ac97 4 ,
+.Xr audio 4 ,
+.Xr hda 4
+.Sh EXTERNAL DOCUMENTATION
+.Bl -bullet -compact
+.It
+.Lk https://man.openbsd.org/auich.4 "OpenBSD auich(4)"
+.El
+.Sh HISTORY
+Derived from the OpenBSD driver by Michael Shalayeff.
+The copyright notice is in
+.Pa sys/dev/auich.c .

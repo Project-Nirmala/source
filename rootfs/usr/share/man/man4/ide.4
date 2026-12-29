@@ -1,0 +1,24 @@
+.Dd December 29, 2026
+.Dt IDE 4
+.Os NirmalaSYS
+.Sh NAME
+.Nm ide
+.Nd PATA/IDE disk driver
+.Sh DESCRIPTION
+The
+.Nm
+driver attaches up to 4 ATA disks as
+.Pa /dev/hda
+through
+.Pa /dev/hdd .
+Transfers are completed by polling.
+.Sh SEE ALSO
+.Xr ahci 4 ,
+.Xr nvme 4
+.Sh EXTERNAL DOCUMENTATION
+.Bl -bullet -compact
+.It
+INCITS T13, AT Attachment (ATA/ATAPI) standards.
+.It
+.Lk https://man.openbsd.org/pciide.4 "OpenBSD pciide(4)"
+.El

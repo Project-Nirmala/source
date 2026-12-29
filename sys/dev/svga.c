@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: CDDL-1.0 */
+/* SPDX-License-Identifier: BSD-2-Clause */
 /* VMware SVGA II (VirtualBox VMSVGA, VMware, QEMU vmware-svga): 2D mode setting. */
 #include <svga.h>
 #include <pci.h>

@@ -1,0 +1,36 @@
+.Dd December 29, 2026
+.Dt HDA 4
+.Os NirmalaSYS
+.Sh NAME
+.Nm hda
+.Nd Intel High Definition Audio driver
+.Sh DESCRIPTION
+The
+.Nm
+driver supports High Definition Audio controllers and codecs.
+It locates output and input paths in the codec and provides the hardware for
+.Xr audio 4 .
+Up to 4 output converters are used.
+.Sh DIAGNOSTICS
+.Bl -tag -width Ds
+.It Li "hda: no usable codec"
+No codec with a usable path was found.
+.It Li "hda: no usable IRQ"
+No interrupt line could be set up.
+.El
+.Sh SEE ALSO
+.Xr audio 4 ,
+.Xr auich 4
+.Sh EXTERNAL DOCUMENTATION
+.Bl -bullet -compact
+.It
+Intel, High Definition Audio Specification, revision 1.0a.
+.It
+.Lk https://man.openbsd.org/azalia.4 "OpenBSD azalia(4)"
+.El
+.Sh HISTORY
+Derived from the OpenBSD
+.Sy azalia
+driver, revision 1.292, which derives from NetBSD.
+The copyright notice is in
+.Pa sys/dev/hda.c .

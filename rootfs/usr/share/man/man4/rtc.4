@@ -1,0 +1,17 @@
+.Dd December 29, 2026
+.Dt RTC 4
+.Os NirmalaSYS
+.Sh NAME
+.Nm rtc
+.Nd CMOS real time clock driver
+.Sh DESCRIPTION
+The
+.Nm
+driver reads the CMOS clock through ports 0x70 and 0x71 and initializes the kernel wall clock.
+It has no device node.
+Setting the time with the
+.Dv clock_settime
+system call changes the kernel clock.
+.Sh SEE ALSO
+.Xr syscall 2 ,
+.Xr hosttime 4

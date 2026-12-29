@@ -1,0 +1,25 @@
+.Dd December 29, 2026
+.Dt SVGA 4
+.Os NirmalaSYS
+.Sh NAME
+.Nm svga
+.Nd VMware SVGA II display driver
+.Sh DESCRIPTION
+The
+.Nm
+driver sets display modes on adapter 15ad:0405.
+The boot argument
+.Li video= Ns Ar width Ns Li x Ns Ar height
+selects the initial resolution.
+.Sh DIAGNOSTICS
+.Dl "[!!] svga: cannot set video=..."
+The requested mode was refused.
+.Sh SEE ALSO
+.Xr fbdev 4
+.Sh EXTERNAL DOCUMENTATION
+.Bl -bullet -compact
+.It
+VMware, SVGA Device Developer Kit.
+.It
+.Lk https://man.openbsd.org/vga.4 "OpenBSD vga(4)"
+.El

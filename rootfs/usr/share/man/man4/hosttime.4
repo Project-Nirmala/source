@@ -1,0 +1,20 @@
+.Dd December 29, 2026
+.Dt HOSTTIME 4
+.Os NirmalaSYS
+.Sh NAME
+.Nm hosttime
+.Nd hypervisor host clock
+.Sh DESCRIPTION
+Reading the device at offset 0 returns the host time as decimal seconds followed by a newline.
+The time comes from
+.Xr vmmdev 4
+or the VMware backdoor.
+Without either, a read returns end of file.
+.Sh FILES
+.Bl -tag -width /dev/clipboard
+.It Pa /dev/hosttime
+Read only, mode 0444.
+.El
+.Sh SEE ALSO
+.Xr rtc 4 ,
+.Xr vmmdev 4

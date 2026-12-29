@@ -1,0 +1,31 @@
+.Dd December 29, 2026
+.Dt CLIPBOARD 4
+.Os NirmalaSYS
+.Sh NAME
+.Nm clipboard
+.Nd shared host clipboard
+.Sh DESCRIPTION
+The
+.Nm
+driver holds up to 32768 bytes of text and exchanges it with VirtualBox or VMware hosts.
+Reading at offset 0 first fetches new host text.
+Writing publishes the text to the host.
+Writes past the limit fail with
+.Er ENOSPC .
+.Sh FILES
+.Bl -tag -width /dev/clipboard
+.It Pa /dev/clipboard
+Mode 0666.
+.El
+.Sh IOCTLS
+.Bl -tag -width SNDCTL_DSP_SETFRAGMENT
+.It Dv CLIPIOC_POLL
+Fetch host changes and return a sequence number.
+Fails with
+.Er ENODEV
+when no host clipboard is available.
+.El
+.Sh SEE ALSO
+.Xr vmmdev 4
+.Sh CAVEATS
+Every local user can read and change the clipboard.
