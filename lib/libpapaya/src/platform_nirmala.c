@@ -228,6 +228,14 @@ int papaya__platform_wait(struct papaya_context *ctx, int timeout_ms)
     return 0;
 }
 
+void papaya__platform_fds(struct papaya_context *ctx, int *fds)
+{
+    struct platform *p = ctx->platform;
+
+    fds[0] = p->kbd;
+    fds[1] = p->mouse;
+}
+
 int64_t papaya__platform_time_ns(void)
 {
     struct timespec now;

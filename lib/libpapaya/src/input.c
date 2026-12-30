@@ -8,14 +8,41 @@ static const char plain_map[SCAN_COUNT + 1] =
 static const char shift_map[SCAN_COUNT + 1] =
     "\0\033" "!@#$%^&*()_+\b\tQWERTYUIOP{}\r\0ASDFGHJKL:\"~\0|ZXCVBNM<>?\0*\0 ";
 
-static void push_event(struct papaya_context *ctx, const struct papaya_event *ev)
+void papaya__push(struct papaya_context *ctx, const struct papaya_event *ev)
 {
+    struct papaya_event *slot;
+
     if (ctx->queue_count == PAPAYA_QUEUE_SIZE) {
         ctx->queue_head = (ctx->queue_head + 1) % PAPAYA_QUEUE_SIZE;
         ctx->queue_count--;
     }
-    ctx->queue[(ctx->queue_head + ctx->queue_count) % PAPAYA_QUEUE_SIZE] = *ev;
+    slot = &ctx->queue[(ctx->queue_head + ctx->queue_count) % PAPAYA_QUEUE_SIZE];
+    *slot = *ev;
+    if (!slot->timestamp) {
+        slot->timestamp = papaya__platform_time_ns();
+    }
     ctx->queue_count++;
+}
+
+void papaya__emit(struct papaya_context *ctx, int type, struct papaya_window *win,
+                  int property, int flags)
+{
+    struct papaya_event ev = { 0 };
+
+    if (!(ctx->event_mask & PAPAYA_EVENT_BIT(type))) {
+        return;
+    }
+    ev.type = type;
+    ev.property = property;
+    ev.flags = flags;
+    ev.display = &ctx->display;
+    if (win) {
+        memcpy(ev.id, win->id, sizeof(ev.id));
+        if (type != PAPAYA_EVENT_CLOSE) {
+            ev.window = win;
+        }
+    }
+    papaya__push(ctx, &ev);
 }
 
 static int extended_symbol(int code)
@@ -138,7 +165,7 @@ void papaya__input_key(struct papaya_context *ctx, uint8_t byte)
     }
     ev.modifiers = ctx->modifiers;
     ev.window = focused_window(ctx);
-    push_event(ctx, &ev);
+    papaya__push(ctx, &ev);
 }
 
 void papaya__input_pointer(struct papaya_context *ctx, int x, int y, int buttons, int wheel)
@@ -160,6 +187,14 @@ void papaya__input_pointer(struct papaya_context *ctx, int x, int y, int buttons
     }
     win = papaya__window_at(ctx, x, y);
     if (buttons && !ctx->buttons) {
+        if (ctx->focus != win) {
+            if (ctx->focus) {
+                papaya__emit(ctx, PAPAYA_EVENT_FOCUS, ctx->focus, 0, 0);
+            }
+            if (win) {
+                papaya__emit(ctx, PAPAYA_EVENT_FOCUS, win, 0, PAPAYA_FLAG_FOCUSED);
+            }
+        }
         ctx->focus = win;
     } else if (buttons && ctx->focus) {
         win = ctx->focus;
@@ -167,6 +202,7 @@ void papaya__input_pointer(struct papaya_context *ctx, int x, int y, int buttons
     ctx->pointer[0] = x;
     ctx->pointer[1] = y;
     ctx->buttons = buttons;
+    ctx->cursor_dirty = 1;
     ev.type = PAPAYA_EVENT_POINTER;
     ev.position[0] = x;
     ev.position[1] = y;
@@ -178,5 +214,5 @@ void papaya__input_pointer(struct papaya_context *ctx, int x, int y, int buttons
         ev.source_position[0] = x - win->position[0];
         ev.source_position[1] = y - win->position[1];
     }
-    push_event(ctx, &ev);
+    papaya__push(ctx, &ev);
 }

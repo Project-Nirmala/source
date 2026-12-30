@@ -130,6 +130,14 @@ int main(int argc, char **argv)
         printf("papayademo: cannot create context: %s\n", strerror(errno));
         return 1;
     }
+    {
+        void *displays[1];
+        int cursor = PAPAYA_CURSOR_ARROW;
+
+        if (papaya_get_context_property_pv(ctx, PAPAYA_PROPERTY_DISPLAYS, displays) == 0) {
+            papaya_set_display_property_iv(displays[0], PAPAYA_PROPERTY_CURSOR, &cursor);
+        }
+    }
     back = make_window(ctx, 80, 80, 0, 255);
     front = make_window(ctx, 240, 180, 1, 180);
     if (back && front && papaya_create_event(&ev) == 0) {

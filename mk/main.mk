@@ -118,7 +118,7 @@ test: $(KERNEL) $(INITRD)
 	$(Q)$(HOSTCC) -O1 -g -fsanitize=address,undefined -Wall -Wextra -Ilib/libpapaya/include \
 		tests/papaya_test.c lib/libpapaya/src/context.c lib/libpapaya/src/window.c \
 		lib/libpapaya/src/buffer.c lib/libpapaya/src/compose.c lib/libpapaya/src/input.c \
-		lib/libpapaya/src/event.c -o $(BUILD)/papaya_test
+		lib/libpapaya/src/event.c lib/libpapaya/src/format.c -o $(BUILD)/papaya_test
 	$(Q)$(BUILD)/papaya_test
 
 .PHONY: all iso run run-gui debug limine test disk-reset test-toolchain repo

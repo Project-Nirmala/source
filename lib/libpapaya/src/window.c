@@ -28,7 +28,7 @@ static void free_buffers(struct papaya_window *win)
     int i;
 
     for (i = 0; i < win->buffer_count; i++) {
-        free(win->buffers[i]->pixels);
+        free(win->buffers[i]->data);
         free(win->buffers[i]);
         win->buffers[i] = NULL;
     }
@@ -59,7 +59,10 @@ int papaya_create_window(papaya_window_t *pwin, papaya_context_t ctx)
     win->alpha = 255;
     win->visible = 1;
     win->front = -1;
+    win->clip_size[0] = PAPAYA_MAX_DIMENSION;
+    win->clip_size[1] = PAPAYA_MAX_DIMENSION;
     insert_window(win);
+    papaya__emit(ctx, PAPAYA_EVENT_CREATE, win, 0, 0);
     *pwin = win;
     return 0;
 }
@@ -86,6 +89,12 @@ int papaya_destroy_window(papaya_window_t win)
             ev->window = NULL;
         }
     }
+    for (i = 0; i < PAPAYA_MAX_NOTIFY; i++) {
+        if (ctx->notify[i].window == win) {
+            ctx->notify[i].used = 0;
+        }
+    }
+    papaya__emit(ctx, PAPAYA_EVENT_CLOSE, win, 0, 0);
     free_buffers(win);
     free(win);
     return 0;
@@ -103,8 +112,6 @@ int papaya_create_window_buffers(papaya_window_t win, int count)
     }
     for (i = 0; i < count; i++) {
         struct papaya_buffer *buf;
-        size_t pixels;
-
         buf = calloc(1, sizeof(*buf));
         if (!buf) {
             free_buffers(win);
@@ -112,11 +119,10 @@ int papaya_create_window_buffers(papaya_window_t win, int count)
         }
         buf->width = win->buffer_size[0];
         buf->height = win->buffer_size[1];
-        buf->stride = buf->width * (int)sizeof(uint32_t);
         buf->format = win->format;
-        pixels = (size_t)buf->width * (size_t)buf->height;
-        buf->pixels = calloc(pixels, sizeof(uint32_t));
-        if (!buf->pixels) {
+        buf->stride = papaya__stride(buf->format, buf->width);
+        buf->data = calloc(1, papaya__buffer_bytes(buf->format, buf->stride, buf->height));
+        if (!buf->data) {
             free(buf);
             free_buffers(win);
             return papaya__fail(ENOMEM);
@@ -170,7 +176,8 @@ int papaya_post_window(papaya_window_t win, papaya_buffer_t buf, int count,
     int scaled;
     int i;
 
-    if (!win || !buf || count < 0 || (count && !dirty_rects) || flags) {
+    if (!win || !buf || count < 0 || (count && !dirty_rects) ||
+        (flags & ~(PAPAYA_WAIT_IDLE | PAPAYA_POST_DEFER))) {
         return papaya__fail(EINVAL);
     }
     for (i = 0; i < win->buffer_count; i++) {
@@ -182,7 +189,7 @@ int papaya_post_window(papaya_window_t win, papaya_buffer_t buf, int count,
         return papaya__fail(EINVAL);
     }
     scaled = win->size[0] != win->source_size[0] || win->size[1] != win->source_size[1];
-    if (!count || scaled || win->front < 0) {
+    if (!count || scaled || win->front < 0 || win->rotation || win->flip || win->mirror) {
         papaya__damage_window(win);
     } else if (win->visible) {
         for (i = 0; i < count; i++) {
@@ -191,7 +198,18 @@ int papaya_post_window(papaya_window_t win, papaya_buffer_t buf, int count,
     }
     win->front = index;
     win->render = (index + 1) % win->buffer_count;
-    return papaya__compose(win->ctx);
+    papaya__emit(win->ctx, PAPAYA_EVENT_POST, win, 0, 0);
+    for (i = 0; i < PAPAYA_MAX_NOTIFY; i++) {
+        struct papaya_notification *n = &win->ctx->notify[i];
+
+        if (n->used && n->window == win) {
+            n->used = 0;
+            n->event.window = win;
+            n->event.timestamp = 0;
+            papaya__push(win->ctx, &n->event);
+        }
+    }
+    return (flags & PAPAYA_POST_DEFER) ? 0 : papaya__compose(win->ctx);
 }
 
 static int *int_property(struct papaya_window *win, int pname, int *length)
@@ -208,6 +226,10 @@ static int *int_property(struct papaya_window *win, int pname, int *length)
         return win->source_size;
     case PAPAYA_PROPERTY_BUFFER_SIZE:
         return win->buffer_size;
+    case PAPAYA_PROPERTY_CLIP_POSITION:
+        return win->clip_position;
+    case PAPAYA_PROPERTY_CLIP_SIZE:
+        return win->clip_size;
     default:
         break;
     }
@@ -225,6 +247,14 @@ static int *int_property(struct papaya_window *win, int pname, int *length)
         return &win->zorder;
     case PAPAYA_PROPERTY_BUFFER_COUNT:
         return &win->buffer_count;
+    case PAPAYA_PROPERTY_CURSOR:
+        return &win->cursor;
+    case PAPAYA_PROPERTY_ROTATION:
+        return &win->rotation;
+    case PAPAYA_PROPERTY_FLIP:
+        return &win->flip;
+    case PAPAYA_PROPERTY_MIRROR:
+        return &win->mirror;
     default:
         return NULL;
     }
@@ -236,18 +266,27 @@ static int valid_value(int pname, const int *v)
     case PAPAYA_PROPERTY_SIZE:
     case PAPAYA_PROPERTY_SOURCE_SIZE:
     case PAPAYA_PROPERTY_BUFFER_SIZE:
+    case PAPAYA_PROPERTY_CLIP_SIZE:
         return v[0] > 0 && v[1] > 0 &&
                v[0] <= PAPAYA_MAX_DIMENSION && v[1] <= PAPAYA_MAX_DIMENSION;
     case PAPAYA_PROPERTY_POSITION:
     case PAPAYA_PROPERTY_SOURCE_POSITION:
+    case PAPAYA_PROPERTY_CLIP_POSITION:
         return v[0] >= -PAPAYA_MAX_DIMENSION && v[1] >= -PAPAYA_MAX_DIMENSION &&
                v[0] <= PAPAYA_MAX_DIMENSION && v[1] <= PAPAYA_MAX_DIMENSION;
     case PAPAYA_PROPERTY_FORMAT:
-        return v[0] == PAPAYA_FORMAT_RGBX8888 || v[0] == PAPAYA_FORMAT_RGBA8888;
+        return v[0] >= PAPAYA_FORMAT_RGBX8888 && v[0] <= PAPAYA_FORMAT_NV12;
     case PAPAYA_PROPERTY_TRANSPARENCY:
         return v[0] == PAPAYA_TRANSPARENCY_NONE || v[0] == PAPAYA_TRANSPARENCY_SOURCE_OVER;
     case PAPAYA_PROPERTY_ALPHA:
         return v[0] >= 0 && v[0] <= 255;
+    case PAPAYA_PROPERTY_CURSOR:
+        return v[0] >= PAPAYA_CURSOR_NONE && v[0] <= PAPAYA_CURSOR_CROSS;
+    case PAPAYA_PROPERTY_ROTATION:
+        return v[0] == 0 || v[0] == 90 || v[0] == 180 || v[0] == 270;
+    case PAPAYA_PROPERTY_FLIP:
+    case PAPAYA_PROPERTY_MIRROR:
+        return v[0] == 0 || v[0] == 1;
     default:
         return 1;
     }
@@ -292,6 +331,7 @@ int papaya_set_window_property_iv(papaya_window_t win, int pname, const int *par
         insert_window(win);
     }
     papaya__damage_window(win);
+    papaya__emit(win->ctx, PAPAYA_EVENT_PROPERTY, win, pname, 0);
     return 0;
 }
 
@@ -299,6 +339,10 @@ int papaya_get_window_property_pv(papaya_window_t win, int pname, void **param)
 {
     int i;
 
+    if (win && param && pname == PAPAYA_PROPERTY_USER_DATA) {
+        param[0] = win->user;
+        return 0;
+    }
     if (!win || !param || !win->buffer_count) {
         return papaya__fail(EINVAL);
     }
@@ -315,31 +359,63 @@ int papaya_get_window_property_pv(papaya_window_t win, int pname, void **param)
     return papaya__fail(EINVAL);
 }
 
-int papaya_get_window_property_cv(papaya_window_t win, int pname, int len, char *param)
+int papaya_set_window_property_pv(papaya_window_t win, int pname, void **param)
 {
-    size_t used;
-
-    if (!win || !param || len <= 0 || pname != PAPAYA_PROPERTY_ID_STRING) {
+    if (!win || !param || pname != PAPAYA_PROPERTY_USER_DATA) {
         return papaya__fail(EINVAL);
     }
-    used = strlen(win->id);
-    if (used >= (size_t)len) {
-        used = (size_t)len - 1;
-    }
-    memcpy(param, win->id, used);
-    param[used] = '\0';
+    win->user = param[0];
     return 0;
+}
+
+int papaya_get_window_property_llv(papaya_window_t win, int pname, long long *param)
+{
+    int value[2];
+    int length;
+    int i;
+
+    if (!win || !param || !int_property(win, pname, &length)) {
+        return papaya__fail(EINVAL);
+    }
+    if (papaya_get_window_property_iv(win, pname, value) < 0) {
+        return -1;
+    }
+    for (i = 0; i < length; i++) {
+        param[i] = value[i];
+    }
+    return 0;
+}
+
+int papaya_set_window_property_llv(papaya_window_t win, int pname, const long long *param)
+{
+    int value[2] = { 0, 0 };
+    int length;
+    int i;
+
+    if (!win || !param || !int_property(win, pname, &length)) {
+        return papaya__fail(EINVAL);
+    }
+    for (i = 0; i < length; i++) {
+        if (param[i] < INT32_MIN || param[i] > INT32_MAX) {
+            return papaya__fail(EINVAL);
+        }
+        value[i] = (int)param[i];
+    }
+    return papaya_set_window_property_iv(win, pname, value);
+}
+
+int papaya_get_window_property_cv(papaya_window_t win, int pname, int len, char *param)
+{
+    if (!win || pname != PAPAYA_PROPERTY_ID_STRING) {
+        return papaya__fail(EINVAL);
+    }
+    return papaya__read_id(param, len, win->id);
 }
 
 int papaya_set_window_property_cv(papaya_window_t win, int pname, int len, const char *param)
 {
-    if (!win || !param || pname != PAPAYA_PROPERTY_ID_STRING) {
+    if (!win || pname != PAPAYA_PROPERTY_ID_STRING) {
         return papaya__fail(EINVAL);
     }
-    if (len < 0 || len >= PAPAYA_ID_SIZE) {
-        return papaya__fail(EINVAL);
-    }
-    memcpy(win->id, param, (size_t)len);
-    win->id[len] = '\0';
-    return 0;
+    return papaya__copy_id(win->id, len, param);
 }
